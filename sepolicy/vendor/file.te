@@ -1,0 +1,6 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+type sysfs_m86_light, fs_type, sysfs_type, mlstrustedobject;

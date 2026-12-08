@@ -1,0 +1,7 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+type m86_private_block_device, dev_type;
+type m86_rfkill_device, dev_type;

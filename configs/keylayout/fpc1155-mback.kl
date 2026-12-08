@@ -1,0 +1,9 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Keylayout for Meizu PRO 5 FPC1155 mBack capacitive touch sensor
+# (drivers/input/misc/fpc1155_mback.c: reports KEY_BACK = 158 on light touch)
+#
+
+key 158   BACK

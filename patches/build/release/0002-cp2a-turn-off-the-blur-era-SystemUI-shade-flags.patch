@@ -1,0 +1,92 @@
+From 368451a820fd72af0de16f24b8dbc245f7bc7b26 Mon Sep 17 00:00:00 2001
+From: FAROVITUS <farovitus@gmail.com>
+Date: Fri, 20 Nov 2026 14:19:16 +0200
+Subject: [PATCH] cp2a: turn off the blur-era SystemUI shade flags
+
+My Lineage 24 build uses the cp2a release config, which inherits
+notification_shade_blur, notification_row_transparency,
+bouncer_ui_revamp and bouncer_ui_revamp_2 enabled and READ_ONLY from
+bp3a. That shade design expects cross-window blur. My S6 has none, so
+SystemUI takes its fallback: setClipsQsScrim() never clips, the behind
+scrim covers the whole screen, the notification scrim covers the
+notification area on top of it, and rows and tiles use translucent
+surface-effect colors.
+
+On the phone (Mali-T760, 1440x2560) the shade's GPU frame is about 8 ms,
+which keeps it one frame ahead of display (buffer stuffing). Dropping
+both scrims at runtime (notification_scrim_transparent through a
+fabricated overlay) cut fragment threads per tile from 2477-2859 to
+1715-1884 and GPU time per second of shade motion from 339-381 ms to
+218-253 ms, and shade janky frames went from 19/372 to 9/385. That
+overlay is not usable as such: the translucent tiles and the header
+then sit straight on the app below.
+
+I set the four flags DISABLED and READ_ONLY (cp2a sets
+RELEASE_ACONFIG_REQUIRE_ALL_READ_ONLY, so aconfig refuses READ_WRITE).
+Disabled, SystemUI uses the pre-QPR1 phone shade: opaque rows and
+tiles, and the behind scrim stops above the notification scrim instead
+of under it.
+
+Not yet built or measured with the flags off; it needs a full ROM
+build.
+
+Signed-off-by: FAROVITUS <farovitus@gmail.com>
+---
+ .../bouncer_ui_revamp_2_flag_values.textproto               | 6 ++++++
+ .../bouncer_ui_revamp_flag_values.textproto                 | 6 ++++++
+ .../notification_row_transparency_flag_values.textproto     | 6 ++++++
+ .../notification_shade_blur_flag_values.textproto           | 6 ++++++
+ 4 files changed, 24 insertions(+)
+ create mode 100644 aconfig/cp2a/com.android.systemui/bouncer_ui_revamp_2_flag_values.textproto
+ create mode 100644 aconfig/cp2a/com.android.systemui/bouncer_ui_revamp_flag_values.textproto
+ create mode 100644 aconfig/cp2a/com.android.systemui/notification_row_transparency_flag_values.textproto
+ create mode 100644 aconfig/cp2a/com.android.systemui/notification_shade_blur_flag_values.textproto
+
+diff --git a/aconfig/cp2a/com.android.systemui/bouncer_ui_revamp_2_flag_values.textproto b/aconfig/cp2a/com.android.systemui/bouncer_ui_revamp_2_flag_values.textproto
+new file mode 100644
+index 0000000..9b32ba6
+--- /dev/null
++++ b/aconfig/cp2a/com.android.systemui/bouncer_ui_revamp_2_flag_values.textproto
+@@ -0,0 +1,6 @@
++flag_value {
++  package: "com.android.systemui"
++  name: "bouncer_ui_revamp_2"
++  state: DISABLED
++  permission: READ_ONLY
++}
+diff --git a/aconfig/cp2a/com.android.systemui/bouncer_ui_revamp_flag_values.textproto b/aconfig/cp2a/com.android.systemui/bouncer_ui_revamp_flag_values.textproto
+new file mode 100644
+index 0000000..13ccea1
+--- /dev/null
++++ b/aconfig/cp2a/com.android.systemui/bouncer_ui_revamp_flag_values.textproto
+@@ -0,0 +1,6 @@
++flag_value {
++  package: "com.android.systemui"
++  name: "bouncer_ui_revamp"
++  state: DISABLED
++  permission: READ_ONLY
++}
+diff --git a/aconfig/cp2a/com.android.systemui/notification_row_transparency_flag_values.textproto b/aconfig/cp2a/com.android.systemui/notification_row_transparency_flag_values.textproto
+new file mode 100644
+index 0000000..3c695f5
+--- /dev/null
++++ b/aconfig/cp2a/com.android.systemui/notification_row_transparency_flag_values.textproto
+@@ -0,0 +1,6 @@
++flag_value {
++  package: "com.android.systemui"
++  name: "notification_row_transparency"
++  state: DISABLED
++  permission: READ_ONLY
++}
+diff --git a/aconfig/cp2a/com.android.systemui/notification_shade_blur_flag_values.textproto b/aconfig/cp2a/com.android.systemui/notification_shade_blur_flag_values.textproto
+new file mode 100644
+index 0000000..dd32b01
+--- /dev/null
++++ b/aconfig/cp2a/com.android.systemui/notification_shade_blur_flag_values.textproto
+@@ -0,0 +1,6 @@
++flag_value {
++  package: "com.android.systemui"
++  name: "notification_shade_blur"
++  state: DISABLED
++  permission: READ_ONLY
++}

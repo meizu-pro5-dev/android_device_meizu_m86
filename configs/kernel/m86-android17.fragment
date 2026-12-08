@@ -214,8 +214,19 @@ CONFIG_FW_LOADER_USER_HELPER=y
 CONFIG_FW_LOADER_USER_HELPER_FALLBACK=y
 
 # ------------------------------------------------------------------------------
-# 8. Optional Tracing & BTF Note
+# 8. Android 17 Tracing, BPF Events, GPU Memory Tracepoint & Power Wakelocks
 # ------------------------------------------------------------------------------
+# Required by Android 17 atrace/cutils-trace, bpfloader (gpuMem.o), and
+# system_server libmeminfo (ReadProcessGpuUsageKb -> /sys/fs/bpf/map_gpuMem_*).
+CONFIG_FTRACE=y
+CONFIG_TRACING=y
+CONFIG_PERF_EVENTS=y
+CONFIG_KPROBES=y
+CONFIG_KPROBE_EVENTS=y
+CONFIG_BPF_EVENTS=y
+CONFIG_GKI_HIDDEN_GPU_CONFIGS=y
+CONFIG_PM_WAKELOCKS=y
+
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 (unavailable in local
 # Ubuntu 20.04 GCC container, and adds ~4-5 MiB to uncompressed Image). Enable
 # via a separate btf.fragment on GCP Ubuntu 24.04 + sbootz if ever required.

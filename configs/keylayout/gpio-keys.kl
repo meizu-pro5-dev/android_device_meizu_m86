@@ -1,0 +1,15 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Keylayout for Meizu PRO 5 gpio-keys (exynos7420-m86.dts):
+#   KEY_VOLUMEDOWN = 114
+#   KEY_VOLUMEUP   = 115
+#   KEY_POWER      = 116
+#   KEY_LEFTMETA   = 125 (physical mBack home button press)
+#
+
+key 114   VOLUME_DOWN
+key 115   VOLUME_UP
+key 116   POWER
+key 125   HOME

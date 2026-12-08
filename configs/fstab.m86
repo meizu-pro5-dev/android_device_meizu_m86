@@ -1,5 +1,25 @@
-# Meizu PRO 5 (m86) fstab skeleton
-# TODO: Fill in exact UFS block paths (/dev/block/by-name/...) once partition layout
-#       (repartitioned super vs userdata image mount) is finalized.
-#<src>                                  <mnt_point>  <type>  <mnt_flags>                          <fs_mgr_flags>
-/dev/block/by-name/userdata             /data        ext4    noatime,nosuid,nodev                 wait,check,quota,formattable
+# Android fstab file for Meizu PRO 5 (m86 / Exynos 7420)
+# Physical GPT partitions on UFS (/sys/devices/platform/soc@0/15570000.ufs -> sda).
+# NO dynamic partitions / NO super.
+#
+#   sda41 system   -> /system   (EROFS lz4hc,9, first_stage_mount)
+#   sda42 custom   -> /vendor   (EROFS lz4hc,9, first_stage_mount)
+#   sda43 cache    -> /metadata (ext4, first_stage_mount, formattable)
+#   sda44 userdata -> /data     (ext4, latemount, Phase 1 unencrypted)
+#
+#<src>                                                                              <mnt_point>  <type>  <mnt_flags and options>                                    <fs_mgr_flags>
+/dev/block/platform/soc@0/15570000.ufs/by-name/system                               /system      erofs   ro                                                         wait,first_stage_mount
+/dev/block/platform/soc@0/15570000.ufs/by-name/custom                               /vendor      erofs   ro                                                         wait,first_stage_mount
+/dev/block/platform/soc@0/15570000.ufs/by-name/cache                                /metadata    ext4    noatime,nosuid,nodev,discard,errors=panic                  wait,check,formattable,first_stage_mount
+/dev/block/platform/soc@0/15570000.ufs/by-name/userdata                             /data        ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,errors=panic  latemount,wait,check,quota,formattable,reservedsize=128M
+/dev/block/platform/soc@0/15570000.ufs/by-name/efs                                  /efs         ext4    ro,noatime,nosuid,nodev                                    wait,recoveryonly
+/dev/block/platform/soc@0/15570000.ufs/by-name/misc                                 /misc        emmc    defaults                                                   defaults
+/dev/block/platform/soc@0/15570000.ufs/by-name/bootimg                              /boot        emmc    defaults                                                   defaults
+/dev/block/platform/soc@0/15570000.ufs/by-name/recovery                             /recovery    emmc    defaults                                                   defaults
+
+# Removable storage (MicroSD on 15560000.mmc; USB-OTG on DWC3 15400000.usb)
+/devices/platform/soc@0/15560000.mmc*                                               auto         auto    defaults                                                   voldmanaged=sdcard1:auto
+/devices/platform/soc@0/*usb@15400000/15400000.usb/xhci-hcd.*.auto/usb*             auto         auto    defaults                                                   voldmanaged=usb:auto
+
+# ZRAM swap (kernel CONFIG_ZRAM=y, zstd default; 50% scales cleanly for 3 GiB & 4 GiB SKUs)
+/dev/block/zram0                                                                    none         swap    defaults,discard                                           zramsize=50%,max_comp_streams=4

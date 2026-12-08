@@ -1,0 +1,152 @@
+From: FAROVITUS <farovitus@gmail.com>
+Subject: [PATCH] Allocate Exynos buffers without the llvmpipe 64x64 padding
+
+The exynos backend from 0001 allocates through
+drv_dumb_bo_create_ex(), which pads width and height to 64 pixels for
+llvmpipe tiles. Nothing on this phone uses llvmpipe. A 1440x2560 window
+buffer gets a 1472-pixel pitch: 15.07 MB instead of 14.75 MB, 320 KiB
+more per buffer, and the GPU and DECON step over the padding on every
+row.
+
+exynos gets its own bo_create:
+- RGB formats: rows aligned to 64 bytes and to a whole number of pixels
+  (DECON and the VPP take the pitch in pixels). 1440 pixels at 4 bytes
+  stay 5760 bytes. No height padding: panfrost lays out its own linear
+  images at the exact height too.
+- NV12 and NV21: rows aligned to 16 bytes, the pitch MFC writes decoded
+  frames at (ALIGN(width, 16)). The codec HAL allocates at the width and
+  padded height MFC reports, so the chroma plane lands where MFC writes
+  it. The old 64-pixel pitch differed from MFC's for widths that are not
+  a multiple of 64 (480, 720, 854). The chroma plane starts on a 64-byte
+  boundary, which panfrost needs to import a plane; MFC heights are
+  multiples of 16, so that adds nothing for decoded frames.
+- YV12 keeps its 64-pixel luma pitch and 16-byte aligned chroma.
+- The dumb buffer is created at 8 bpp with the pitch as its width, so
+  the kernel's pitch is the stride for every format, and it is as tall
+  as the planes need.
+
+Buffers stay write-combined dumb buffers: the exynos dma-buf export does
+no CPU cache maintenance, so a cached SW_READ_OFTEN buffer would read
+stale data.
+
+Not measured: memory, frame time and DECON or GPU bandwidth before and
+after, and video playback at a width that is not a multiple of 64. The
+pitch mismatch for those widths is from reading the MFC driver and the
+old allocation path.
+
+Signed-off-by: FAROVITUS <farovitus@gmail.com>
+---
+ dumb_driver.c |   90 ++++++++++++++++++++++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 89 insertions(+), 1 deletion(-)
+
+diff --git a/dumb_driver.c b/dumb_driver.c
+index 287f224..f71bbcd 100644
+--- a/dumb_driver.c
++++ b/dumb_driver.c
+@@ -9,6 +9,7 @@
+ #include "drv_helpers.h"
+ #include "drv_priv.h"
+ #include "util.h"
++#include <xf86drm.h>
+ 
+ #define INIT_DUMB_DRIVER_WITH_NAME(driver, _name)                                                  \
+ 	const struct backend backend_##driver = {                                                  \
+@@ -65,8 +66,95 @@
+ 	return -EINVAL;
+ }
+ 
++/*
++ * Exynos 7420: DECON and its VPP planes, panfrost and MFC all read linear
++ * rows at the pitch the buffer reports, so lay buffers out without the
++ * llvmpipe 64x64 tile padding of drv_dumb_bo_create_ex().
++ */
++static int exynos_bo_create(struct bo *bo, uint32_t width, uint32_t height, uint32_t format,
++			    uint64_t use_flags)
++{
++	struct drm_mode_create_dumb create_dumb = { 0 };
++	uint32_t padding[DRV_MAX_PLANES] = { 0 };
++	uint32_t cpp = drv_bytes_per_pixel_from_format(format, 0);
++	uint32_t stride, stride_align = 1;
++	int ret;
++
++	if (!cpp)
++		return -EINVAL;
++
++	switch (format) {
++	case DRM_FORMAT_NV12:
++	case DRM_FORMAT_NV21:
++		/*
++		 * MFC writes decoded rows at ALIGN(width, 16) and the chroma
++		 * right after the luma rows; the codec HAL asks for that
++		 * width and MFC's 16-line padded height, so this matches it.
++		 * Panfrost imports a plane only at a 64-byte aligned offset.
++		 */
++		stride = ALIGN(width, 16);
++		padding[0] = ALIGN(stride * height, 64) - stride * height;
++		break;
++	case DRM_FORMAT_YVU420_ANDROID:
++		/* YV12 chroma strides are half the luma stride, 16-byte aligned. */
++		stride = ALIGN(width, 64);
++		stride_align = 16;
++		break;
++	default:
++		/*
++		 * 64-byte rows that hold a whole number of pixels: DECON and
++		 * the VPP take the pitch in pixels.
++		 */
++		stride = ALIGN(width, 64 / (cpp & -cpp)) * cpp;
++		break;
++	}
++
++	ret = drv_bo_from_format_and_padding(bo, stride, stride_align, height, format, padding);
++	if (ret)
++		return ret;
++
++	/* With 8 bpp the kernel's pitch is the stride for every format. */
++	create_dumb.bpp = 8;
++	create_dumb.width = stride;
++	create_dumb.height = DIV_ROUND_UP(bo->meta.total_size, stride);
++
++	ret = drmIoctl(bo->drv->fd, DRM_IOCTL_MODE_CREATE_DUMB, &create_dumb);
++	if (ret) {
++		drv_loge("DRM_IOCTL_MODE_CREATE_DUMB failed (%d, %d)\n", bo->drv->fd, errno);
++		return -errno;
++	}
++
++	bo->handle.u32 = create_dumb.handle;
++	bo->meta.total_size = create_dumb.size;
++	return 0;
++}
++
++static int exynos_bo_create_with_modifiers(struct bo *bo, uint32_t width, uint32_t height,
++					   uint32_t format, const uint64_t *modifiers,
++					   uint32_t count)
++{
++	for (uint32_t i = 0; i < count; i++) {
++		if (modifiers[i] == DRM_FORMAT_MOD_LINEAR)
++			return exynos_bo_create(bo, width, height, format, 0);
++	}
++
++	return -EINVAL;
++}
++
++const struct backend backend_exynos = {
++	.name = "exynos",
++	.init = dumb_driver_init,
++	.bo_create = exynos_bo_create,
++	.bo_create_with_modifiers = exynos_bo_create_with_modifiers,
++	.bo_destroy = drv_dumb_bo_destroy,
++	.bo_import = drv_prime_bo_import,
++	.bo_export = drv_prime_bo_export,
++	.bo_map = drv_dumb_bo_map,
++	.bo_unmap = drv_bo_munmap,
++	.resolve_format_and_use_flags = drv_resolve_format_and_use_flags_helper,
++};
++
+ INIT_DUMB_DRIVER(evdi)
+-INIT_DUMB_DRIVER(exynos)
+ INIT_DUMB_DRIVER(komeda)
+ INIT_DUMB_DRIVER(marvell)
+ INIT_DUMB_DRIVER(meson)
+-- 
+2.34.1

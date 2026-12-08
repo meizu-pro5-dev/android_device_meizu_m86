@@ -1,0 +1,46 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FAROVITUS <farovitus@gmail.com>
+Date: Sun, 29 Nov 2026 13:55:00 +0200
+Subject: [PATCH] Pad Exynos RGB buffers to whole 16-line rows
+
+Video recording in Aperture failed on the first frame: the hardware
+encoder (MFC, RGB input) refused every input buffer (VIDIOC_QBUF
+failed, vb2: failed to attach dmabuf, -EFAULT). Aperture records at
+1080x1442; MFC reads packed RGB in whole 16-line macroblock rows, so
+the kernel sizes the input plane for 1456 rows, but 0004 allocates
+exactly 1442 rows and the buffer is too small.
+
+Add the missing rows to every packed buffer: the encoder's input
+surface does not carry the video-encoder usage flag at allocation, so
+the rows cannot be limited to encoder buffers. The cost is at most 15
+rows per buffer.
+
+Measured on SM-G920F (Lineage 24, zip -93, Aperture rear video): before,
+no frame encoded (ERROR_NO_VALID_DATA); after, a 1080x1442 H.264
+recording at 30.0 fps with the HAL fixes. Not measured: memory use
+across the system, which grows by under 1 % for heights that are not a
+multiple of 16.
+
+Signed-off-by: FAROVITUS <farovitus@gmail.com>
+---
+ dumb_driver.c |    8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/dumb_driver.c b/dumb_driver.c
+--- a/dumb_driver.c
++++ b/dumb_driver.c
+@@ -106,6 +106,14 @@
+ 		 * the VPP take the pitch in pixels.
+ 		 */
+ 		stride = ALIGN(width, 64 / (cpp & -cpp)) * cpp;
++		/*
++		 * MFC reads packed RGB encoder input in whole 16-line
++		 * macroblock rows and refuses a buffer that ends before the
++		 * last one (a 1080x1442 recording needs 1456 rows). The
++		 * encoder's input surface does not carry the encoder usage
++		 * flag here, so every packed buffer gets the rows.
++		 */
++		padding[0] = stride * (ALIGN(height, 16) - height);
+ 		break;
+ 	}
+ 

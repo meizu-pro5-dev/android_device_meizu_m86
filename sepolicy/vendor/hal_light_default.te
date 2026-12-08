@@ -1,0 +1,9 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+allow hal_light_default sysfs_m86_light:dir r_dir_perms;
+allow hal_light_default sysfs_m86_light:file rw_file_perms;
+allow hal_light_default sysfs_leds:dir r_dir_perms;
+allow hal_light_default sysfs_leds:file rw_file_perms;

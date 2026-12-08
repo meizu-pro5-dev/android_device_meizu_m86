@@ -1,0 +1,11 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+# Dynamic serial number
+ro.vendor.serialno               u:object_r:vendor_m86_serial_prop:s0 exact string
+
+# Mesa3D Panfrost & minigbm debug options
+vendor.mesa.                     u:object_r:vendor_m86_graphics_prop:s0
+vendor.minigbm.                  u:object_r:vendor_m86_graphics_prop:s0

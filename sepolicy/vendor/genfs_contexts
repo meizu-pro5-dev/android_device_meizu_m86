@@ -1,0 +1,18 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+# DRM / KMS (DECON7 exynos-drm) & Mali-T760 (Panfrost) uevent for libdrm
+genfscon sysfs /devices/platform/exynos-drm/uevent                                           u:object_r:sysfs_gpu:s0
+genfscon sysfs /devices/platform/soc@0/14ac0000.gpu/uevent                                   u:object_r:sysfs_gpu:s0
+
+# Panel backlight (m86-panel) & notification LED (TI LP5562 m86:white:breath)
+genfscon sysfs /devices/platform/13900000.dsi/13900000.dsi.0/backlight/m86-panel             u:object_r:sysfs_m86_light:s0
+genfscon sysfs /devices/platform/i2c-lp5562/i2c-13/13-0030/leds/m86:white:breath             u:object_r:sysfs_m86_light:s0
+
+# Battery fuel gauge (TI BQ27532)
+genfscon sysfs /devices/platform/soc@0/14e00000.i2c/i2c-6/6-0055/power_supply/m86-bq27532    u:object_r:sysfs_batteryinfo:s0
+
+# USB DWC3 wakeup source
+genfscon sysfs /devices/platform/soc@0/soc@0:usb@15400000/15400000.usb/wakeup                u:object_r:sysfs_wakeup:s0

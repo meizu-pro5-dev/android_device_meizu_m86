@@ -1,16 +1,55 @@
-# Meizu PRO 5 (m86 / Exynos 7420) initial ueventd.m86.rc skeleton
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# ueventd rules for Meizu PRO 5 (m86 / Exynos 7420)
+#
 
-# Firmware search path
+# Firmware search paths (Wi-Fi brcmfmac, BT btbcm, MFC v9, ES705 DSP)
 firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 
-# DRM / KMS (DECON7) & Mali-T760 (Panfrost)
-/dev/dri/card*            0660   system     graphics
-/dev/dri/renderD*         0666   system     graphics
+# DRM / KMS (DECON7 exynos-drm) & Mali-T760 GPU (Panfrost)
+# Both card* and renderD* must be 0666 system graphics for minigbm + Panfrost.
+/dev/dri/card*                                                0666   system     graphics
+/dev/dri/renderD*                                             0666   system     graphics
+
+# Bluetooth RFKILL (btlinux AIDL HAL unblocks Bluetooth via /dev/rfkill)
+/dev/rfkill                                                   0660   bluetooth  bluetooth
+
+# Input devices (drv260x:haptics EV_FF, fpc1155-mback, ST FTS touch, headset, gpio-keys)
+/dev/input/event*                                             0660   system     input
 
 # DMA-BUF Heaps
-/dev/dma_heap/system      0444   system     system
+/dev/dma_heap/system                                          0444   system     system
 
-# V4L2 (s5p-mfc v9 + FIMC-BNS camera)
-/dev/video*               0660   mediacodec camera
-/dev/media*               0660   camera     camera
-/dev/v4l-subdev*          0660   camera     camera
+# Hardware RTC (S2MPS15 PMIC)
+/dev/rtc0                                                     0660   system     system
+
+# V4L2 (s5p-mfc v9 & FIMC-BNS camera)
+/dev/video*                                                   0660   mediacodec camera
+/dev/media*                                                   0660   camera     camera
+/dev/v4l-subdev*                                              0660   camera     camera
+
+# Panel backlight (/sys/class/backlight/m86-panel, max=255)
+/sys/class/backlight/m86-panel           brightness           0664   system     system
+/sys/class/backlight/m86-panel           bl_power             0664   system     system
+/sys/class/backlight/m86-panel           max_brightness       0444   system     system
+/sys/devices/platform/13900000.dsi/13900000.dsi.0/backlight/m86-panel   brightness     0664   system     system
+/sys/devices/platform/13900000.dsi/13900000.dsi.0/backlight/m86-panel   bl_power       0664   system     system
+
+# Notification breathing LED (TI LP5562: /sys/class/leds/m86:white:breath)
+# delay_on and delay_off are created dynamically when trigger="timer" is written.
+/sys/class/leds/m86:white:breath         brightness           0660   system     system
+/sys/class/leds/m86:white:breath         max_brightness       0444   system     system
+/sys/class/leds/m86:white:breath         trigger              0660   system     system
+/sys/class/leds/m86:white:breath         delay_on             0660   system     system
+/sys/class/leds/m86:white:breath         delay_off            0660   system     system
+/sys/devices/platform/i2c-lp5562/i2c-*/*-0030/leds/m86:white:breath           brightness     0660   system     system
+/sys/devices/platform/i2c-lp5562/i2c-*/*-0030/leds/m86:white:breath           trigger        0660   system     system
+/sys/devices/platform/i2c-lp5562/i2c-*/*-0030/leds/m86:white:breath           delay_on       0660   system     system
+/sys/devices/platform/i2c-lp5562/i2c-*/*-0030/leds/m86:white:breath           delay_off      0660   system     system
+
+# Battery fuel gauge (TI BQ27532)
+/sys/class/power_supply/m86-bq27532      capacity             0444   system     system
+/sys/class/power_supply/m86-bq27532      status               0444   system     system
+/sys/class/power_supply/m86-bq27532      temp                 0444   system     system

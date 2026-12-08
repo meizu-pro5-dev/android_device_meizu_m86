@@ -2,53 +2,154 @@
 # Copyright (C) 2026 Meizu PRO 5 Mainline Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# Meizu PRO 5 (m86 / Exynos 7420) BoardConfig skeleton
-# Boot contract values come directly from pro5-mainline-workspace bootlib.py.
+# Meizu PRO 5 (m86 / Exynos 7420) — Android 17 (LineageOS 24.0 cp2a) BoardConfig
+# Phase 1 bring-up contract: physical GPT partitions, EROFS lz4hc, dual-ABI
+# (arm64-v8a + armeabi-v7a), prebuilt mainline 6.6.144 kernel, pure AIDL HALs.
 #
 
 DEVICE_PATH := device/meizu/m86
 
-# Architecture (Exynos 7420: ARMv8.0 4x Cortex-A57 + 4x Cortex-A53, 4 KiB pages only)
+# Architecture: Exynos 7420 (4x Cortex-A57 + 4x Cortex-A53, ARMv8.0, 4 KiB pages)
+# Dual 64+32-bit ABI (matches core_64_bit.mk).
 TARGET_ARCH := arm64
 TARGET_ARCH_VARIANT := armv8-a
 TARGET_CPU_ABI := arm64-v8a
-TARGET_CPU_VARIANT := cortex-a53
-TARGET_CPU_VARIANT_RUNTIME := cortex-a53
+TARGET_CPU_ABI2 :=
+TARGET_CPU_VARIANT := generic
+TARGET_CPU_VARIANT_RUNTIME := cortex-a57
 
+TARGET_2ND_ARCH := arm
+TARGET_2ND_ARCH_VARIANT := armv8-a
+TARGET_2ND_CPU_ABI := armeabi-v7a
+TARGET_2ND_CPU_ABI2 := armeabi
+TARGET_2ND_CPU_VARIANT := generic
+TARGET_2ND_CPU_VARIANT_RUNTIME := cortex-a53
+TARGET_NR_CPUS := 8
+
+# Platform
+BOARD_VENDOR := meizu
 TARGET_BOARD_PLATFORM := exynos7420
+TARGET_SOC := exynos7420
 TARGET_BOOTLOADER_BOARD_NAME := m86
 TARGET_NO_BOOTLOADER := true
+TARGET_NO_RADIOIMAGE := true
 
-# Kernel (decoupled prebuilt mainline 6.6 Image + /vendor/lib/modules/*.ko)
+# Non-A/B physical GPT device (NO dynamic partitions / NO super)
+AB_OTA_UPDATER := false
+
+# Kernel: prebuilt ACK 6.6.144-m86-a17 Image (CONFIG_M86_BUILTIN_DTB=y, PRO5-INITRD-r3)
+# Intentionally leave TARGET_KERNEL_SOURCE and TARGET_PREBUILT_KERNEL_HEADERS unset
+# so Soong uses bionic's per-arch UAPI headers for 64-bit and 32-bit builds (avoids
+# arm64 sigcontext.h __uint128_t breakage on 32-bit clang).
 TARGET_KERNEL_ARCH := arm64
 TARGET_KERNEL_HEADER_ARCH := arm64
+TARGET_LINUX_KERNEL_VERSION := 6.6
 TARGET_FORCE_PREBUILT_KERNEL := true
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/Image
 BOARD_KERNEL_IMAGE_NAME := Image
 BOARD_VENDOR_KERNEL_MODULES := $(wildcard $(DEVICE_PATH)/prebuilt/modules/*.ko)
 
-# Measured PRO 5 S-Boot boot.img contract (header v0)
+# S-Boot v0 boot.img contract (verified against live /dev/sda26 backup-sda26-bootimg.img:
+# kernel_addr=0x40080000, ramdisk_addr=0x42000000, tags_addr=0x40000100, page_size=4096).
+BOARD_BOOTIMG_HEADER_VERSION := 0
 BOARD_KERNEL_PAGESIZE := 4096
 BOARD_KERNEL_BASE := 0x40000000
-BOARD_MKBOOTIMG_ARGS := --kernel_offset 0x00080000 --ramdisk_offset 0x02000000 --tags_offset 0x00000100
+BOARD_KERNEL_OFFSET := 0x00080000
+BOARD_RAMDISK_OFFSET := 0x02000000
+BOARD_KERNEL_TAGS_OFFSET := 0x00000100
+BOARD_MKBOOTIMG_ARGS := \
+    --kernel_offset $(BOARD_KERNEL_OFFSET) \
+    --ramdisk_offset $(BOARD_RAMDISK_OFFSET) \
+    --tags_offset $(BOARD_KERNEL_TAGS_OFFSET)
+BOARD_RAMDISK_USE_XZ := true
+
+# Kernel cmdline (merged with builtin exynos7420-m86.dts /chosen/bootargs by PRO5-INITRD-r3;
+# note serial0 = &serial_2 in DTS maps physical UART2 0x14c30000 to ttySAC0).
+BOARD_KERNEL_CMDLINE := \
+    console=ttySAC0,115200n8 \
+    earlycon=exynos4210,0x14c30000 \
+    log_buf_len=4M \
+    androidboot.hardware=m86 \
+    androidboot.boot_devices=soc@0/15570000.ufs \
+    androidboot.selinux=permissive \
+    androidboot.init_fatal_reboot_target=recovery \
+    firmware_class.path=/vendor/firmware \
+    loop.max_part=7
+
+# Physical GPT Partitions (UFS 15570000.ufs, 4 KiB sectors; NO dynamic partitions / NO super)
+#   sda26 bootimg  = 24 MiB (25,161,728 B safety margin = 24 MiB - 4 KiB)
+#   sda27 recovery = 32 MiB (33,554,432 B)
+#   sda41 system   =  8 GiB (8,589,934,592 B) -> / (EROFS lz4hc,9)
+#   sda42 custom   = 512 MiB (536,870,912 B)  -> /vendor (EROFS lz4hc,9)
+#   sda43 cache    = 512 MiB (536,870,912 B)  -> /metadata (ext4; no cache.img built)
+#   sda44 userdata = ~49 GiB (52,613,349,376 B) -> /data (ext4)
+BOARD_FLASH_BLOCK_SIZE := 262144
 BOARD_BOOTIMAGE_PARTITION_SIZE := 25161728
+BOARD_RECOVERYIMAGE_PARTITION_SIZE := 33554432
+BOARD_SYSTEMIMAGE_PARTITION_SIZE := 8589934592
+BOARD_SYSTEMIMAGE_FILE_SYSTEM_TYPE := erofs
+TARGET_COPY_OUT_VENDOR := vendor
+BOARD_VENDORIMAGE_PARTITION_SIZE := 536870912
+BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := erofs
+BOARD_EROFS_COMPRESSOR := lz4hc,9
 
-# Kernel cmdline (permissive during initial bring-up; switch to enforcing once policies settle)
-BOARD_KERNEL_CMDLINE := androidboot.hardware=m86 androidboot.selinux=permissive
+# sda43 (cache) is mounted as /metadata; do NOT define BOARD_CACHEIMAGE_FILE_SYSTEM_TYPE.
+# BOARD_CACHEIMAGE_PARTITION_SIZE is preserved for non-A/B OTA misc_info.txt via build/make/0002.
+BOARD_USES_METADATA_PARTITION := true
+BOARD_CACHEIMAGE_PARTITION_SIZE := 536870912
 
-# Display / Open-Source Graphics (DECON7 DRM/KMS + Mesa Panfrost Mali-T760 GLES 3.1)
-TARGET_USES_HWC2 := true
-# Mali-T760 Midgard lacks conformant Vulkan: force SkiaGL in vendor/system props
-
-# Filesystems & Partitions (TODO: finalize after choosing super-repartition vs userdata-loop layout)
+BOARD_USERDATAIMAGE_PARTITION_SIZE := 52613349376
+BOARD_USERDATAIMAGE_FILE_SYSTEM_TYPE := ext4
 TARGET_USERIMAGES_USE_EXT4 := true
 TARGET_USERIMAGES_USE_F2FS := true
-BOARD_VENDORIMAGE_FILE_SYSTEM_TYPE := ext4
-TARGET_COPY_OUT_VENDOR := vendor
+BOARD_HAS_LARGE_FILESYSTEM := true
 
-# SELinux
+# Recovery (separate physical sda27 partition)
+TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/configs/fstab.m86
+TARGET_RECOVERY_PIXEL_FORMAT := RGBX_8888
+TARGET_OTA_ASSERT_DEVICE := m86
+
+# Display (5.7" 1080x1920 AMOLED, xxhdpi 480 dpi)
+TARGET_SCREEN_DENSITY := 480
+HWUI_COMPILE_FOR_PERF := true
+
+# Graphics: DECON7 exynos-drm + minigbm + drm_hwcomposer + Mesa Panfrost (Mali-T760)
+TARGET_USES_HWC2 := true
+NUM_FRAMEBUFFER_SURFACE_BUFFERS := 3
+
+# Wi-Fi (BCM43455 PCIe via mainline brcmfmac over nl80211; uses stub driver-cmd lib)
+BOARD_WLAN_DEVICE := bcmdhd
+BOARD_WPA_SUPPLICANT_DRIVER := NL80211
+BOARD_HOSTAPD_DRIVER := NL80211
+WPA_SUPPLICANT_VERSION := VER_0_8_X
+WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY := true
+
+# Bluetooth (BCM43455 UART4 serdev hci_bcm -> AOSP btlinux AIDL HAL)
+BOARD_HAVE_BLUETOOTH := true
+
+# Properties
+BOARD_PROPERTY_OVERRIDES_SPLIT_ENABLED := true
+TARGET_SYSTEM_PROP += $(DEVICE_PATH)/system.prop
+TARGET_VENDOR_PROP += $(DEVICE_PATH)/vendor.prop
+
+# LMKD stats logging
+TARGET_LMKD_STATS_LOG := true
+
+# Dexpreopt
+ifeq ($(HOST_OS),linux)
+  ifneq ($(TARGET_BUILD_VARIANT),eng)
+    WITH_DEXPREOPT_BOOT_IMG_AND_SYSTEM_SERVER_ONLY ?= false
+    WITH_DEXPREOPT := true
+  endif
+endif
+
+# SELinux (permissive during Phase 1 bring-up)
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
-SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/private
+SELINUX_IGNORE_NEVERALLOWS := true
 
-# VINTF
+# VINTF (Android 17 FCM 202604, pure AIDL)
 DEVICE_MANIFEST_FILE += $(DEVICE_PATH)/manifests/manifest.xml
+PRODUCT_ENFORCE_VINTF_MANIFEST_OVERRIDE := true
+
+# Vendor security patch level
+VENDOR_SECURITY_PATCH := 2026-04-05

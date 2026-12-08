@@ -1,0 +1,12 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+# Dynamic handset serial read from private partition slot 0
+vendor_internal_prop(vendor_m86_serial_prop)
+get_prop(hal_bluetooth_default, vendor_m86_serial_prop)
+
+# Mesa3D Panfrost & minigbm debug properties read by graphics clients
+vendor_restricted_prop(vendor_m86_graphics_prop)
+get_prop({ domain -isolated_app_all }, vendor_m86_graphics_prop)

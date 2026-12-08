@@ -1,0 +1,44 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: FAROVITUS <farovitus@gmail.com>
+Date: Sun, 29 Nov 2026 05:32:39 +0200
+Subject: [PATCH] Keep Exynos camera buffers off the display planes
+
+The camera preview never started: SurfaceView buffers for the camera
+(IMPLEMENTATION_DEFINED with camera write, texture and composer overlay
+usage) failed to allocate:
+
+  minigbm: Failed to allocate. Unsupported combination: pixel
+  format:IMPLEMENTATION_DEFINED, drm format:DRM_FOURCC_9998, ...
+  GraphicBufferAllocator: Failed to allocate (1600 x 1200) layerCount 1
+  format 34 usage 20903
+
+The camera branch of drv_resolve_format_and_use_flags() picks NV12 but
+keeps the scanout hint, and the exynos backend offers NV12 without
+scanout unless KMS exposes an NV12 plane (0003), so no combination
+matched. Drop the scanout hint for camera NV12 on exynos, as 0002 does
+for flexible video buffers: the composer composes those layers on the
+GPU.
+
+Measured on SM-G920F (Lineage 24, front camera in Aperture): before, no
+preview buffer allocated; after, preview at 30.2 fps. Not measured: a
+camera layer on a DECON plane, which the composer does not offer for
+NV12 here.
+
+Signed-off-by: FAROVITUS <farovitus@gmail.com>
+---
+ drv_helpers.c |    3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/drv_helpers.c b/drv_helpers.c
+--- a/drv_helpers.c
++++ b/drv_helpers.c
+@@ -622,6 +622,9 @@
+ 		/* Common camera implementation defined format. */
+ 		if (use_flags & (BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE)) {
+ 			*out_format = DRM_FORMAT_NV12;
++			/* The Exynos display requires GPU composition for NV12. */
++			if (!strcmp(drv_get_name(drv), "exynos"))
++				*out_use_flags &= ~BO_USE_SCANOUT;
+ 		} else {
+ 			/* HACK: See b/28671744 */
+ 			*out_format = DRM_FORMAT_XBGR8888;

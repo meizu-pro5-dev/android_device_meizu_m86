@@ -2,36 +2,149 @@
 # Copyright (C) 2026 Meizu PRO 5 Mainline Project
 # SPDX-License-Identifier: Apache-2.0
 #
+# Meizu PRO 5 (m86 / Exynos 7420) — Android 17 (LineageOS 24.0 cp2a) Device Configuration
+#
 
 LOCAL_PATH := device/meizu/m86
 
-# Vendor firmware & proprietary files (minimal set: Wi-Fi, BT, MFC, ES705, Modem)
-$(call inherit-product-if-exists, vendor/meizu/m86/m86-vendor.mk)
+# Non-A/B partition configuration
+$(call inherit-product, $(SRC_TARGET_DIR)/product/non_ab_device.mk)
 
-# Screen density (1080x1920 5.7" AMOLED)
-PRODUCT_AAPT_CONFIG := normal xhdpi xxhdpi
+# Dalvik / ART heap configuration for 4 GiB RAM (without this ART defaults to 16 MiB growth limit -> SystemUI OOM)
+$(call inherit-product, frameworks/native/build/phone-xhdpi-4096-dalvik-heap.mk)
+
+# Mainline 6.6.144-m86-a17 kernel (GCC-built, non-GKI); keep full FCM 202604 HAL VINTF
+# enforcement while skipping kernel-config matrix check (FCM 202604 expects 6.18 GKI).
+PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := false
+
+# Vendor firmware & Mesa3D Panfrost GLES 3.1 (arm64 + arm)
+$(call inherit-product, vendor/meizu/m86/m86-vendor.mk)
+$(call inherit-product-if-exists, vendor/meizu/m86/mesa/mesa.mk)
+
+# Soong namespaces
+PRODUCT_SOONG_NAMESPACES += \
+    $(LOCAL_PATH) \
+    vendor/meizu/m86 \
+    vendor/meizu/m86/mesa
+
+# Screen density (1080x1920 5.7" AMOLED, xxhdpi 480 dpi)
+PRODUCT_AAPT_CONFIG := normal
 PRODUCT_AAPT_PREF_CONFIG := xxhdpi
-
-# Force SkiaGL for Mali-T760 (Panfrost OpenGL ES 3.1, no conformant Vulkan)
-PRODUCT_VENDOR_PROPERTIES += \
-    debug.hwui.renderer=skiagl \
-    ro.hardware.egl=mesa \
-    ro.hardware.gralloc=minigbm
-
-# Init scripts & fstab
-PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/init/init.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.rc \
-    $(LOCAL_PATH)/init/ueventd.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc \
-    $(LOCAL_PATH)/configs/fstab.m86:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.m86
 
 # Overlays
 DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
 
-# TODO (Bring-up Phase 1):
-#   - Mesa Panfrost + minigbm + drm_hwcomposer packages
-#   - AIDL health / light / power / vibrator / usb HALs
-# TODO (Bring-up Phase 2):
-#   - Wi-Fi (brcmfmac) + Bluetooth (btlinux)
-#   - Audio (WM8998 + TFA9890 + ES9018K2M)
-#   - Video (v4l2_codec2 -> s5p-mfc v9)
-#   - Sensors (IIO AIDL HAL) & Camera (libcamera / V4L2 AIDL)
+# Speed profile services to reduce RAM & storage footprint
+PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed-profile
+PRODUCT_USE_PROFILE_FOR_BOOT_IMAGE := true
+
+# Init scripts, ueventd, dynamic serialno helper, and fstab
+# Install fstab.m86 into BOTH first-stage ramdisk (/fstab.m86) and /vendor/etc/fstab.m86
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/fstab.m86:$(TARGET_COPY_OUT_RAMDISK)/fstab.m86 \
+    $(LOCAL_PATH)/configs/fstab.m86:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.m86 \
+    $(LOCAL_PATH)/init/init.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.rc \
+    $(LOCAL_PATH)/init/init.m86.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.usb.rc \
+    $(LOCAL_PATH)/init/ueventd.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc \
+    $(LOCAL_PATH)/init/m86-serial.sh:$(TARGET_COPY_OUT_VENDOR)/bin/m86-serial.sh
+
+# Task profiles override (keep SurfaceFlinger & RenderEngine on foreground cpuset)
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/task_profiles.json:$(TARGET_COPY_OUT_VENDOR)/etc/task_profiles.json
+
+# Input keylayouts & touchscreen IDC
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/keylayout/gpio-keys.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/gpio-keys.kl \
+    $(LOCAL_PATH)/configs/keylayout/fpc1155-mback.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/fpc1155-mback.kl \
+    $(LOCAL_PATH)/configs/idc/Meizu_PRO_5_ST_FTS.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Meizu_PRO_5_ST_FTS.idc
+
+# Graphics: minigbm (AIDL IAllocator V3 + native mapper@5.0) + drm_hwcomposer (AIDL HWC3 V5)
+# Mesa3D Panfrost EGL/GLES3.1 libraries are pulled in by vendor/meizu/m86/mesa/mesa.mk.
+PRODUCT_PACKAGES += \
+    android.hardware.graphics.allocator-service.minigbm \
+    mapper.minigbm \
+    android.hardware.composer.hwc3-service.drm \
+    libdrm
+
+# Health (AIDL IHealth V5 + charger mode)
+PRODUCT_PACKAGES += \
+    android.hardware.health-service.example
+
+# Power (AIDL IPower V7, Phase 1 example HAL)
+PRODUCT_PACKAGES += \
+    android.hardware.power-service.example
+
+# USB (AIDL IUsb V4)
+PRODUCT_PACKAGES += \
+    android.hardware.usb-service.basic
+
+# Light (custom PRO 5 AIDL ILights V2: m86-panel backlight + m86:white:breath LED)
+PRODUCT_PACKAGES += \
+    android.hardware.light-service.m86
+
+# Vibrator (custom PRO 5 AIDL IVibrator V2: drv260x EV_FF FF_RUMBLE)
+PRODUCT_PACKAGES += \
+    android.hardware.vibrator-service.m86
+
+# KeyMint & Gatekeeper (Phase 1 software / non-TEE, pure AIDL)
+PRODUCT_PACKAGES += \
+    android.hardware.security.keymint-service.nonsecure \
+    com.android.hardware.gatekeeper.nonsecure
+
+# Audio (Phase 1 AIDL example APEX stub so audioserver boots cleanly)
+PRODUCT_PACKAGES += \
+    com.android.hardware.audio
+
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/audio/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml \
+    $(LOCAL_PATH)/configs/audio/audio_effects_config.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_effects_config.xml \
+    frameworks/av/services/audiopolicy/config/audio_policy_volumes.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_volumes.xml \
+    frameworks/av/services/audiopolicy/config/default_volume_tables.xml:$(TARGET_COPY_OUT_VENDOR)/etc/default_volume_tables.xml \
+    frameworks/av/services/audiopolicy/config/r_submix_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/r_submix_audio_policy_configuration.xml \
+    frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml \
+    frameworks/av/services/audiopolicy/config/a2dp_in_audio_policy_configuration_7_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/a2dp_in_audio_policy_configuration_7_0.xml \
+    frameworks/av/services/audiopolicy/config/bluetooth_audio_policy_configuration_7_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_audio_policy_configuration_7_0.xml
+
+# DRM (ClearKey AIDL)
+PRODUCT_PACKAGES += \
+    android.hardware.drm-service.clearkey
+
+# Wi-Fi (BCM43455 PCIe via brcmfmac + nl80211)
+PRODUCT_PACKAGES += \
+    android.hardware.wifi-service \
+    wpa_supplicant \
+    wpa_supplicant.conf \
+    hostapd \
+    libwpa_client \
+    wificond
+
+# wpa_supplicant.conf is generated & installed to /vendor/etc/wifi/ by
+# hardware/broadcom/wlan/bcmdhd/config/Android.bp when BOARD_WLAN_DEVICE=bcmdhd.
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/wifi/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
+    $(LOCAL_PATH)/configs/wifi/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf
+
+# Bluetooth (BCM43455 serdev UART4 -> btlinux AIDL IBluetoothHci V1)
+PRODUCT_PACKAGES += \
+    android.hardware.bluetooth-service.default
+
+# Hardware feature permissions
+PRODUCT_COPY_FILES += \
+    frameworks/native/data/etc/handheld_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/handheld_core_hardware.xml \
+    frameworks/native/data/etc/android.hardware.touchscreen.multitouch.jazzhand.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.touchscreen.multitouch.jazzhand.xml \
+    frameworks/native/data/etc/android.hardware.usb.accessory.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.usb.accessory.xml \
+    frameworks/native/data/etc/android.hardware.usb.host.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.usb.host.xml \
+    frameworks/native/data/etc/android.hardware.wifi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.xml \
+    frameworks/native/data/etc/android.hardware.wifi.direct.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.direct.xml \
+    frameworks/native/data/etc/android.hardware.bluetooth.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth.xml \
+    frameworks/native/data/etc/android.hardware.bluetooth_le.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth_le.xml \
+    frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml \
+    frameworks/native/data/etc/android.software.picture_in_picture.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.picture_in_picture.xml \
+    frameworks/native/data/etc/android.software.midi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.midi.xml
+
+# Hung-task detector on debug builds (reboots on 120s I/O deadlock instead of silent hang)
+ifneq ($(TARGET_BUILD_VARIANT),user)
+PRODUCT_SYSTEM_PROPERTIES += \
+    ro.khungtask.enable=true \
+    ro.khungtask.timeout=120
+endif

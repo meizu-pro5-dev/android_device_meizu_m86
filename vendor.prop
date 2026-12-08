@@ -1,0 +1,45 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Vendor properties for Meizu PRO 5 (m86 / Exynos 7420)
+#
+
+# SoC identification
+ro.chipname=exynos7420
+ro.soc.manufacturer=Samsung
+ro.soc.model=Exynos 7420
+
+# Graphics (DECON7 exynos-drm + minigbm + drm_hwcomposer + Mesa Panfrost GLES 3.1)
+# Mesa-specific props use ?= so vendor/meizu/m86/mesa/mesa.mk can set them cleanly without collision.
+ro.hardware.gralloc=minigbm
+ro.hardware.egl?=mesa
+ro.opengles.version?=196609
+debug.hwui.renderer?=skiagl
+
+# Bluetooth (BCM43455 via btlinux AIDL HAL)
+bluetooth.device.class_of_device=90,2,12
+bluetooth.profile.a2dp.source.enabled?=true
+bluetooth.profile.asha.central.enabled?=true
+bluetooth.profile.avrcp.target.enabled?=true
+bluetooth.profile.bas.client.enabled?=true
+bluetooth.profile.gatt.enabled?=true
+bluetooth.profile.hfp.ag.enabled?=true
+bluetooth.profile.hid.device.enabled?=true
+bluetooth.profile.hid.host.enabled?=true
+bluetooth.profile.map.server.enabled?=true
+bluetooth.profile.opp.enabled?=true
+bluetooth.profile.pan.nap.enabled?=true
+bluetooth.profile.pan.panu.enabled?=true
+bluetooth.profile.pbap.server.enabled?=true
+bluetooth.profile.sap.server.enabled?=true
+
+# Wi-Fi (BCM43455 PCIe via brcmfmac)
+wifi.interface=wlan0
+wifi.direct.interface=p2p-dev-wlan0
+
+# Audio volume steps
+ro.config.alarm_vol_steps=15
+ro.config.media_vol_steps=25
+ro.config.system_vol_steps=15
+ro.config.vc_call_vol_steps=7

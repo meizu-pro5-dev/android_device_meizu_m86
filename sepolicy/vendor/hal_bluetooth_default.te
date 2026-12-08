@@ -1,0 +1,7 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+# btlinux AIDL HAL unblocks Bluetooth via /dev/rfkill
+allow hal_bluetooth_default m86_rfkill_device:chr_file rw_file_perms;

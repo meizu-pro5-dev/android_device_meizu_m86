@@ -1,0 +1,46 @@
+From 19c543cec1bd6389cf0cc02fe97934c33fca5818 Mon Sep 17 00:00:00 2001
+From: FAROVITUS <farovitus@gmail.com>
+Date: Thu, 26 Nov 2026 17:20:44 +0200
+Subject: [PATCH] rust: work around Cortex-A53 erratum 835769 on arm64
+
+My phone's A53 cluster is r0p2, which has erratum 835769: a 64-bit
+multiply-accumulate directly after a load, store or prefetch can give
+a wrong result. Clang puts a NOP between such pairs by default for
+Android targets, so C and C++ code is covered, but rustc never does.
+
+Counting such pairs (LLVM's rule, adjacent pairs) in the 20261116 system
+image: libc, libart, libgui, libskia, libsurfaceflinger and libbinder
+have 0; all 3655 are in code that links AOSP Rust, e.g. prefetch 348,
+libinputflinger 333, libinput 331, hidservice 293, libminikin 289,
+libhwui 149 (crabbyavif, fontations), keystore2 143.
+
+Pass the LLVM target feature +fix-cortex-a53-835769 to rustc for arm64.
+rustc 1.91 warns that the feature is unknown to it but passes it to
+LLVM, which inserts the NOP; -D warnings does not turn that warning
+into an error. The same flag in my kernel build took its pairs from
+1518 to 0.
+
+Not built yet: this needs the platform build.
+
+Signed-off-by: FAROVITUS <farovitus@gmail.com>
+---
+ rust/config/arm64_device.go | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/rust/config/arm64_device.go b/rust/config/arm64_device.go
+index 0a01892..b56c20e 100644
+--- a/rust/config/arm64_device.go
++++ b/rust/config/arm64_device.go
+@@ -25,6 +25,9 @@ import (
+ var (
+ 	Arm64RustFlags = []string{
+ 		"-C force-frame-pointers=y",
++		// Clang works around Cortex-A53 erratum 835769 by default for
++		// Android targets; rustc does not, so ask for it here.
++		"-C target-feature=+fix-cortex-a53-835769",
+ 	}
+ 	Arm64ArchFeatureRustFlags = map[string][]string{
+ 		// branch-protection=bti,pac-ret is equivalent to Clang's mbranch-protection=standard
+-- 
+2.54.0 (Apple Git-157)
+

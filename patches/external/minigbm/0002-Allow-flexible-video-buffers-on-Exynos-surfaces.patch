@@ -1,0 +1,76 @@
+From: FAROVITUS <farovitus@gmail.com>
+Subject: [PATCH] Allow flexible video buffers on Exynos display surfaces
+
+When I start hardware AVC playback into a SurfaceView, the allocator
+combines the video decoder, texture and scanout usage flags. Exynos
+resolves YCbCr_420_888 to linear NV12, which its backend supports for
+decoding and texturing. The Exynos 7420 display planes do not accept
+NV12, so the scanout hint rejects the allocation before playback
+can start.
+
+Keep NV12 and the decoder usage. Clear the optional scanout hint for
+Exynos flexible NV12 textures so SurfaceFlinger can composite them
+on the GPU. Preserve scanout for RGB and the other backends.
+
+Signed-off-by: FAROVITUS <farovitus@gmail.com>
+---
+ drv_helpers.c | 51 lines in the hunk
+ 1 file changed, 28 insertions(+), 23 deletions(-)
+
+diff --git a/drv_helpers.c b/drv_helpers.c
+--- a/drv_helpers.c
++++ b/drv_helpers.c
+@@ -617,25 +617,30 @@ void drv_resolve_format_and_use_flags_helper(struct driver *drv, uint32_t format,
+ {
+-	*out_format = format;
+-	*out_use_flags = use_flags;
+-	switch (format) {
+-	case DRM_FORMAT_FLEX_IMPLEMENTATION_DEFINED:
+-		/* Common camera implementation defined format. */
+-		if (use_flags & (BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE)) {
+-			*out_format = DRM_FORMAT_NV12;
+-		} else {
+-			/* HACK: See b/28671744 */
+-			*out_format = DRM_FORMAT_XBGR8888;
+-			*out_use_flags &= ~BO_USE_HW_VIDEO_ENCODER;
+-		}
+-		break;
+-	case DRM_FORMAT_FLEX_YCbCr_420_888:
+-		/* Common flexible video format. */
+-		*out_format = DRM_FORMAT_NV12;
+-		break;
+-	case DRM_FORMAT_YVU420_ANDROID:
+-		*out_use_flags &= ~BO_USE_SCANOUT;
+-		break;
+-	default:
+-		break;
+-	}
++	*out_format = format;
++	*out_use_flags = use_flags;
++	switch (format) {
++	case DRM_FORMAT_FLEX_IMPLEMENTATION_DEFINED:
++		/* Common camera implementation defined format. */
++		if (use_flags & (BO_USE_CAMERA_READ | BO_USE_CAMERA_WRITE)) {
++			*out_format = DRM_FORMAT_NV12;
++		} else {
++			/* HACK: See b/28671744 */
++			*out_format = DRM_FORMAT_XBGR8888;
++			*out_use_flags &= ~BO_USE_HW_VIDEO_ENCODER;
++		}
++		break;
++	case DRM_FORMAT_FLEX_YCbCr_420_888:
++		/* Common flexible video format. */
++		*out_format = DRM_FORMAT_NV12;
++		/* The Exynos display requires GPU composition for NV12. */
++		if ((use_flags & (BO_USE_HW_VIDEO_DECODER | BO_USE_TEXTURE)) ==
++			    (BO_USE_HW_VIDEO_DECODER | BO_USE_TEXTURE) &&
++		    !strcmp(drv_get_name(drv), "exynos"))
++			*out_use_flags &= ~BO_USE_SCANOUT;
++		break;
++	case DRM_FORMAT_YVU420_ANDROID:
++		*out_use_flags &= ~BO_USE_SCANOUT;
++		break;
++	default:
++		break;
++	}
+ }

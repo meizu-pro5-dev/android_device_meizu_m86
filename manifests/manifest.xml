@@ -1,3 +1,13 @@
-<manifest version="1.0" type="device">
-    <!-- TODO: Add AIDL HAL declarations as each subsystem is brought up -->
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (C) 2026 Meizu PRO 5 Mainline Project
+  SPDX-License-Identifier: Apache-2.0
+
+  Device VINTF manifest for Meizu PRO 5 (m86) targeting Android 17 FCM 202604.
+  All Phase 1 AIDL HALs (graphics allocator/mapper/composer3, health, power,
+  usb, light, vibrator, keymint, gatekeeper, audio, clearkey drm, wifi,
+  supplicant, hostapd, bluetooth) auto-install their own VINTF fragments;
+  keep this root manifest free of duplicate <hal> entries.
+-->
+<manifest version="1.0" type="device" target-level="202604">
 </manifest>
