@@ -1,0 +1,16 @@
+# Meizu PRO 5 (m86 / Exynos 7420) initial ueventd.m86.rc skeleton
+
+# Firmware search path
+firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
+
+# DRM / KMS (DECON7) & Mali-T760 (Panfrost)
+/dev/dri/card*            0660   system     graphics
+/dev/dri/renderD*         0666   system     graphics
+
+# DMA-BUF Heaps
+/dev/dma_heap/system      0444   system     system
+
+# V4L2 (s5p-mfc v9 + FIMC-BNS camera)
+/dev/video*               0660   mediacodec camera
+/dev/media*               0660   camera     camera
+/dev/v4l-subdev*          0660   camera     camera

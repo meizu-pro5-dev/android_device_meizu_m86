@@ -1,0 +1,11 @@
+# Meizu PRO 5 (m86 / Exynos 7420) initial init.m86.rc skeleton
+
+on early-init
+    # TODO: load /vendor/lib/modules/*.ko if not handled by first_stage_init
+
+on fs
+    mount_all /vendor/etc/fstab.m86
+
+on boot
+    # Keep SurfaceFlinger / UI responsive once UCLAMP is enabled
+    # TODO: USB ConfigFS FunctionFS (/dev/usb-ffs/adb) & DRM/Panfrost permissions

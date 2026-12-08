@@ -1,0 +1,5 @@
+# Meizu PRO 5 (m86) fstab skeleton
+# TODO: Fill in exact UFS block paths (/dev/block/by-name/...) once partition layout
+#       (repartitioned super vs userdata image mount) is finalized.
+#<src>                                  <mnt_point>  <type>  <mnt_flags>                          <fs_mgr_flags>
+/dev/block/by-name/userdata             /data        ext4    noatime,nosuid,nodev                 wait,check,quota,formattable

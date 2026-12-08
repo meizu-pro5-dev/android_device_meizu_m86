@@ -1,0 +1,3 @@
+<manifest version="1.0" type="device">
+    <!-- TODO: Add AIDL HAL declarations as each subsystem is brought up -->
+</manifest>
