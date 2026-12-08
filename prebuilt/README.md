@@ -12,13 +12,13 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 ## Currently Staged Build
 
 - **Kernel release:** `6.6.144-m86-a17`
-- **Kernel branch / commit:** `android17-m86` @ `9ce466715`
+- **Kernel branch / commit:** `android17-m86` @ `593bc8830`
 - **Vermagic (all 38 modules):** `6.6.144-m86-a17 SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `17,899,528` | `7f73e0d357366c159712abd98494b94598739bf317c0bc16b3c60b05369523f3` |
+| `Image` | `17,899,528` | `1c6cae2098ac2b5f4dee4f834b6a805faf74dc043fdd0cca18b4c222c5d350a6` |
 | `exynos7420-m86.dtb` | `75,014` | `59422265f583cffe08efcd8692c5ec9a8013ed10d5559529bb1fa809e1445125` |
 
 - **Modules (`modules/*.ko`):** `38` active modules from `out-kernel/modules.order` (`2,368,840` bytes total)
