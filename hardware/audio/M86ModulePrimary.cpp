@@ -15,8 +15,11 @@
 
 using aidl::android::hardware::audio::common::SinkMetadata;
 using aidl::android::hardware::audio::common::SourceMetadata;
+using aidl::android::media::audio::common::AudioDeviceDescription;
 using aidl::android::media::audio::common::AudioOffloadInfo;
+using aidl::android::media::audio::common::AudioPort;
 using aidl::android::media::audio::common::AudioPortConfig;
+using aidl::android::media::audio::common::AudioPortExt;
 using aidl::android::media::audio::common::Boolean;
 using aidl::android::media::audio::common::Int;
 using aidl::android::media::audio::common::MicrophoneInfo;
@@ -33,6 +36,23 @@ ndk::ScopedAStatus M86ModulePrimary::getTelephony(std::shared_ptr<ITelephony>* _
     }
     *_aidl_return = mTelephony.getInstance();
     return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus M86ModulePrimary::populateConnectedDevicePort(AudioPort* audioPort,
+                                                                 int32_t nextPortId) {
+    if (audioPort == nullptr || audioPort->ext.getTag() != AudioPortExt::device) {
+        LOG(ERROR) << __func__ << ": not a device port";
+        return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+    }
+    const auto& devType = audioPort->ext.get<AudioPortExt::device>().device.type;
+    if (devType.connection == AudioDeviceDescription::CONNECTION_ANALOG) {
+        // 3.5mm wired headphone / headset / headset mic ports carry static profiles
+        // declared on their template ports in audio_policy_configuration.xml.
+        LOG(INFO) << __func__ << ": connected analog external device port id=" << nextPortId
+                  << " type=" << toString(devType.type);
+        return ndk::ScopedAStatus::ok();
+    }
+    return Module::populateConnectedDevicePort(audioPort, nextPortId);
 }
 
 ndk::ScopedAStatus M86ModulePrimary::createInputStream(
