@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- Enable on-screen navigation bar so Gesture Navigation (edge back, swipe up)
+         and 3-button Navigation Mode switching work in SystemUI & Settings. -->
+    <bool name="config_showNavigationBar">true</bool>
+</resources>

@@ -31,8 +31,9 @@ PRODUCT_SOONG_NAMESPACES += \
 PRODUCT_AAPT_CONFIG := normal
 PRODUCT_AAPT_PREF_CONFIG := xxhdpi
 
-# Overlays
-DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
+# Runtime Resource Overlays (vendor RROs: navigation bar / gesture navigation)
+PRODUCT_PACKAGES += \
+    M86FrameworksOverlay
 
 # Speed profile services to reduce RAM & storage footprint
 PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed-profile
