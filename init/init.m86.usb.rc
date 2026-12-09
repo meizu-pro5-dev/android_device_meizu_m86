@@ -26,7 +26,7 @@ on post-fs
 
     # Populate handset serial dynamically from "private" slot 0 BEFORE USB binds
     wait /dev/block/platform/soc@0/15570000.ufs/by-name/private 5
-    exec_start m86_serial
+    exec_start m86_identity_serial
     write /config/usb_gadget/g1/strings/0x409/serialnumber ${ro.vendor.serialno}
     write /config/usb_gadget/g1/strings/0x409/manufacturer ${ro.product.manufacturer}
     write /config/usb_gadget/g1/strings/0x409/product ${ro.product.model}

@@ -38,15 +38,18 @@ DEVICE_PACKAGE_OVERLAYS += $(LOCAL_PATH)/overlay
 PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed-profile
 PRODUCT_USE_PROFILE_FOR_BOOT_IMAGE := true
 
-# Init scripts, ueventd, dynamic serialno helper, and fstab
+# Init scripts, ueventd, and fstab
 # Install fstab.m86 into BOTH first-stage ramdisk (/fstab.m86) and /vendor/etc/fstab.m86
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/fstab.m86:$(TARGET_COPY_OUT_RAMDISK)/fstab.m86 \
     $(LOCAL_PATH)/configs/fstab.m86:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.m86 \
     $(LOCAL_PATH)/init/init.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.rc \
     $(LOCAL_PATH)/init/init.m86.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.usb.rc \
-    $(LOCAL_PATH)/init/ueventd.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc \
-    $(LOCAL_PATH)/init/m86-serial.sh:$(TARGET_COPY_OUT_VENDOR)/bin/m86-serial.sh
+    $(LOCAL_PATH)/init/ueventd.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc
+
+# Unified native vendor identity tool (reads private slots 0/1/2 for serial, Wi-Fi MAC, BT BDADDR)
+PRODUCT_PACKAGES += \
+    m86-identity
 
 # Task profiles override (keep SurfaceFlinger & RenderEngine on foreground cpuset)
 PRODUCT_COPY_FILES += \

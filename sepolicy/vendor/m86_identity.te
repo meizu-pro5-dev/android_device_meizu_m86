@@ -1,0 +1,35 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# m86_identity: unified native vendor tool reading read-only UFS "private"
+# slots 0/1/2 to configure handset serial, factory Wi-Fi MAC (brcmfmac), and
+# factory Bluetooth BDADDR (BCM4345C0 via Linux MGMT HCI_CHANNEL_CONTROL).
+#
+
+type m86_identity, domain;
+type m86_identity_exec, exec_type, vendor_file_type, file_type;
+
+init_daemon_domain(m86_identity)
+
+# Read-only access to UFS private partition
+allow m86_identity block_device:dir r_dir_perms;
+allow m86_identity m86_private_block_device:blk_file r_file_perms;
+
+# ConfigFS USB gadget serialnumber + kernel kmsg logging
+allow m86_identity configfs:dir r_dir_perms;
+allow m86_identity configfs:file rw_file_perms;
+allow m86_identity kmsg_device:chr_file w_file_perms;
+
+# Read-only sysfs discovery (brcmfmac uevent & onboard brcm,bcm4345c5 compatible)
+r_dir_file(m86_identity, sysfs)
+r_dir_file(m86_identity, sysfs_net)
+
+# Wi-Fi SIOCSIFHWADDR, Bluetooth MGMT socket, and /dev/rfkill unblock
+allow m86_identity self:capability { net_admin net_raw };
+allow m86_identity self:udp_socket create_socket_perms;
+allow m86_identity self:bluetooth_socket { create bind read write setopt getopt };
+allow m86_identity m86_rfkill_device:chr_file rw_file_perms;
+
+get_prop(m86_identity, serialno_prop)
+set_prop(m86_identity, vendor_m86_serial_prop)

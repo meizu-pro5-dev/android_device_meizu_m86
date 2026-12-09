@@ -3,8 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-# Vendor helper scripts & AIDL HAL binaries
-/vendor/bin/m86-serial\.sh                                     u:object_r:m86_serial_exec:s0
+# Vendor identity helper & AIDL HAL binaries
+/vendor/bin/m86-identity                                       u:object_r:m86_identity_exec:s0
 /vendor/bin/hw/android\.hardware\.light-service\.m86           u:object_r:hal_light_default_exec:s0
 /vendor/bin/hw/android\.hardware\.vibrator-service\.m86        u:object_r:hal_vibrator_default_exec:s0
 /vendor/bin/hw/android\.hardware\.graphics\.allocator-service\.minigbm  u:object_r:hal_graphics_allocator_default_exec:s0

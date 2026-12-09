@@ -57,6 +57,7 @@ on boot
     insmod /vendor/lib/modules/brcmfmac-wcc.ko
     insmod /vendor/lib/modules/brcmfmac-cyw.ko
     insmod /vendor/lib/modules/brcmfmac-bca.ko
+    start m86_identity_wifi
 
     # Panel backlight (/sys/class/backlight/m86-panel, max_brightness=255)
     chown system system /sys/class/backlight/m86-panel/brightness
@@ -89,6 +90,7 @@ on boot
     chown bluetooth bluetooth /sys/class/rfkill/rfkill2/state
     chown bluetooth bluetooth /sys/class/rfkill/rfkill2/type
     chmod 0660 /sys/class/rfkill/rfkill2/state
+    start m86_identity_bt
 
     # DRM / KMS (DECON7) & Mali-T760 (Panfrost)
     chown system graphics /dev/dri/card0
@@ -111,11 +113,29 @@ on property:sys.boot_completed=1
     # Reinitialize lmkd after boot completes
     setprop lmkd.reinit 1
 
-# Dynamic serial number reader (reads private partition slot 0; invoked by init.m86.usb.rc)
-service m86_serial /vendor/bin/m86-serial.sh
+# Unified native identity helper (reads private slots 0/1/2: serial, Wi-Fi MAC, BT BDADDR)
+service m86_identity_serial /vendor/bin/m86-identity serial
     class core
     user root
     group root
     oneshot
     disabled
-    seclabel u:r:m86_serial:s0
+    seclabel u:r:m86_identity:s0
+
+service m86_identity_wifi /vendor/bin/m86-identity wifi
+    class main
+    user root
+    group root
+    capabilities NET_ADMIN
+    oneshot
+    disabled
+    seclabel u:r:m86_identity:s0
+
+service m86_identity_bt /vendor/bin/m86-identity bluetooth
+    class main
+    user root
+    group root bluetooth
+    capabilities NET_ADMIN NET_RAW
+    oneshot
+    disabled
+    seclabel u:r:m86_identity:s0
