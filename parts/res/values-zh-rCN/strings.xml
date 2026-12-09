@@ -3,18 +3,56 @@
     <string name="hifi_settings_title">Hi-Fi 音频</string>
     <string name="hifi_settings_summary">3.5mm 耳机独立 ES9018K2M DAC 与运放增益</string>
 
-    <string name="hifi_enable_title">Hi-Fi 音频开关</string>
+    <string name="hifi_enable_title">Hi-Fi 2.0 音频开关</string>
     <string name="hifi_enable_summary_off">已关闭（默认 WM8998 耳机通路）</string>
-    <string name="hifi_enable_summary_standby">已开启（插入 3.5mm 耳机后自动激活）</string>
+    <string name="hifi_enable_summary_standby">已开启（插入 3.5mm 耳机播放时自动激活）</string>
     <string name="hifi_enable_summary_active">已激活（ES9018K2M + OPA1612）</string>
 
+    <string name="hifi_status_title">硬件状态</string>
+    <string name="hifi_status_summary_format">通路状态：%1$s\n耳机阻抗：%2$s\n实际增益：%3$s</string>
+    <string name="hifi_status_state_off">已关闭（WM8998）</string>
+    <string name="hifi_status_state_standby">待机</string>
+    <string name="hifi_status_state_active">已激活（ES9018K2M）</string>
+    <string name="hifi_status_impedance_ohms">%1$d Ω</string>
+    <string name="hifi_status_impedance_unplugged">未插入耳机</string>
+    <string name="hifi_status_impedance_unknown">未知</string>
+    <string name="hifi_status_gain_inactive">未启用</string>
+    <string name="hifi_status_gain_low">低增益</string>
+    <string name="hifi_status_gain_high">高增益</string>
+    <string name="hifi_status_gain_lineout_low">低增益（线路输出 · 0 dB）</string>
+    <string name="hifi_status_gain_lineout_high">高增益（线路输出 · 0 dB）</string>
+    <string name="hifi_status_gain_clamped_low_impedance">低增益（高增益已安全限幅：&lt;20 Ω 低阻耳塞）</string>
+    <string name="hifi_status_gain_clamped_unknown">低增益（高增益已安全限幅：阻抗未知）</string>
+    <string name="hifi_status_gain_clamped_unplugged">低增益（等待检测到耳机阻抗前已安全限幅）</string>
+
+    <string name="hifi_category_tuning">DAC 与运放调校</string>
+
     <string name="hifi_gain_title">增益模式</string>
+    <string name="hifi_gain_auto">自动（智能匹配）</string>
     <string name="hifi_gain_low">低增益</string>
     <string name="hifi_gain_high">高增益</string>
+    <string name="hifi_gain_lineout">线路输出（Line Out）</string>
+
+    <string name="hifi_lineout_confirm_title">启用线路输出（Line Out）？</string>
+    <string name="hifi_lineout_confirm_message">线路输出将提供满幅 0 dB 信号，仅适用于外接耳放、功放或有源音箱；直接连接耳塞可能导致音量过大并损伤听力。\n\n• 直通 Hi-Res 播放将固定以 0 dB 满幅输出。\n• 普通混音媒体应用仍受系统媒体音量滑块控制（如需满幅输出请将媒体音量调至最大）。\n• 拔插耳机或重启设备后，线路输出将自动恢复为“自动”模式。</string>
+    <string name="hifi_lineout_confirm_positive">启用线路输出</string>
+
+    <string name="hifi_filter_title">DAC 数字滤波器</string>
+    <string name="hifi_filter_custom">自定义 FIR（Flyme 5.1.2.0A）</string>
+    <string name="hifi_filter_fast">快速滚降</string>
+    <string name="hifi_filter_slow">慢速滚降</string>
+    <string name="hifi_filter_min_phase">最小相位</string>
 
     <string name="hifi_tile_label">Hi-Fi 音频</string>
     <string name="hifi_tile_subtitle_off">已关闭</string>
-    <string name="hifi_tile_subtitle_standby">待机</string>
+    <string name="hifi_tile_subtitle_standby_auto">待机 · 自动</string>
+    <string name="hifi_tile_subtitle_standby_low">待机 · 低增益</string>
+    <string name="hifi_tile_subtitle_standby_high">待机 · 高增益</string>
+    <string name="hifi_tile_subtitle_standby_lineout">待机 · 线路输出</string>
+    <string name="hifi_tile_subtitle_active_auto_low">已激活 · 自动（低）</string>
+    <string name="hifi_tile_subtitle_active_auto_high">已激活 · 自动（高）</string>
     <string name="hifi_tile_subtitle_active_low">已激活 · 低增益</string>
     <string name="hifi_tile_subtitle_active_high">已激活 · 高增益</string>
+    <string name="hifi_tile_subtitle_active_clamped">已激活 · 低增益（限幅）</string>
+    <string name="hifi_tile_subtitle_active_lineout">已激活 · 线路输出</string>
 </resources>

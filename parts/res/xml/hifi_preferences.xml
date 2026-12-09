@@ -10,14 +10,40 @@
         android:key="hifi_enable"
         android:title="@string/hifi_enable_title"
         android:summary="@string/hifi_enable_summary_off"
+        android:persistent="false"
         app:iconSpaceReserved="false" />
 
-    <ListPreference
-        android:key="hifi_gain"
-        android:title="@string/hifi_gain_title"
-        android:entries="@array/hifi_gain_entries"
-        android:entryValues="@array/hifi_gain_values"
-        android:defaultValue="low"
+    <Preference
+        android:key="hifi_status"
+        android:title="@string/hifi_status_title"
+        android:selectable="false"
+        android:persistent="false"
         app:iconSpaceReserved="false" />
+
+    <PreferenceCategory
+        android:title="@string/hifi_category_tuning"
+        app:iconSpaceReserved="false">
+
+        <ListPreference
+            android:key="hifi_gain"
+            android:title="@string/hifi_gain_title"
+            android:dialogTitle="@string/hifi_gain_title"
+            android:entries="@array/hifi_gain_entries"
+            android:entryValues="@array/hifi_gain_values"
+            android:defaultValue="auto"
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
+
+        <ListPreference
+            android:key="hifi_filter"
+            android:title="@string/hifi_filter_title"
+            android:dialogTitle="@string/hifi_filter_title"
+            android:entries="@array/hifi_filter_entries"
+            android:entryValues="@array/hifi_filter_values"
+            android:defaultValue="custom"
+            android:persistent="false"
+            app:iconSpaceReserved="false" />
+
+    </PreferenceCategory>
 
 </PreferenceScreen>

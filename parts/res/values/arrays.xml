@@ -1,11 +1,28 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string-array name="hifi_gain_entries">
+        <item>@string/hifi_gain_auto</item>
         <item>@string/hifi_gain_low</item>
         <item>@string/hifi_gain_high</item>
+        <item>@string/hifi_gain_lineout</item>
     </string-array>
     <string-array name="hifi_gain_values" translatable="false">
+        <item>auto</item>
         <item>low</item>
         <item>high</item>
+        <item>lineout</item>
+    </string-array>
+
+    <string-array name="hifi_filter_entries">
+        <item>@string/hifi_filter_custom</item>
+        <item>@string/hifi_filter_fast</item>
+        <item>@string/hifi_filter_slow</item>
+        <item>@string/hifi_filter_min_phase</item>
+    </string-array>
+    <string-array name="hifi_filter_values" translatable="false">
+        <item>custom</item>
+        <item>fast</item>
+        <item>slow</item>
+        <item>min_phase</item>
     </string-array>
 </resources>

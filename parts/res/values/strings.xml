@@ -3,18 +3,56 @@
     <string name="hifi_settings_title">Hi-Fi Audio</string>
     <string name="hifi_settings_summary">ES9018K2M DAC &amp; OPA1612 amp for 3.5mm headphones</string>
 
-    <string name="hifi_enable_title">Hi-Fi Audio</string>
+    <string name="hifi_enable_title">Hi-Fi 2.0 Audio</string>
     <string name="hifi_enable_summary_off">Off (using WM8998 headphone path)</string>
-    <string name="hifi_enable_summary_standby">Enabled (activates automatically with 3.5mm headphones)</string>
+    <string name="hifi_enable_summary_standby">Enabled (activates automatically with 3.5mm playback)</string>
     <string name="hifi_enable_summary_active">Active (ES9018K2M + OPA1612)</string>
 
+    <string name="hifi_status_title">Hardware status</string>
+    <string name="hifi_status_summary_format">State: %1$s\nImpedance: %2$s\nApplied gain: %3$s</string>
+    <string name="hifi_status_state_off">Off (WM8998)</string>
+    <string name="hifi_status_state_standby">Standby</string>
+    <string name="hifi_status_state_active">Active (ES9018K2M)</string>
+    <string name="hifi_status_impedance_ohms">%1$d Ω</string>
+    <string name="hifi_status_impedance_unplugged">Unplugged</string>
+    <string name="hifi_status_impedance_unknown">Unknown</string>
+    <string name="hifi_status_gain_inactive">Inactive</string>
+    <string name="hifi_status_gain_low">Low Gain</string>
+    <string name="hifi_status_gain_high">High Gain</string>
+    <string name="hifi_status_gain_lineout_low">Low Gain (Line Out · 0 dB)</string>
+    <string name="hifi_status_gain_lineout_high">High Gain (Line Out · 0 dB)</string>
+    <string name="hifi_status_gain_clamped_low_impedance">Low Gain (clamped from High Gain: &lt;20 Ω IEM)</string>
+    <string name="hifi_status_gain_clamped_unknown">Low Gain (clamped from High Gain: unknown impedance)</string>
+    <string name="hifi_status_gain_clamped_unplugged">Low Gain (clamped until headphone impedance is detected)</string>
+
+    <string name="hifi_category_tuning">DAC &amp; Amp Tuning</string>
+
     <string name="hifi_gain_title">Gain mode</string>
+    <string name="hifi_gain_auto">Auto (Smart Match)</string>
     <string name="hifi_gain_low">Low Gain</string>
     <string name="hifi_gain_high">High Gain</string>
+    <string name="hifi_gain_lineout">Line Out</string>
+
+    <string name="hifi_lineout_confirm_title">Enable Line Out mode?</string>
+    <string name="hifi_lineout_confirm_message">Line Out outputs full-scale 0 dB audio intended for external amplifiers or powered speakers. Driving earphones directly may cause excessive volume or hearing damage.\n\n• Direct Hi-Res playback outputs fixed 0 dB.\n• Standard mixed media apps still follow the media volume slider (set media volume to max for full-scale output).\n• Line Out automatically resets to Auto when headphones are unplugged/replugged or on reboot.</string>
+    <string name="hifi_lineout_confirm_positive">Enable Line Out</string>
+
+    <string name="hifi_filter_title">DAC digital filter</string>
+    <string name="hifi_filter_custom">Custom FIR (Flyme 5.1.2.0A)</string>
+    <string name="hifi_filter_fast">Fast Roll-off</string>
+    <string name="hifi_filter_slow">Slow Roll-off</string>
+    <string name="hifi_filter_min_phase">Minimum Phase</string>
 
     <string name="hifi_tile_label">Hi-Fi Audio</string>
     <string name="hifi_tile_subtitle_off">Off</string>
-    <string name="hifi_tile_subtitle_standby">Standby</string>
+    <string name="hifi_tile_subtitle_standby_auto">Standby · Auto</string>
+    <string name="hifi_tile_subtitle_standby_low">Standby · Low</string>
+    <string name="hifi_tile_subtitle_standby_high">Standby · High</string>
+    <string name="hifi_tile_subtitle_standby_lineout">Standby · Line Out</string>
+    <string name="hifi_tile_subtitle_active_auto_low">Active · Auto (Low)</string>
+    <string name="hifi_tile_subtitle_active_auto_high">Active · Auto (High)</string>
     <string name="hifi_tile_subtitle_active_low">Active · Low</string>
     <string name="hifi_tile_subtitle_active_high">Active · High</string>
+    <string name="hifi_tile_subtitle_active_clamped">Active · Low (Clamped)</string>
+    <string name="hifi_tile_subtitle_active_lineout">Active · Line Out</string>
 </resources>
