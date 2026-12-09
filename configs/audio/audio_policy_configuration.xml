@@ -3,15 +3,18 @@
   Copyright (C) 2026 Meizu PRO 5 Mainline Project
   SPDX-License-Identifier: Apache-2.0
 
-  Phase 1 Audio Policy Configuration for Meizu PRO 5 (m86):
-  - Single primary output mixPort (AUDIO_OUTPUT_FLAG_PRIMARY) routing:
-      * Speaker / Earpiece               -> hw:0,0 (WM8998 + TFA9890 / EPOUT)
+  Audio Policy Configuration for Meizu PRO 5 (m86 / Exynos 7420):
+  - primary output (AUDIO_OUTPUT_FLAG_PRIMARY):
+      * Speaker / Earpiece               -> hw:0,0 (WM8998 DSP + TFA9890 / EPOUT)
       * 3.5mm Headphone/Headset Hi-Fi 0  -> hw:0,0 (WM8998 HPOUT)
       * 3.5mm Headphone/Headset Hi-Fi 1  -> hw:0,1 (ES9018K2M + OPA1612)
-  - Single primary input mixPort routing:
-      * Built-In Mic / Back Mic / Headset Mic -> hw:0,0 capture
-  Single primary playback/capture avoids EBUSY contention on hw:0,0 and hw:0,1
-  (each has 1 playback substream).
+  - direct_pcm (AUDIO_OUTPUT_FLAG_DIRECT):
+      * Bit-exact 16-bit & 24-in-32 (PCM_8_24 -> S24_LE) 44.1..192 kHz Hi-Res
+        direct playback to 3.5mm Wired Headphone / Wired Headset with hardware
+        volume control and clean primary preemption.
+  - primary input:
+      * Built-In Mic / Built-In Back Mic -> hw:0,0 capture (ES705 PDM Board Mic)
+      * Wired Headset Mic                -> hw:0,0 capture (WM8998 IN2B via ES705 DHWPT)
 -->
 <audioPolicyConfiguration version="7.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <globalConfiguration speaker_drc_enabled="false"/>
@@ -34,6 +37,16 @@
                              samplingRates="48000 44100"
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                 </mixPort>
+                <mixPort name="direct_pcm" role="source"
+                         flags="AUDIO_OUTPUT_FLAG_DIRECT"
+                         maxOpenCount="1" maxActiveCount="1">
+                    <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                </mixPort>
                 <mixPort name="primary input" role="sink"
                          maxOpenCount="1" maxActiveCount="1">
                     <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
@@ -54,13 +67,19 @@
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                 </devicePort>
                 <devicePort tagName="Wired Headset" type="AUDIO_DEVICE_OUT_WIRED_HEADSET" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                     <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
-                             samplingRates="48000 44100"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                 </devicePort>
                 <devicePort tagName="Wired Headphone" type="AUDIO_DEVICE_OUT_WIRED_HEADPHONE" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                     <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
-                             samplingRates="48000 44100"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                 </devicePort>
                 <devicePort tagName="Built-In Mic" type="AUDIO_DEVICE_IN_BUILTIN_MIC" role="source">
@@ -83,8 +102,8 @@
             <routes>
                 <route type="mix" sink="Earpiece" sources="primary output"/>
                 <route type="mix" sink="Speaker" sources="primary output"/>
-                <route type="mix" sink="Wired Headset" sources="primary output"/>
-                <route type="mix" sink="Wired Headphone" sources="primary output"/>
+                <route type="mix" sink="Wired Headset" sources="primary output,direct_pcm"/>
+                <route type="mix" sink="Wired Headphone" sources="primary output,direct_pcm"/>
                 <route type="mix" sink="primary input"
                        sources="Built-In Mic,Built-In Back Mic,Wired Headset Mic"/>
             </routes>

@@ -1,6 +1,25 @@
 // Copyright (C) 2026 Meizu PRO 5 Mainline Project
 // SPDX-License-Identifier: Apache-2.0
 
+cc_library_static {
+    name: "libm86_audio_router_core",
+    vendor: true,
+    host_supported: true,
+    srcs: [
+        "M86AudioRouter.cpp",
+    ],
+    shared_libs: [
+        "libbase",
+    ],
+    export_include_dirs: ["."],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wthread-safety",
+    ],
+}
+
 cc_binary {
     name: "android.hardware.audio.service-aidl.m86",
     relative_install_path: "hw",
@@ -15,6 +34,7 @@ cc_binary {
     ],
     static_libs: [
         "libaudioserviceexampleimpl",
+        "libm86_audio_router_core",
     ],
     shared_libs: [
         "android.hardware.bluetooth.audio-impl",
@@ -25,7 +45,7 @@ cc_binary {
         "libstagefright_foundation",
     ],
     srcs: [
-        "M86AudioRouter.cpp",
+        "M86AudioPlatform.cpp",
         "M86ModulePrimary.cpp",
         "M86Stream.cpp",
         "main.cpp",
@@ -53,5 +73,24 @@ cc_binary {
     srcs: [
         "EffectFactory.cpp",
         "EffectMain.cpp",
+    ],
+}
+
+cc_test_host {
+    name: "m86_audio_router_test",
+    srcs: [
+        "M86AudioRouterTest.cpp",
+    ],
+    static_libs: [
+        "libm86_audio_router_core",
+    ],
+    shared_libs: [
+        "libbase",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wthread-safety",
     ],
 }

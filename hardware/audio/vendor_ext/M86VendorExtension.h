@@ -7,17 +7,27 @@
 
 #include <aidl/android/media/audio/BnHalAdapterVendorExtension.h>
 
+#include "M86VendorParamCodec.h"
+
 namespace aidl::android::hardware::audio::core::m86 {
 
 class M86VendorExtension final : public ::aidl::android::media::audio::BnHalAdapterVendorExtension {
   public:
-    static constexpr const char* kKeyHifiEnable = "m86_hifi_enable";
-    static constexpr const char* kKeyHifiGain = "m86_hifi_gain";
-    static constexpr const char* kKeyHifiActive = "m86_hifi_active";
+    static constexpr const char* kKeyHifiEnable = vendor_codec::kKeyHifiEnable;
+    static constexpr const char* kKeyHifiGain = vendor_codec::kKeyHifiGain;
+    static constexpr const char* kKeyHifiActive = vendor_codec::kKeyHifiActive;
+    static constexpr const char* kKeyHifiImpedance = vendor_codec::kKeyHifiImpedance;
+    static constexpr const char* kKeyHifiEffectiveGain = vendor_codec::kKeyHifiEffectiveGain;
+    static constexpr const char* kKeyHifiFilter = vendor_codec::kKeyHifiFilter;
 
-    static constexpr const char* kVendorParamHifiEnabled = "meizu.m86.hifi.enabled";
-    static constexpr const char* kVendorParamHifiGain = "meizu.m86.hifi.gain";
-    static constexpr const char* kVendorParamHifiActive = "meizu.m86.hifi.active";
+    static constexpr const char* kVendorParamHifiEnabled = vendor_codec::kVendorParamHifiEnabled;
+    static constexpr const char* kVendorParamHifiGain = vendor_codec::kVendorParamHifiGain;
+    static constexpr const char* kVendorParamHifiActive = vendor_codec::kVendorParamHifiActive;
+    static constexpr const char* kVendorParamHifiImpedance =
+            vendor_codec::kVendorParamHifiImpedance;
+    static constexpr const char* kVendorParamHifiEffectiveGain =
+            vendor_codec::kVendorParamHifiEffectiveGain;
+    static constexpr const char* kVendorParamHifiFilter = vendor_codec::kVendorParamHifiFilter;
 
     ndk::ScopedAStatus parseVendorParameterIds(const ParameterScope& in_scope,
                                                const std::string& in_rawKeys,

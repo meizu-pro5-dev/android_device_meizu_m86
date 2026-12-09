@@ -32,6 +32,9 @@ class M86ModulePrimary final : public Module {
     ndk::ScopedAStatus populateConnectedDevicePort(
             ::aidl::android::media::audio::common::AudioPort* audioPort,
             int32_t nextPortId) override;
+    void onExternalDeviceConnectionChanged(
+            const ::aidl::android::media::audio::common::AudioPort& audioPort,
+            bool connected) override;
 
     ndk::ScopedAStatus createInputStream(
             StreamContext&& context,
@@ -48,11 +51,16 @@ class M86ModulePrimary final : public Module {
             const ::aidl::android::media::audio::common::AudioPortConfig& portConfig) override;
 
   private:
+    struct StreamRegistry {
+        mutable std::mutex lock;
+        bool directActive GUARDED_BY(lock) = false;
+        std::weak_ptr<M86StreamOut> primaryOutStream GUARDED_BY(lock);
+        std::weak_ptr<M86StreamOut> directOutStream GUARDED_BY(lock);
+    };
+
     std::shared_ptr<M86AudioRouter> mRouter;
     ChildInterface<ITelephony> mTelephony;
-
-    mutable std::mutex mStreamLock;
-    std::weak_ptr<M86StreamOut> mActiveOutStream GUARDED_BY(mStreamLock);
+    std::shared_ptr<StreamRegistry> mStreams;
 };
 
 }  // namespace aidl::android::hardware::audio::core::m86

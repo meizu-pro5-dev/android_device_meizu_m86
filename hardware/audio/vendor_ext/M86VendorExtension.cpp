@@ -7,6 +7,8 @@
 
 #include "M86VendorExtension.h"
 
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -39,12 +41,8 @@ ndk::ScopedAStatus M86VendorExtension::parseVendorParameterIds(
 
     for (const auto& token : ::android::base::Split(in_rawKeys, ";")) {
         const std::string key = ::android::base::Trim(token);
-        if (key == kKeyHifiEnable) {
-            _aidl_return->push_back(kVendorParamHifiEnabled);
-        } else if (key == kKeyHifiGain) {
-            _aidl_return->push_back(kVendorParamHifiGain);
-        } else if (key == kKeyHifiActive) {
-            _aidl_return->push_back(kVendorParamHifiActive);
+        if (const char* vendorId = vendor_codec::mapKeyToVendorParamId(key); vendorId != nullptr) {
+            _aidl_return->push_back(vendorId);
         }
     }
     return ndk::ScopedAStatus::ok();
@@ -67,27 +65,33 @@ ndk::ScopedAStatus M86VendorExtension::parseVendorParameters(
         const std::string val = ::android::base::Trim(pair.substr(eq + 1));
 
         if (key == kKeyHifiEnable) {
-            if (val != "0" && val != "1" && val != "false" && val != "true") {
+            bool enabled = false;
+            if (!vendor_codec::parseEnableValue(val, &enabled)) {
                 LOG(WARNING) << "Invalid " << key << " value: " << val;
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
             VendorParameter p{.id = kVendorParamHifiEnabled};
-            p.ext.setParcelable(Boolean{val == "1" || val == "true"});
+            p.ext.setParcelable(Boolean{enabled});
             out_syncParameters->push_back(std::move(p));
         } else if (key == kKeyHifiGain) {
-            int gainVal = -1;
-            if (val == "low" || val == "0") {
-                gainVal = 0;
-            } else if (val == "high" || val == "1") {
-                gainVal = 1;
-            } else {
+            int32_t gainVal = -1;
+            if (!vendor_codec::parseGainValue(val, &gainVal)) {
                 LOG(WARNING) << "Invalid " << key << " value: " << val;
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
             VendorParameter p{.id = kVendorParamHifiGain};
             p.ext.setParcelable(Int{gainVal});
             out_syncParameters->push_back(std::move(p));
-        } else if (key == kKeyHifiActive) {
+        } else if (key == kKeyHifiFilter) {
+            int32_t filterVal = -1;
+            if (!vendor_codec::parseFilterValue(val, &filterVal)) {
+                LOG(WARNING) << "Invalid " << key << " value: " << val;
+                return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+            }
+            VendorParameter p{.id = kVendorParamHifiFilter};
+            p.ext.setParcelable(Int{filterVal});
+            out_syncParameters->push_back(std::move(p));
+        } else if (vendor_codec::isReadOnlyKey(key)) {
             LOG(WARNING) << "Attempt to write read-only key: " << key;
             return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
         }
@@ -123,12 +127,30 @@ ndk::ScopedAStatus M86VendorExtension::processVendorParameters(
             std::optional<Int> val;
             if (p.ext.getParcelable(&val) == STATUS_OK && val.has_value()) {
                 outPairs.push_back(std::string(kKeyHifiGain) + "=" +
-                                   (val->value ? "high" : "low"));
+                                   vendor_codec::formatGainValue(val->value));
             }
         } else if (p.id == kVendorParamHifiActive) {
             std::optional<Boolean> val;
             if (p.ext.getParcelable(&val) == STATUS_OK && val.has_value()) {
                 outPairs.push_back(std::string(kKeyHifiActive) + "=" + (val->value ? "1" : "0"));
+            }
+        } else if (p.id == kVendorParamHifiImpedance) {
+            std::optional<Int> val;
+            if (p.ext.getParcelable(&val) == STATUS_OK && val.has_value()) {
+                outPairs.push_back(std::string(kKeyHifiImpedance) + "=" +
+                                   vendor_codec::formatImpedanceValue(val->value));
+            }
+        } else if (p.id == kVendorParamHifiEffectiveGain) {
+            std::optional<Int> val;
+            if (p.ext.getParcelable(&val) == STATUS_OK && val.has_value()) {
+                outPairs.push_back(std::string(kKeyHifiEffectiveGain) + "=" +
+                                   vendor_codec::formatEffectiveGainValue(val->value));
+            }
+        } else if (p.id == kVendorParamHifiFilter) {
+            std::optional<Int> val;
+            if (p.ext.getParcelable(&val) == STATUS_OK && val.has_value()) {
+                outPairs.push_back(std::string(kKeyHifiFilter) + "=" +
+                                   vendor_codec::formatFilterValue(val->value));
             }
         }
     }

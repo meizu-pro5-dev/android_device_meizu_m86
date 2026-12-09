@@ -7,16 +7,23 @@
 
 #include "M86ModulePrimary.h"
 
+#include <Utils.h>
+#include <aidl/android/media/audio/common/AudioIoFlags.h>
+#include <aidl/android/media/audio/common/AudioOutputFlags.h>
 #include <aidl/android/media/audio/common/Boolean.h>
 #include <aidl/android/media/audio/common/Int.h>
 #include <android-base/logging.h>
 
+#include "M86AudioDeviceRouting.h"
 #include "core-impl/Telephony.h"
 
+using aidl::android::hardware::audio::common::isBitPositionFlagSet;
 using aidl::android::hardware::audio::common::SinkMetadata;
 using aidl::android::hardware::audio::common::SourceMetadata;
 using aidl::android::media::audio::common::AudioDeviceDescription;
+using aidl::android::media::audio::common::AudioIoFlags;
 using aidl::android::media::audio::common::AudioOffloadInfo;
+using aidl::android::media::audio::common::AudioOutputFlags;
 using aidl::android::media::audio::common::AudioPort;
 using aidl::android::media::audio::common::AudioPortConfig;
 using aidl::android::media::audio::common::AudioPortExt;
@@ -26,9 +33,25 @@ using aidl::android::media::audio::common::MicrophoneInfo;
 
 namespace aidl::android::hardware::audio::core::m86 {
 
+namespace {
+
+constexpr int32_t kPrimaryNominalLatencyMs = 20;
+// 40 ms scales ALSA direct_pcm buffer sizes naturally to ~1920/3840/7680 frames
+// across 48/96/192 kHz (aligned with Flyme 5.1.5.0 8/16/32 KiB period profiles).
+constexpr int32_t kDirectNominalLatencyMs = 40;
+
+bool hasDirectOutputFlag(const AudioIoFlags& flags) {
+    return flags.getTag() == AudioIoFlags::Tag::output &&
+           isBitPositionFlagSet(flags.get<AudioIoFlags::Tag::output>(), AudioOutputFlags::DIRECT);
+}
+
+}  // namespace
+
 M86ModulePrimary::M86ModulePrimary(std::unique_ptr<Configuration>&& config,
                                    std::shared_ptr<M86AudioRouter> router)
-    : Module(Type::DEFAULT, std::move(config)), mRouter(std::move(router)) {}
+    : Module(Type::DEFAULT, std::move(config)),
+      mRouter(std::move(router)),
+      mStreams(std::make_shared<StreamRegistry>()) {}
 
 ndk::ScopedAStatus M86ModulePrimary::getTelephony(std::shared_ptr<ITelephony>* _aidl_return) {
     if (!mTelephony) {
@@ -55,6 +78,20 @@ ndk::ScopedAStatus M86ModulePrimary::populateConnectedDevicePort(AudioPort* audi
     return Module::populateConnectedDevicePort(audioPort, nextPortId);
 }
 
+void M86ModulePrimary::onExternalDeviceConnectionChanged(const AudioPort& audioPort,
+                                                         bool connected) {
+    Module::onExternalDeviceConnectionChanged(audioPort, connected);
+    if (audioPort.ext.getTag() != AudioPortExt::device) {
+        return;
+    }
+    const auto& devType = audioPort.ext.get<AudioPortExt::device>().device.type;
+    if (isWiredHeadphoneDevice(devType)) {
+        LOG(INFO) << __func__ << ": wired headphone " << (connected ? "connected" : "disconnected")
+                  << " (type=" << toString(devType.type) << ")";
+        mRouter->onHeadphoneConnectionChanged(connected);
+    }
+}
+
 ndk::ScopedAStatus M86ModulePrimary::createInputStream(
         StreamContext&& context, const SinkMetadata& sinkMetadata,
         const std::vector<MicrophoneInfo>& microphones, std::shared_ptr<StreamIn>* result) {
@@ -65,18 +102,54 @@ ndk::ScopedAStatus M86ModulePrimary::createInputStream(
 ndk::ScopedAStatus M86ModulePrimary::createOutputStream(
         StreamContext&& context, const SourceMetadata& sourceMetadata,
         const std::optional<AudioOffloadInfo>& offloadInfo, std::shared_ptr<StreamOut>* result) {
+    const bool isDirect = hasDirectOutputFlag(context.getFlags());
+    M86Stream::DirectLifecycleCallback directCb;
+    if (isDirect) {
+        std::shared_ptr<StreamRegistry> registry = mStreams;
+        directCb = [registry](bool active) {
+            std::shared_ptr<M86StreamOut> primary;
+            {
+                std::lock_guard<std::mutex> guard(registry->lock);
+                registry->directActive = active;
+                primary = registry->primaryOutStream.lock();
+            }
+            if (primary != nullptr) {
+                if (active) {
+                    primary->preemptByDirect();
+                } else {
+                    primary->resumeFromDirect();
+                }
+            }
+        };
+    }
+
     ndk::ScopedAStatus status = createStreamInstance<M86StreamOut>(
-            result, std::move(context), sourceMetadata, offloadInfo, mRouter);
+            result, std::move(context), sourceMetadata, offloadInfo, mRouter, isDirect,
+            std::move(directCb));
     if (status.isOk() && result != nullptr && *result != nullptr) {
-        std::lock_guard<std::mutex> guard(mStreamLock);
-        mActiveOutStream = std::static_pointer_cast<M86StreamOut>(*result);
+        auto outStream = std::static_pointer_cast<M86StreamOut>(*result);
+        bool preemptImmediately = false;
+        {
+            std::lock_guard<std::mutex> guard(mStreams->lock);
+            if (isDirect) {
+                mStreams->directOutStream = outStream;
+            } else {
+                mStreams->primaryOutStream = outStream;
+                preemptImmediately = mStreams->directActive;
+            }
+        }
+        if (preemptImmediately) {
+            outStream->preemptByDirect();
+        }
     }
     return status;
 }
 
-int32_t M86ModulePrimary::getNominalLatencyMs(const AudioPortConfig& /*portConfig*/) {
-    // Hardware ALSA direct I/O nominal latency (4 periods @ 48 kHz).
-    return 20;
+int32_t M86ModulePrimary::getNominalLatencyMs(const AudioPortConfig& portConfig) {
+    if (portConfig.flags.has_value() && hasDirectOutputFlag(portConfig.flags.value())) {
+        return kDirectNominalLatencyMs;
+    }
+    return kPrimaryNominalLatencyMs;
 }
 
 ndk::ScopedAStatus M86ModulePrimary::getVendorParameters(
@@ -89,11 +162,23 @@ ndk::ScopedAStatus M86ModulePrimary::getVendorParameters(
             _aidl_return->push_back(std::move(p));
         } else if (id == M86AudioRouter::kVendorParamHifiGain) {
             VendorParameter p{.id = id};
-            p.ext.setParcelable(Int{mRouter->isHifiHighGain() ? 1 : 0});
+            p.ext.setParcelable(Int{static_cast<int32_t>(mRouter->getHifiGainMode())});
             _aidl_return->push_back(std::move(p));
         } else if (id == M86AudioRouter::kVendorParamHifiActive) {
             VendorParameter p{.id = id};
             p.ext.setParcelable(Boolean{mRouter->isHifiActive()});
+            _aidl_return->push_back(std::move(p));
+        } else if (id == M86AudioRouter::kVendorParamHifiImpedance) {
+            VendorParameter p{.id = id};
+            p.ext.setParcelable(Int{mRouter->getHeadphoneImpedanceOhms()});
+            _aidl_return->push_back(std::move(p));
+        } else if (id == M86AudioRouter::kVendorParamHifiEffectiveGain) {
+            VendorParameter p{.id = id};
+            p.ext.setParcelable(Int{mRouter->isHifiEffectiveHighGain() ? 1 : 0});
+            _aidl_return->push_back(std::move(p));
+        } else if (id == M86AudioRouter::kVendorParamHifiFilter) {
+            VendorParameter p{.id = id};
+            p.ext.setParcelable(Int{static_cast<int32_t>(mRouter->getHifiFilterMode())});
             _aidl_return->push_back(std::move(p));
         } else {
             baseIds.push_back(id);
@@ -123,13 +208,18 @@ ndk::ScopedAStatus M86ModulePrimary::setVendorParameters(
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
             mRouter->setHifiEnabled(val->value);
-            std::shared_ptr<M86StreamOut> outStream;
+            std::shared_ptr<M86StreamOut> primaryOut;
+            std::shared_ptr<M86StreamOut> directOut;
             {
-                std::lock_guard<std::mutex> guard(mStreamLock);
-                outStream = mActiveOutStream.lock();
+                std::lock_guard<std::mutex> guard(mStreams->lock);
+                primaryOut = mStreams->primaryOutStream.lock();
+                directOut = mStreams->directOutStream.lock();
             }
-            if (outStream != nullptr) {
-                outStream->notifyHifiConfigChanged();
+            if (primaryOut != nullptr) {
+                primaryOut->notifyHifiConfigChanged();
+            }
+            if (directOut != nullptr) {
+                directOut->notifyHifiConfigChanged();
             }
         } else if (param.id == M86AudioRouter::kVendorParamHifiGain) {
             std::optional<Int> val;
@@ -137,12 +227,27 @@ ndk::ScopedAStatus M86ModulePrimary::setVendorParameters(
                 LOG(ERROR) << "Invalid Int payload for " << param.id;
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
-            if (val->value != 0 && val->value != 1) {
+            if (val->value < static_cast<int32_t>(HifiGainMode::AUTO) ||
+                val->value > static_cast<int32_t>(HifiGainMode::LINEOUT)) {
                 LOG(ERROR) << "Out-of-range gain value for " << param.id << ": " << val->value;
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
-            mRouter->setHifiHighGain(val->value == 1);
-        } else if (param.id == M86AudioRouter::kVendorParamHifiActive) {
+            mRouter->setHifiGainMode(static_cast<HifiGainMode>(val->value));
+        } else if (param.id == M86AudioRouter::kVendorParamHifiFilter) {
+            std::optional<Int> val;
+            if (param.ext.getParcelable(&val) != STATUS_OK || !val.has_value()) {
+                LOG(ERROR) << "Invalid Int payload for " << param.id;
+                return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+            }
+            if (val->value < static_cast<int32_t>(HifiFilterMode::FAST) ||
+                val->value > static_cast<int32_t>(HifiFilterMode::CUSTOM)) {
+                LOG(ERROR) << "Out-of-range filter value for " << param.id << ": " << val->value;
+                return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+            }
+            mRouter->setHifiFilterMode(static_cast<HifiFilterMode>(val->value));
+        } else if (param.id == M86AudioRouter::kVendorParamHifiActive ||
+                   param.id == M86AudioRouter::kVendorParamHifiImpedance ||
+                   param.id == M86AudioRouter::kVendorParamHifiEffectiveGain) {
             LOG(WARNING) << "Rejecting write to read-only parameter " << param.id;
             return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
         } else {
