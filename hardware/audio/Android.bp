@@ -1,0 +1,57 @@
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+
+cc_binary {
+    name: "android.hardware.audio.service-aidl.m86",
+    relative_install_path: "hw",
+    init_rc: ["android.hardware.audio.service-aidl.m86.rc"],
+    vintf_fragments: ["android.hardware.audio.service-aidl.m86.xml"],
+    defaults: [
+        "aidlaudioservice_defaults",
+        "latest_android_hardware_audio_core_sounddose_ndk_shared",
+        "latest_android_hardware_audio_core_ndk_shared",
+        "latest_android_hardware_bluetooth_audio_ndk_shared",
+        "latest_android_media_audio_common_types_ndk_shared",
+    ],
+    static_libs: [
+        "libaudioserviceexampleimpl",
+    ],
+    shared_libs: [
+        "android.hardware.bluetooth.audio-impl",
+        "libaudio_aidl_conversion_common_ndk",
+        "libbluetooth_audio_session_aidl",
+        "liblog",
+        "libmedia_helper",
+        "libstagefright_foundation",
+    ],
+    srcs: [
+        "M86AudioRouter.cpp",
+        "M86ModulePrimary.cpp",
+        "M86Stream.cpp",
+        "main.cpp",
+    ],
+    include_dirs: [
+        "hardware/interfaces/audio/aidl/default",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-Wthread-safety",
+        "-DBACKEND_NDK",
+    ],
+}
+
+cc_binary {
+    name: "android.hardware.audio.effect.service-aidl.m86",
+    relative_install_path: "hw",
+    defaults: ["aidlaudioeffectservice_defaults"],
+    shared_libs: [
+        "libapexsupport",
+        "libeffectconfig",
+    ],
+    srcs: [
+        "EffectFactory.cpp",
+        "EffectMain.cpp",
+    ],
+}

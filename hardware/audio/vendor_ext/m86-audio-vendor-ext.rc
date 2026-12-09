@@ -1,0 +1,5 @@
+service m86-audio-vendor-ext /system_ext/bin/m86-audio-vendor-ext
+    class hal
+    user audioserver
+    group audio
+    onrestart restart audioserver

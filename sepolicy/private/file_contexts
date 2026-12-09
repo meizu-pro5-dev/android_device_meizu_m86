@@ -1,0 +1,6 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+/(system_ext|system/system_ext)/bin/m86-audio-vendor-ext    u:object_r:m86_audio_vendor_ext_exec:s0

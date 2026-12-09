@@ -95,9 +95,28 @@ PRODUCT_PACKAGES += \
     android.hardware.security.keymint-service.nonsecure \
     com.android.hardware.gatekeeper.nonsecure
 
-# Audio (Phase 1 AIDL example APEX stub so audioserver boots cleanly)
+# Audio (Meizu PRO 5 ALSA + ES9018K2M Hi-Fi 2.0 AIDL HAL & Settings UI)
 PRODUCT_PACKAGES += \
-    com.android.hardware.audio
+    android.hardware.audio.service-aidl.m86 \
+    android.hardware.audio.effect.service-aidl.m86 \
+    m86-audio-vendor-ext \
+    libbundleaidl \
+    libdownmixaidl \
+    libdynamicsprocessingaidl \
+    libhapticgeneratoraidl \
+    libloudnessenhanceraidl \
+    libpreprocessingaidl \
+    libreverbaidl \
+    libvisualizeraidl \
+    aidl_audio_set_configurations_bfbs \
+    aidl_default_audio_set_configurations_json \
+    aidl_audio_set_scenarios_bfbs \
+    aidl_default_audio_set_scenarios_json \
+    hfp_codec_capabilities_xml \
+    M86Parts
+
+PRODUCT_SYSTEM_PROPERTIES += \
+    ro.audio.ihaladaptervendorextension_enabled=true
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/audio/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml \
@@ -108,6 +127,13 @@ PRODUCT_COPY_FILES += \
     frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml \
     frameworks/av/services/audiopolicy/config/a2dp_in_audio_policy_configuration_7_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/a2dp_in_audio_policy_configuration_7_0.xml \
     frameworks/av/services/audiopolicy/config/bluetooth_audio_policy_configuration_7_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_audio_policy_configuration_7_0.xml
+
+# Media / Codec2 (pure AIDL software codecs + minimal vendor media_codecs.xml)
+PRODUCT_VENDOR_PROPERTIES += \
+    media.c2.hal.selection=aidl
+
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/media/media_codecs.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs.xml
 
 # DRM (ClearKey AIDL)
 PRODUCT_PACKAGES += \

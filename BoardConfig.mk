@@ -145,6 +145,7 @@ endif
 
 # SELinux (permissive during Phase 1 bring-up)
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
+SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/private
 SELINUX_IGNORE_NEVERALLOWS := true
 
 # VINTF (Android 17 FCM 202604, pure AIDL)

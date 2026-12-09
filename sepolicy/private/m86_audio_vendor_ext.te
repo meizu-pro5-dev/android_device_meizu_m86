@@ -1,0 +1,15 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+type m86_audio_vendor_ext, domain, coredomain;
+type m86_audio_vendor_ext_exec, system_file_type, exec_type, file_type;
+
+init_daemon_domain(m86_audio_vendor_ext)
+binder_use(m86_audio_vendor_ext)
+binder_service(m86_audio_vendor_ext)
+
+add_service(m86_audio_vendor_ext, m86_audio_vendor_ext_service)
+allow audioserver m86_audio_vendor_ext_service:service_manager find;
+binder_call(audioserver, m86_audio_vendor_ext)

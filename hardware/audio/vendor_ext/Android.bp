@@ -1,0 +1,28 @@
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+
+cc_binary {
+    name: "m86-audio-vendor-ext",
+    system_ext_specific: true,
+    init_rc: ["m86-audio-vendor-ext.rc"],
+    defaults: [
+        "latest_android_hardware_audio_core_ndk_shared",
+        "latest_android_media_audio_common_types_ndk_shared",
+    ],
+    shared_libs: [
+        "av-audio-types-aidl-ndk",
+        "libbase",
+        "libbinder_ndk",
+        "liblog",
+    ],
+    srcs: [
+        "M86VendorExtension.cpp",
+        "main.cpp",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-DBACKEND_NDK",
+    ],
+}

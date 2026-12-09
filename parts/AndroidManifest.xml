@@ -1,0 +1,47 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 Meizu PRO 5 Mainline Project
+  SPDX-License-Identifier: Apache-2.0
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="org.lineageos.m86parts">
+
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+
+    <application
+        android:icon="@drawable/ic_hifi_audio"
+        android:label="@string/hifi_settings_title"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.M86Parts">
+
+        <activity
+            android:name=".HiFiSettingsActivity"
+            android:exported="true"
+            android:label="@string/hifi_settings_title">
+            <intent-filter>
+                <action android:name="com.android.settings.action.IA_SETTINGS" />
+                <category android:name="android.intent.category.DEFAULT" />
+            </intent-filter>
+            <meta-data
+                android:name="com.android.settings.category"
+                android:value="com.android.settings.category.ia.sound" />
+            <meta-data
+                android:name="com.android.settings.summary"
+                android:resource="@string/hifi_settings_summary" />
+            <meta-data
+                android:name="com.android.settings.icon"
+                android:resource="@drawable/ic_hifi_audio" />
+        </activity>
+
+        <service
+            android:name=".HiFiTileService"
+            android:exported="true"
+            android:icon="@drawable/ic_hifi_audio"
+            android:label="@string/hifi_tile_label"
+            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
+            <intent-filter>
+                <action android:name="android.service.quicksettings.action.QS_TILE" />
+            </intent-filter>
+        </service>
+    </application>
+</manifest>

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hifi_settings_title">Hi-Fi 音频</string>
+    <string name="hifi_settings_summary">3.5mm 耳机独立 ES9018K2M DAC 与运放增益</string>
+
+    <string name="hifi_enable_title">Hi-Fi 音频开关</string>
+    <string name="hifi_enable_summary_off">已关闭（默认 WM8998 耳机通路）</string>
+    <string name="hifi_enable_summary_standby">已开启（插入 3.5mm 耳机后自动激活）</string>
+    <string name="hifi_enable_summary_active">已激活（ES9018K2M + OPA1612）</string>
+
+    <string name="hifi_gain_title">增益模式</string>
+    <string name="hifi_gain_low">低增益</string>
+    <string name="hifi_gain_high">高增益</string>
+
+    <string name="hifi_tile_label">Hi-Fi 音频</string>
+    <string name="hifi_tile_subtitle_off">已关闭</string>
+    <string name="hifi_tile_subtitle_standby">待机</string>
+    <string name="hifi_tile_subtitle_active_low">已激活 · 低增益</string>
+    <string name="hifi_tile_subtitle_active_high">已激活 · 高增益</string>
+</resources>

@@ -9,3 +9,6 @@ ro.vendor.serialno               u:object_r:vendor_m86_serial_prop:s0 exact stri
 # Mesa3D Panfrost & minigbm debug options
 vendor.mesa.                     u:object_r:vendor_m86_graphics_prop:s0
 vendor.minigbm.                  u:object_r:vendor_m86_graphics_prop:s0
+
+# Persisted Hi-Fi 2.0 DAC preferences
+persist.vendor.audio.hifi.       u:object_r:vendor_m86_audio_prop:s0

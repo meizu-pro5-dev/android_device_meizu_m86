@@ -5,11 +5,15 @@
 
 # Vendor identity helper & AIDL HAL binaries
 /vendor/bin/m86-identity                                       u:object_r:m86_identity_exec:s0
+/vendor/bin/hw/android\.hardware\.audio(\.effect)?\.service-aidl\.m86 u:object_r:hal_audio_default_exec:s0
 /vendor/bin/hw/android\.hardware\.light-service\.m86           u:object_r:hal_light_default_exec:s0
 /vendor/bin/hw/android\.hardware\.vibrator-service\.m86        u:object_r:hal_vibrator_default_exec:s0
 /vendor/bin/hw/android\.hardware\.graphics\.allocator-service\.minigbm  u:object_r:hal_graphics_allocator_default_exec:s0
 /vendor/bin/hw/android\.hardware\.composer\.hwc3-service\.drm           u:object_r:hal_graphics_composer_default_exec:s0
 /vendor/bin/hw/android\.hardware\.security\.keymint-service\.nonsecure  u:object_r:hal_keymint_default_exec:s0
+
+# Vendor firmware (ES705, Wi-Fi, BT, MFC)
+/vendor/firmware(/.*)?                                         u:object_r:vendor_firmware_file:s0
 
 # Same-process graphics HALs (Mesa3D Panfrost + minigbm mapper@5.0)
 /vendor/lib(64)?/egl/libEGL_mesa\.so                           u:object_r:same_process_hal_file:s0

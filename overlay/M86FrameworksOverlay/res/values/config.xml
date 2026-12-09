@@ -7,4 +7,8 @@
     <!-- Enable on-screen navigation bar so Gesture Navigation (edge back, swipe up)
          and 3-button Navigation Mode switching work in SystemUI & Settings. -->
     <bool name="config_showNavigationBar">true</bool>
+
+    <!-- Mainline m86_wm8998 reports 3.5mm jack insert/remove via /dev/input/event*
+         (SW_HEADPHONE_INSERT / SW_MICROPHONE_INSERT), not legacy /sys/class/switch/h2w. -->
+    <bool name="config_useDevInputEventForAudioJack">true</bool>
 </resources>

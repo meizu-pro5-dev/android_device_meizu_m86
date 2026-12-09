@@ -1,0 +1,8 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+# Allow kernel firmware loader (request_firmware with firmware_class.path=/vendor/firmware)
+# to read vendor firmware blobs (ES705 DSP, BCM43455 Wi-Fi/BT, Exynos MFC).
+r_dir_file(kernel, vendor_firmware_file)

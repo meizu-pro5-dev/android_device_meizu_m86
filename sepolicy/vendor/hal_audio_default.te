@@ -1,0 +1,7 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+# Allow M86 Audio AIDL HAL to read/persist Hi-Fi 2.0 preferences
+set_prop(hal_audio_default, vendor_m86_audio_prop)

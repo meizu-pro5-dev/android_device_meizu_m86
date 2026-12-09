@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="hifi_settings_title">Hi-Fi Audio</string>
+    <string name="hifi_settings_summary">ES9018K2M DAC &amp; OPA1612 amp for 3.5mm headphones</string>
+
+    <string name="hifi_enable_title">Hi-Fi Audio</string>
+    <string name="hifi_enable_summary_off">Off (using WM8998 headphone path)</string>
+    <string name="hifi_enable_summary_standby">Enabled (activates automatically with 3.5mm headphones)</string>
+    <string name="hifi_enable_summary_active">Active (ES9018K2M + OPA1612)</string>
+
+    <string name="hifi_gain_title">Gain mode</string>
+    <string name="hifi_gain_low">Low Gain</string>
+    <string name="hifi_gain_high">High Gain</string>
+
+    <string name="hifi_tile_label">Hi-Fi Audio</string>
+    <string name="hifi_tile_subtitle_off">Off</string>
+    <string name="hifi_tile_subtitle_standby">Standby</string>
+    <string name="hifi_tile_subtitle_active_low">Active · Low</string>
+    <string name="hifi_tile_subtitle_active_high">Active · High</string>
+</resources>
