@@ -8,12 +8,20 @@
 CONFIG_LOCALVERSION="-m86-a17"
 
 # ------------------------------------------------------------------------------
-# 1. Size optimization for PRO 5 24 MiB BOOT partition (25,161,728 B limit)
+# 1. Size optimization for PRO 5 24 MiB BOOT & 32 MiB RECOVERY partitions
 # ------------------------------------------------------------------------------
 # LOG_BUF_SHIFT=20 allocates 3.5 MiB of static _printk_rb_static_{infos,descs}
-# in .data directly inside the uncompressed Image. 15 (32 KiB) keeps early boot
-# logs intact while saving ~3.4 MiB; cmdline log_buf_len=4M reallocates in RAM.
-CONFIG_LOG_BUF_SHIFT=15
+# in .data directly inside the uncompressed Image. 12 (4 KiB) trims another
+# ~126 KiB vs 15; cmdline log_buf_len=4M reallocates 4 MiB in RAM early.
+CONFIG_LOG_BUF_SHIFT=12
+
+# Drop duplicate built-in BT .hcd blobs (~248 KiB; loaded from /vendor/firmware/brcm/),
+# crypto self-test vectors (~327 KiB), unused kexec (~80 KiB), and legacy FIMD (~10 KiB).
+CONFIG_EXTRA_FIRMWARE=""
+CONFIG_EXTRA_FIRMWARE_DIR=""
+CONFIG_CRYPTO_MANAGER_DISABLE_TESTS=y
+CONFIG_KEXEC=n
+CONFIG_DRM_EXYNOS_FIMD=n
 
 # Ubuntu-only desktop/Snap features replaced or unused on Android
 CONFIG_SECURITY_APPARMOR=n
@@ -184,7 +192,10 @@ CONFIG_NLS_ISO8859_1=y
 CONFIG_CRYPTO_AES_ARM64_CE_BLK=y
 CONFIG_CRYPTO_SHA1_ARM64_CE=y
 CONFIG_CRYPTO_SHA2_ARM64_CE=y
+CONFIG_CRYPTO_SHA512_ARM64_CE=y
 CONFIG_CRYPTO_GHASH_ARM64_CE=y
+CONFIG_CRYPTO_POLYVAL_ARM64_CE=y
+CONFIG_CRYPTO_CTS=y
 CONFIG_CRYPTO_ADIANTUM=y
 CONFIG_CRYPTO_CHACHA20POLY1305=y
 CONFIG_CRYPTO_BLAKE2B=y
@@ -220,12 +231,16 @@ CONFIG_FW_LOADER_USER_HELPER_FALLBACK=y
 # system_server libmeminfo (ReadProcessGpuUsageKb -> /sys/fs/bpf/map_gpuMem_*).
 CONFIG_FTRACE=y
 CONFIG_TRACING=y
+CONFIG_JUMP_LABEL=y
 CONFIG_PERF_EVENTS=y
 CONFIG_KPROBES=y
 CONFIG_KPROBE_EVENTS=y
 CONFIG_BPF_EVENTS=y
 CONFIG_GKI_HIDDEN_GPU_CONFIGS=y
 CONFIG_PM_WAKELOCKS=y
+CONFIG_PM_WAKELOCKS_LIMIT=0
+CONFIG_PM_AUTOSLEEP=y
+CONFIG_PM_USERSPACE_AUTOSLEEP=y
 
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 (unavailable in local
 # Ubuntu 20.04 GCC container, and adds ~4-5 MiB to uncompressed Image). Enable
