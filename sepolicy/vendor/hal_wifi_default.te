@@ -1,0 +1,10 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+# Allow the Wi-Fi HAL to publish firmware/driver version properties
+set_prop(hal_wifi_default, vendor_m86_wifi_version_prop)
+
+# Suppress harmless dev_load(CAP_SYS_MODULE) probe during nonexistent netdev ioctl
+dontaudit hal_wifi_default self:capability sys_module;
