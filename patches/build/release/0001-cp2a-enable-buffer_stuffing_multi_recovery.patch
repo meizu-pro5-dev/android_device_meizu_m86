@@ -1,0 +1,68 @@
+From bc321c03ae65a82ad5e12c64cc8fc23f3985667e Mon Sep 17 00:00:00 2001
+From: FAROVITUS <farovitus@gmail.com>
+Date: Mon, 16 Nov 2026 11:14:33 +0200
+Subject: [PATCH] cp2a: enable buffer stuffing multi-recovery and its delay
+ bound
+
+My Lineage 24 build uses the cp2a release config, which sets no value
+for android.view.flags.buffer_stuffing_multi_recovery or
+buffer_stuffing_recovery_threshold. Both fall back to disabled, and the
+READ_ONLY default permission that cp2a inherits from bp1a fixes them at
+build time.
+
+Without multi-recovery, Choreographer recovers from buffer stuffing once
+per animation: the first time RenderThread waits more than half a frame
+for a buffer release it skips one frame, then it ignores every later
+stuffing signal until the animation goes idle. An animation that never
+idles and gets two extra buffers queued at launch keeps one of them for
+as long as it runs.
+
+On my S6 (60 Hz) UiBench RenderingJitter locked into that state in 2 of
+10 traced cold launches: frame latency 36 ms instead of 19 ms at a steady
+60 fps for the whole 40 s run, with RenderThread blocked about 10 ms in
+dequeueBuffer on every frame (median 10.3 ms, against 1.4 ms in a normal
+run), and no frame skipped after the first 200 ms.
+
+I set both flags ENABLED and READ_ONLY. cp2a sets
+RELEASE_ACONFIG_REQUIRE_ALL_READ_ONLY, so aconfig refuses a READ_WRITE
+value there. With multi-recovery Choreographer skips one frame each
+time RenderThread is blocked on a buffer release, which drops the extra
+buffer; the threshold caps those skips at 100 ms per animation.
+
+The phone measurement comes from a boot-image patch that forced both
+flags true without a build: with three late SF presents, Total 33.3 ms
+and dequeueBuffer 8.9 ms stock, 17.4 ms and 1.7 ms patched. Not yet
+measured from a ROM build.
+
+Signed-off-by: FAROVITUS <farovitus@gmail.com>
+---
+ .../buffer_stuffing_multi_recovery_flag_values.textproto    | 6 ++++++
+ ...buffer_stuffing_recovery_threshold_flag_values.textproto | 6 ++++++
+ 2 files changed, 12 insertions(+)
+ create mode 100644 aconfig/cp2a/android.view.flags/buffer_stuffing_multi_recovery_flag_values.textproto
+ create mode 100644 aconfig/cp2a/android.view.flags/buffer_stuffing_recovery_threshold_flag_values.textproto
+
+diff --git a/aconfig/cp2a/android.view.flags/buffer_stuffing_multi_recovery_flag_values.textproto b/aconfig/cp2a/android.view.flags/buffer_stuffing_multi_recovery_flag_values.textproto
+new file mode 100644
+index 0000000..54f4ef8
+--- /dev/null
++++ b/aconfig/cp2a/android.view.flags/buffer_stuffing_multi_recovery_flag_values.textproto
+@@ -0,0 +1,6 @@
++flag_value {
++  package: "android.view.flags"
++  name: "buffer_stuffing_multi_recovery"
++  state: ENABLED
++  permission: READ_ONLY
++}
+diff --git a/aconfig/cp2a/android.view.flags/buffer_stuffing_recovery_threshold_flag_values.textproto b/aconfig/cp2a/android.view.flags/buffer_stuffing_recovery_threshold_flag_values.textproto
+new file mode 100644
+index 0000000..8b42858
+--- /dev/null
++++ b/aconfig/cp2a/android.view.flags/buffer_stuffing_recovery_threshold_flag_values.textproto
+@@ -0,0 +1,6 @@
++flag_value {
++  package: "android.view.flags"
++  name: "buffer_stuffing_recovery_threshold"
++  state: ENABLED
++  permission: READ_ONLY
++}
