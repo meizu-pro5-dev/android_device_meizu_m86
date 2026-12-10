@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- Monochrome white TI LP5562 notification/battery LED (m86:white:breath):
+         LIGHTS_PULSATING_LED (8) | LIGHTS_ADJUSTABLE_NOTIFICATION_LED_BRIGHTNESS (32) |
+         LIGHTS_BATTERY_LED (64) | LIGHTS_ADJUSTABLE_BATTERY_LED_BRIGHTNESS (128) = 232. -->
+    <integer name="config_deviceLightCapabilities">232</integer>
+
+    <!-- Hardware keys: Home (1) + Back (2) + Volume rocker (64) = 67 -->
+    <integer name="config_deviceHardwareKeys">67</integer>
+
+    <!-- Hardware wake keys: Home (1) -->
+    <integer name="config_deviceHardwareWakeKeys">1</integer>
+
+    <!-- Advanced reboot actions (Meizu PRO 5 uses fastboot/reboot-mode, not Download Mode) -->
+    <string-array name="config_restartActionsList" translatable="false">
+        <item>restart</item>
+        <item>restart_recovery</item>
+        <item>restart_bootloader</item>
+    </string-array>
+</resources>

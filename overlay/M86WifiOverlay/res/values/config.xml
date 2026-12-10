@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- Derive regulatory country code from 802.11d beacons when no cellular
+         telephony country code is available, enabling 5 GHz channels 149-165. -->
+    <bool translatable="false" name="config_wifiUpdateCountryCodeFromScanResultGeneric">true</bool>
+</resources>

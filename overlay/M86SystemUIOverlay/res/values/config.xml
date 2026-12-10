@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- Threshold in microwatts above which charging is reported as "Charging rapidly" (10.8 W) -->
+    <integer name="config_chargingFastThreshold">10800000</integer>
+
+    <!-- Subtle haptic feedback on notification shelf icon animation (TI DRV2605) -->
+    <bool name="config_vibrateOnIconAnimation">true</bool>
+</resources>

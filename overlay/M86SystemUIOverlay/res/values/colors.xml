@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- With blur-era shade flags disabled (patches/build/release/0002), the shade
+         sits on a dark scrim in Light Theme too; keep header clock/date text white. -->
+    <color name="shade_header_text_color">#ffffffff</color>
+</resources>

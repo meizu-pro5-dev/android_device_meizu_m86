@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- USB tethering uses the ConfigFS NCM function (ncm.gs6 in init.m86.usb.rc;
+         mainline f_ncm creates usb0 which matches default config_tether_usb_regexs).
+         0: RNDIS, 1: NCM. -->
+    <integer translatable="false" name="config_tether_usb_functions">1</integer>
+</resources>

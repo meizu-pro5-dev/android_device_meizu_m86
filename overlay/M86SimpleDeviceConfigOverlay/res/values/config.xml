@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- Place device-specific defaults in configs_device (applied after configs_base
+         by SimpleDeviceConfig BootReceiver) so product overlays cannot shadow them. -->
+    <string-array name="configs_device" translatable="false">
+        <item>activity_manager/max_cached_processes=32</item>
+    </string-array>
+</resources>

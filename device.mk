@@ -10,6 +10,9 @@ LOCAL_PATH := device/meizu/m86
 # Non-A/B partition configuration
 $(call inherit-product, $(SRC_TARGET_DIR)/product/non_ab_device.mk)
 
+# Shipped with Android 5.1 (API 22); keeps pure FBE v2 valid without mandatory metadata_encryption
+PRODUCT_SHIPPING_API_LEVEL := 22
+
 # Dalvik / ART heap configuration for 4 GiB RAM (without this ART defaults to 16 MiB growth limit -> SystemUI OOM)
 $(call inherit-product, frameworks/native/build/phone-xhdpi-4096-dalvik-heap.mk)
 
@@ -31,9 +34,15 @@ PRODUCT_SOONG_NAMESPACES += \
 PRODUCT_AAPT_CONFIG := normal
 PRODUCT_AAPT_PREF_CONFIG := xxhdpi
 
-# Runtime Resource Overlays (vendor RROs: navigation bar / gesture navigation)
+# Runtime Resource Overlays (vendor RROs)
 PRODUCT_PACKAGES += \
-    M86FrameworksOverlay
+    M86FrameworksOverlay \
+    M86TetheringOverlay \
+    M86SystemUIOverlay \
+    M86WifiOverlay \
+    M86SettingsOverlay \
+    M86LineageSdkOverlay \
+    M86SimpleDeviceConfigOverlay
 
 # Speed profile services to reduce RAM & storage footprint
 PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed-profile

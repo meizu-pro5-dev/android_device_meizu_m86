@@ -1,0 +1,10 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+runtime_resource_overlay {
+    name: "M86SettingsOverlay",
+    vendor: true,
+    sdk_version: "current",
+}

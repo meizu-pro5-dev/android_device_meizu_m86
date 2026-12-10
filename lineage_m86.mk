@@ -3,6 +3,12 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
+# Pure AIDL FCM 202604: prevent base_vendor.mk from pulling legacy HIDL CAS@1.2
+# (which overrides com.android.hardware.cas and fails check_vintf_all) or OMX@1.0
+# when PRODUCT_SHIPPING_API_LEVEL := 22 (must be set before full_base_telephony.mk).
+TARGET_REQUIRES_HIDL_CAS_HAL := false
+TARGET_SUPPORTS_OMX_SERVICE := false
+
 # Inherit dual-ABI (64-bit + 32-bit) core product configuration
 $(call inherit-product, $(SRC_TARGET_DIR)/product/core_64_bit.mk)
 $(call inherit-product, $(SRC_TARGET_DIR)/product/full_base_telephony.mk)
