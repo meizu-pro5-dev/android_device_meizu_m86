@@ -1,0 +1,12 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Health AIDL HAL (android.hardware.health-service.example)
+# Platform sepolicy already grants hal_health_server read access to
+# sysfs_batteryinfo; keep explicit rules for dual BQ25892 + BQ27532 + TCPM.
+#
+
+allow hal_health_default sysfs_batteryinfo:dir r_dir_perms;
+allow hal_health_default sysfs_batteryinfo:file r_file_perms;
+allow hal_health_default sysfs_batteryinfo:lnk_file r_file_perms;

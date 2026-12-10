@@ -1,0 +1,16 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# NXP NFC AIDL HAL (android.hardware.nfc-service.nxp over /dev/pn544)
+#
+
+# Runtime config/RF state cache in /data/vendor/nfc
+allow hal_nfc_default nfc_vendor_data_file:dir create_dir_perms;
+allow hal_nfc_default nfc_vendor_data_file:file create_file_perms;
+
+# Register NXP vendor extension AIDL service (vendor.nxp.nxpnfc_aidl.INxpNfc/default)
+add_service(hal_nfc_default, vendor_nxp_nfc_service)
+
+# Vendor NFC runtime properties (vendor.nfc.*)
+set_prop(hal_nfc_default, vendor_nfc_prop)

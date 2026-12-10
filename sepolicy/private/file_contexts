@@ -4,3 +4,6 @@
 #
 
 /(system_ext|system/system_ext)/bin/m86-audio-vendor-ext    u:object_r:m86_audio_vendor_ext_exec:s0
+
+# Android 17 plat_file_contexts omits /data/nfc while init.rc creates it for com.android.nfcservices
+/data/nfc(/.*)?                                             u:object_r:nfc_data_file:s0

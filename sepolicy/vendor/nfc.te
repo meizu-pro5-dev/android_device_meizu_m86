@@ -1,0 +1,9 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Android 17 NFC APEX checks /data/vendor/nfc/libnfc-nci-update.conf on startup;
+# /data/vendor/nfc belongs to hal_nfc_default only, so silence the benign probe.
+#
+
+dontaudit nfc nfc_vendor_data_file:dir search;

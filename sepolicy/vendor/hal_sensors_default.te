@@ -1,0 +1,22 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Sensors AIDL MultiHAL (android.hardware.sensors-service.multihal + sensors.m86-iio)
+# Covers m86-cwmcu (accel/gyro/mag/steps), isl29125 (ALS), pa12203001 (wake-up prox),
+# and read-only name scan of vl6180 (excluded).
+#
+
+# /dev/iio:device* kfifo reads and IIO_GET_EVENT_FD_IOCTL for wake-up proximity
+allow hal_sensors_default iio_device:chr_file { r_file_perms ioctl };
+
+# /sys/bus/iio/devices discovery and IIO sensor attributes (rates, buffers, events)
+allow hal_sensors_default sysfs_m86_iio:dir r_dir_perms;
+allow hal_sensors_default sysfs_m86_iio:file rw_file_perms;
+allow hal_sensors_default sysfs_m86_iio:lnk_file r_file_perms;
+
+# Optional calibration overrides (persist.vendor.sensors.m86.*)
+get_prop(hal_sensors_default, vendor_m86_sensors_prop)
+
+# Binder callbacks into system_server sensor service
+binder_call(hal_sensors_default, system_server)

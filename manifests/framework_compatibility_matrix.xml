@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  Copyright (C) 2026 Meizu PRO 5 Mainline Project
+  SPDX-License-Identifier: Apache-2.0
+
+  Device framework compatibility matrix for Meizu PRO 5 (m86).
+  Declares vendor-extension AIDL HAL interfaces shipped by vendor services
+  (e.g. android.hardware.nfc-service.nxp's vendor.nxp.nxpnfc_aidl.INxpNfc/default).
+-->
+<compatibility-matrix version="2.0" type="framework">
+    <hal format="aidl" optional="true">
+        <name>vendor.nxp.nxpnfc_aidl</name>
+        <version>1</version>
+        <interface>
+            <name>INxpNfc</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
+</compatibility-matrix>

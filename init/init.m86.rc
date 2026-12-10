@@ -48,6 +48,9 @@ on post-fs-data
     mkdir /data/vendor/wifi/hostapd 0770 wifi wifi
     mkdir /data/vendor/wifi/hostapd/sockets 0770 wifi wifi
 
+    # NFC (NXP PN547/PN65T AIDL HAL runtime config state directory)
+    mkdir /data/vendor/nfc 0770 nfc nfc
+
     setprop vold.post_fs_data_done 1
 
 on boot
@@ -79,7 +82,10 @@ on boot
     write /sys/class/leds/m86:white:breath/trigger none
     write /sys/class/leds/m86:white:breath/brightness 0
 
-    # Bluetooth RFKILL control for btlinux AIDL HAL (rfkill1=bluetooth; rfkill0=nfc)
+    # Bluetooth RFKILL control for btlinux AIDL HAL
+    # With CONFIG_NFC_NXP_NCI_I2C=n (/dev/pn544 char driver), NFC no longer
+    # creates rfkill0, so Bluetooth is rfkill0 and WLAN is rfkill1 (keep
+    # rfkill0..rfkill2 permissions safe across kernel builds).
     chown bluetooth bluetooth /dev/rfkill
     chmod 0660 /dev/rfkill
     chown bluetooth bluetooth /sys/class/rfkill/rfkill0/state
@@ -103,16 +109,54 @@ on boot
     chmod 0666 /dev/dri/renderD128
     chmod 0666 /dev/dri/renderD129
 
-    # Battery fuel gauge (TI BQ27532)
+    # Battery fuel gauge (TI BQ27532) & Dual BQ25892 ChargingControl
     chown system system /sys/class/power_supply/m86-bq27532/capacity
     chown system system /sys/class/power_supply/m86-bq27532/status
     chown system system /sys/class/power_supply/m86-bq27532/temp
+    chown system system /sys/class/power_supply/m86-charger-main/charging_enabled
+    chmod 0664 /sys/class/power_supply/m86-charger-main/charging_enabled
+    chown system system /sys/class/power_supply/m86-charger-main/charge_behaviour
+    chmod 0664 /sys/class/power_supply/m86-charger-main/charge_behaviour
+
+    # USB Type-C role control (FUSB302 TCPM -> android.hardware.usb-service.m86)
+    chown system system /sys/class/typec/port0/power_role
+    chmod 0664 /sys/class/typec/port0/power_role
+    chown system system /sys/class/typec/port0/data_role
+    chmod 0664 /sys/class/typec/port0/data_role
+    chown system system /sys/class/typec/port0/port_type
+    chmod 0664 /sys/class/typec/port0/port_type
 
 on property:sys.boot_completed=1
     # Activate ZRAM swap
     swapon_all /vendor/etc/fstab.m86
     # Reinitialize lmkd after boot completes
     setprop lmkd.reinit 1
+
+# Samsung S6E3FA3 AMOLED panel HBM & ACL triggers bridged from M86Parts (platform_app)
+on property:vendor.m86.panel.hbm=0
+    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/hbm 0
+
+on property:vendor.m86.panel.hbm=1
+    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/hbm 1
+
+on property:persist.vendor.m86.panel.acl=0
+    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/acl 0
+
+on property:persist.vendor.m86.panel.acl=1
+    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/acl 1
+
+on property:persist.vendor.m86.panel.acl=2
+    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/acl 2
+
+on property:persist.vendor.m86.panel.acl=3
+    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/acl 3
+
+# ST FTS touchscreen Double-Tap-to-Wake (KEY_WAKEUP) bridged from M86Parts (platform_app)
+on property:persist.vendor.m86.panel.dt2w=0
+    write /sys/devices/platform/soc@0/13660000.i2c/i2c-18/18-0049/dt2w_enable 0
+
+on property:persist.vendor.m86.panel.dt2w=1
+    write /sys/devices/platform/soc@0/13660000.i2c/i2c-18/18-0049/dt2w_enable 1
 
 # Unified native identity helper (reads private slots 0/1/2: serial, Wi-Fi MAC, BT BDADDR)
 service m86_identity_serial /vendor/bin/m86-identity serial

@@ -7,15 +7,34 @@
 genfscon sysfs /devices/platform/exynos-drm/uevent                                           u:object_r:sysfs_gpu:s0
 genfscon sysfs /devices/platform/soc@0/14ac0000.gpu/uevent                                   u:object_r:sysfs_gpu:s0
 
-# Panel backlight (m86-panel) & notification LED (TI LP5562 m86:white:breath)
+# Panel backlight (m86-panel), S6E3FA3 HBM/ACL attributes, and notification LED (TI LP5562)
 genfscon sysfs /devices/platform/13900000.dsi/13900000.dsi.0/backlight/m86-panel             u:object_r:sysfs_m86_light:s0
+genfscon sysfs /devices/platform/13900000.dsi/13900000.dsi.0/hbm                             u:object_r:sysfs_m86_panel:s0
+genfscon sysfs /devices/platform/13900000.dsi/13900000.dsi.0/acl                             u:object_r:sysfs_m86_panel:s0
+genfscon sysfs /devices/platform/13900000.dsi/13900000.dsi.0/panel_color                     u:object_r:sysfs_m86_panel:s0
+genfscon sysfs /devices/platform/13900000.dsi/13900000.dsi.0/panel_id                        u:object_r:sysfs_m86_panel:s0
+genfscon sysfs /devices/platform/soc@0/13660000.i2c/i2c-18/18-0049/dt2w_enable               u:object_r:sysfs_m86_panel:s0
 genfscon sysfs /devices/platform/i2c-lp5562/i2c-13/13-0030/leds/m86:white:breath             u:object_r:sysfs_m86_light:s0
 
-# Battery fuel gauge (TI BQ27532)
-genfscon sysfs /devices/platform/soc@0/14e00000.i2c/i2c-6/6-0055/power_supply/m86-bq27532    u:object_r:sysfs_batteryinfo:s0
+# Battery fuel gauge (TI BQ27532), dual BQ25892 chargers, and FUSB302 TCPM PD supply
+genfscon sysfs /devices/platform/soc@0/14e00000.i2c/i2c-6/6-0055/power_supply/m86-bq27532             u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /devices/platform/soc@0/14e00000.i2c/i2c-6/6-006b/power_supply/m86-charger-aux         u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /devices/platform/soc@0/136a0000.i2c/i2c-11/11-006b/power_supply/m86-charger-main      u:object_r:sysfs_batteryinfo:s0
+genfscon sysfs /devices/platform/soc@0/14e20000.i2c/i2c-8/8-0022/power_supply/tcpm-source-psy-8-0022  u:object_r:sysfs_batteryinfo:s0
 
-# USB DWC3 wakeup source
+# USB DWC3 wakeup source & FUSB302 Type-C port0/partner
 genfscon sysfs /devices/platform/soc@0/soc@0:usb@15400000/15400000.usb/wakeup                u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/14e20000.i2c/i2c-8/8-0022/typec                       u:object_r:sysfs_typec:s0
+
+# IIO sensors (bus listing, m86-cwmcu on hsi2c_0, isl29125 & pa12203001 on hsi2c_10, vl6180 name scan)
+# Keep m86-cwmcu and pa12203001 wakeup subdirs labeled sysfs_wakeup for system_suspend, and narrow
+# i2c-vl6180 to 12-0029 so front camera ov5670 (12-0036) on the same bus is not relabeled.
+genfscon sysfs /bus/iio/devices                                                              u:object_r:sysfs_m86_iio:s0
+genfscon sysfs /devices/platform/soc@0/13640000.i2c                                          u:object_r:sysfs_m86_iio:s0
+genfscon sysfs /devices/platform/soc@0/13640000.i2c/i2c-16/16-003a/wakeup                    u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/13690000.i2c                                          u:object_r:sysfs_m86_iio:s0
+genfscon sysfs /devices/platform/soc@0/13690000.i2c/i2c-10/10-001e/wakeup                    u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/i2c-vl6180/i2c-12/12-0029                                   u:object_r:sysfs_m86_iio:s0
 
 # Thermal zones & cooling devices (Pixel Thermal AIDL HAL)
 genfscon sysfs /devices/virtual/thermal                                                      u:object_r:sysfs_thermal:s0

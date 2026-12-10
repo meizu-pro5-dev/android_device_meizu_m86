@@ -1,0 +1,11 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Lineage Health AIDL HAL (vendor.lineage.health-service.default)
+# Controls dual-BQ25892 bypass charging via /sys/class/power_supply/m86-charger-main/charging_enabled.
+#
+
+allow hal_lineage_health_default sysfs_batteryinfo:dir r_dir_perms;
+allow hal_lineage_health_default sysfs_batteryinfo:file rw_file_perms;
+allow hal_lineage_health_default sysfs_batteryinfo:lnk_file r_file_perms;

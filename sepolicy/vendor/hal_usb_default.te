@@ -1,0 +1,14 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# USB Type-C AIDL IUsb V4 HAL (android.hardware.usb-service.m86 over FUSB302 TCPM)
+#
+
+# Read/write /sys/class/typec/port0/* and /sys/class/typec/port0-partner/*
+allow hal_usb_default sysfs_typec:dir r_dir_perms;
+allow hal_usb_default sysfs_typec:file rw_file_perms;
+allow hal_usb_default sysfs_typec:lnk_file r_file_perms;
+
+# Monitor Type-C uevents (SUBSYSTEM=typec)
+allow hal_usb_default self:netlink_kobject_uevent_socket create_socket_perms_no_ioctl;

@@ -1,0 +1,7 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+# NXP NFC AIDL vendor extension service (vendor.nxp.nxpnfc_aidl.INxpNfc/default)
+type vendor_nxp_nfc_service, hal_service_type, service_manager_type;

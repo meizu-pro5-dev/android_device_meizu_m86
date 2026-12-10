@@ -143,13 +143,24 @@ ifeq ($(HOST_OS),linux)
   endif
 endif
 
-# SELinux (permissive during Phase 1 bring-up)
+# SELinux (permissive during Phase 1/2 bring-up)
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
 SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/private
 SELINUX_IGNORE_NEVERALLOWS := true
 
+# Lineage Health AIDL HAL (ChargingControl over dual-BQ25892 m86-charger-main)
+# LineageOS 24.0 removed legacy TARGET_HEALTH_CHARGING_CONTROL_* Make flags in
+# favor of direct lineage_health Soong config variables (with real booleans).
+$(call soong_config_set,lineage_health,charging_control_charging_path,/sys/class/power_supply/m86-charger-main/charging_enabled)
+$(call soong_config_set,lineage_health,charging_control_charging_enabled,1)
+$(call soong_config_set,lineage_health,charging_control_charging_disabled,0)
+$(call soong_config_set_bool,lineage_health,charging_control_supports_bypass,true)
+$(call soong_config_set_bool,lineage_health,charging_control_supports_toggle,true)
+$(call soong_config_set_bool,lineage_health,charging_control_supports_deadline,false)
+
 # VINTF (Android 17 FCM 202604, pure AIDL)
 DEVICE_MANIFEST_FILE += $(DEVICE_PATH)/manifests/manifest.xml
+DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE += $(DEVICE_PATH)/manifests/framework_compatibility_matrix.xml
 PRODUCT_ENFORCE_VINTF_MANIFEST_OVERRIDE := true
 
 # Vendor security patch level

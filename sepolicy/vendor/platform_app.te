@@ -1,0 +1,11 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# M86Parts (platform_app) Samsung S6E3FA3 AMOLED panel HBM/ACL controls
+# Reads current state from /sys/devices/platform/13900000.dsi/13900000.dsi.0/{hbm,acl,panel_color,panel_id}
+# and writes via vendor_m86_panel_prop triggers handled by vendor_init in init.m86.rc.
+#
+
+set_prop(platform_app, vendor_m86_panel_prop)
+allow platform_app sysfs_m86_panel:file r_file_perms;
