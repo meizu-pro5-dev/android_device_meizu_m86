@@ -282,6 +282,22 @@ CONFIG_SND_USB_AUDIO=y
 CONFIG_USB_OTG=y
 CONFIG_USB_UAS=y
 
+# ------------------------------------------------------------------------------
+# 9. Phase 2 Batch 1: Raw /dev/pn544 NFC & IIO Sensor Streaming Buffers
+# ------------------------------------------------------------------------------
+# Replace in-kernel Linux NCI NFC stack (~51 KiB, incompatible with AOSP NXP
+# AIDL NFC HAL and registers rfkill0) with raw I2C /dev/pn544 char driver.
+CONFIG_NFC=n
+CONFIG_NFC_NCI=n
+CONFIG_NFC_NXP_NCI=n
+CONFIG_NFC_NXP_NCI_I2C=n
+CONFIG_NFC_PN544_M86=y
+
+# Explicit IIO software kfifo buffer & trigger support for CWMCU streaming IMU
+CONFIG_IIO_BUFFER=y
+CONFIG_IIO_KFIFO_BUF=y
+CONFIG_IIO_TRIGGER=y
+
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
 # uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.
 CONFIG_DEBUG_INFO_NONE=y
