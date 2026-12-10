@@ -14,17 +14,17 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 - **Kernel release:** `6.6.144-m86-a17+`
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `47,576` B (`46.5 KiB`, `100,509` packed relocations), `.rela.dyn` = `120` B (`0.1 KiB`) — down from `2,910,696` B (`2.78 MiB`) under GCC 9.4 / `ld.bfd` 2.34
-- **Kernel branch / base commit:** `android17-m86` @ `cea5a5c15` + Post-Phase 2.1 UX/hardware fixes uncommitted tree (Issue #1: `exynos7420-m86.dts` LP5562 front white LED `led@3` `reg = <3>` W-channel without `heartbeat` default-trigger + `leds-lp5562.c` Engine 1 hardware breathing `blink_set` -> W channel; Issue #2: `exynos7420-m86.dts` root `m86_battery` `simple-battery` `3050 mAh` / `3.4..4.352 V` + `monitored-battery` on `gauge@55` & `bq27532_battery.c` read-only `state_of_health` cmd `0x1c`; Issue #3: `isl29125.c` Low/High auto-range ALS starting in 375 lux Low Range with `0xCCCC`/`0x0500`/`64` hysteresis thresholds & mutex safety; Issue #5: `panel-samsung-s6e3fa3.c` extended backlight `0..300` with flicker-free native Android 17 auto-HBM at `256..300` and effective `hbm` sysfs visibility; Wi-Fi STA link speed fix: `brcmfmac/cfg80211.c` `brcmf_cfg80211_get_station()` `rspec` + `BRCMF_C_GET_RATE` link bitrate reporting)
+- **Kernel branch / base commit:** `android17-m86` @ `6a8f825f7` + uncommitted Wi-Fi regulatory tree (`brcmfmac/cfg80211.c`: shared ISO3166 rev-0 `ccode` fallback for both missing `brcm,ccode-map` and unlisted ISO codes, dropped private `"99"` `REGULATORY_CUSTOM_REG` regdomain so `wiphy->regd` stays NULL and follows the signed `regulatory.db`; `exynos7420-m86.dts` `wifi@0,0` `brcm,ccode-map` with 18 BCM4345 FW `7.45.71.r8` non-zero country revisions)
 - **Vermagic (all 37 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `18,089,992` | `1b16b5e3381ef24823b03c825fe619ec4207cbfd45d505ecda6180371cfeb3a4` |
-| `exynos7420-m86.dtb` | `76,080` | `8c96fe46002233e150ad87efa116b654cdf0bbf51870108595e97842cf376bab` |
+| `Image` | `18,089,992` | `825096e14a15a673e0bf33d62a8f6edb92b7c10689041a508811d59bf853542d` |
+| `exynos7420-m86.dtb` | `76,255` | `366b3e5b752b09928eca6c0028595dae9d243b3ff6c41ef2e6fc0356b4a84568` |
 
-- **Modules (`modules/*.ko`):** `37` active modules from `out-kernel/modules.order` (`3,365,832` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `2eacd78329242dbe584d57d15c3eb3fdf6bbbe09992a7f2c604e4eb0dc5074ea`
+- **Modules (`modules/*.ko`):** `37` active modules from `out-kernel/modules.order` (`3,365,344` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `020a6348a543b0fb05bbdf3887454a62c80f92c4e1569319490ad140653758e1`
 
 ### Staged Module Checksums (sorted)
 
@@ -33,7 +33,7 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `brcmfmac-bca.ko` | `5,640` | `a45f979a8c26340baa30922d872991bfba67fbb5b13656e6a6055725b583872b` |
 | `brcmfmac-cyw.ko` | `6,824` | `33d9b0a0253ecb9a00c52f3be60d4bb34f8d1aee723edf6dfec3e1bb7eb0ef45` |
 | `brcmfmac-wcc.ko` | `5,840` | `e2c8a9c707ebede7505585f9dc5b0557cf031e770a08a3e4395544038a77b27e` |
-| `brcmfmac.ko` | `338,752` | `0ad80deb95aacd12d991e8e6654a9cb4b63121e30d7dace3900ab61d774533e3` |
+| `brcmfmac.ko` | `338,264` | `e1d32af96ba32f50e7d13e763ee918c88a43b7755eb1aea918b4de5b3730aec6` |
 | `brcmutil.ko` | `16,664` | `499e92d71271087b7b8ea05b3dc71a6280917c8838a121ced2b8c245dddc00d3` |
 | `cfg80211.ko` | `1,354,360` | `c7f3d32dec9421968bace5f25851357f6466fb2b2c32ee54d9910a88c4bf0428` |
 | `chacha-neon.ko` | `17,024` | `fc0761c9b5d557d6908dedcecc6951335dd701c70d010ac8f9b387c6997c0df4` |
