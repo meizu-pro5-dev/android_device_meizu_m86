@@ -45,6 +45,11 @@ ChildInterface<Module> createModule(const std::string& name,
         if (*moduleType == Module::Type::DEFAULT) {
             module = ndk::SharedRefBase::make<M86ModulePrimary>(std::move(config), router);
         } else {
+            // Note: Module::Type::BLUETOOTH constructs ModuleBluetooth (from
+            // libaudioserviceexampleimpl), which invokes
+            // createIBluetoothAudioProviderFactory() from
+            // android.hardware.bluetooth.audio-impl to register
+            // IBluetoothAudioProviderFactory/default. Do not register it again here.
             module = Module::createInstance(*moduleType, std::move(config));
         }
         if (module == nullptr) return result;

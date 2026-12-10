@@ -36,6 +36,7 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
     private static final long REFRESH_DELAY_MS = 150;
     private static final long PLUG_REFRESH_DELAY_MS = 250;
     private static final long HPDET_FOLLOWUP_DELAY_MS = 900;
+    private static final long HPDET_SLOW_FOLLOWUP_DELAY_MS = 3200;
 
     private AudioManager mAudioManager;
     private SwitchPreferenceCompat mEnablePref;
@@ -47,6 +48,7 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final Runnable mRefreshRunnable = this::refreshState;
     private final Runnable mHpdetFollowupRunnable = this::refreshState;
+    private final Runnable mHpdetSlowFollowupRunnable = this::refreshState;
 
     private final BroadcastReceiver mHeadsetReceiver = new BroadcastReceiver() {
         @Override
@@ -168,7 +170,9 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
 
     private void scheduleHpdetFollowup() {
         mHandler.removeCallbacks(mHpdetFollowupRunnable);
+        mHandler.removeCallbacks(mHpdetSlowFollowupRunnable);
         mHandler.postDelayed(mHpdetFollowupRunnable, HPDET_FOLLOWUP_DELAY_MS);
+        mHandler.postDelayed(mHpdetSlowFollowupRunnable, HPDET_SLOW_FOLLOWUP_DELAY_MS);
     }
 
     private void showLineOutConfirmDialog() {

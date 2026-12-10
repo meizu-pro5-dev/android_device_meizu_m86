@@ -29,4 +29,7 @@
     <version>4</version>
     <fqname>IFactory/default</fqname>
   </hal>
+  <!-- Note: android.hardware.bluetooth.audio (v6, IBluetoothAudioProviderFactory/default)
+       is automatically installed via android.hardware.bluetooth.audio-impl's vintf_fragments
+       (bluetooth_audio.xml); do not duplicate it here. -->
 </manifest>
