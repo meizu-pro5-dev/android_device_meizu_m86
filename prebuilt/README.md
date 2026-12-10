@@ -13,18 +13,18 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 - **Kernel release:** `6.6.144-m86-a17+`
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `--fix-cortex-a53-843419`)
-- **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `47,576` B (`46.5 KiB`, `100,507` packed relocations), `.rela.dyn` = `120` B (`0.1 KiB`) — down from `2,910,696` B (`2.78 MiB`) under GCC 9.4 / `ld.bfd` 2.34
-- **Kernel branch / base commit:** `android17-m86` @ `b8966ed10` + Phase 2 Batch 1 uncommitted tree (2A Sensors: `cwmcu.c` variable-rate `5/15/50/100` Hz + `iio_kfifo` `CLOCK_BOOTTIME` buffer, `pa12203001.c` `gpa3-4` wake-capable proximity threshold IRQ; 2B Wi-Fi `K8`: `exynos7420-m86.dts` `WLAN_HOST_WAKE` `gpa2-3` + `pcie@0,0`/`wifi@0,0` & `brcmfmac` WoWLAN `any` / unicast RX filter 100 / DTIM skip / D3 ACK timeout crash recovery; 2B USB-C OTG: `fusb302.c` `SRC_TRYWAIT` / `COMP_CHNG` fix; 2B ChargingControl `K13`: `bq27532_battery.c` read-only `CHARGE_COUNTER` & `bq25890_charger.c` dual-BQ25892 `CHARGE_BEHAVIOUR` + `charging_enabled`; 2C NFC & DT2W: `drivers/nfc/pn544_m86.c` `/dev/pn544` `nxp,pn544-m86` replacing `CONFIG_NFC*=n` [−66.0 KiB net `Image`] & `st_fts.c` `dt2w_enable` `KEY_WAKEUP`)
+- **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `47,576` B (`46.5 KiB`, `100,509` packed relocations), `.rela.dyn` = `120` B (`0.1 KiB`) — down from `2,910,696` B (`2.78 MiB`) under GCC 9.4 / `ld.bfd` 2.34
+- **Kernel branch / base commit:** `android17-m86` @ `cea5a5c15` + Post-Phase 2.1 UX/hardware fixes uncommitted tree (Issue #1: `exynos7420-m86.dts` LP5562 front white LED `led@3` `reg = <3>` W-channel without `heartbeat` default-trigger + `leds-lp5562.c` Engine 1 hardware breathing `blink_set` -> W channel; Issue #2: `exynos7420-m86.dts` root `m86_battery` `simple-battery` `3050 mAh` / `3.4..4.352 V` + `monitored-battery` on `gauge@55` & `bq27532_battery.c` read-only `state_of_health` cmd `0x1c`; Issue #3: `isl29125.c` Low/High auto-range ALS starting in 375 lux Low Range with `0xCCCC`/`0x0500`/`64` hysteresis thresholds & mutex safety; Issue #5: `panel-samsung-s6e3fa3.c` extended backlight `0..300` with flicker-free native Android 17 auto-HBM at `256..300` and effective `hbm` sysfs visibility; Wi-Fi STA link speed fix: `brcmfmac/cfg80211.c` `brcmf_cfg80211_get_station()` `rspec` + `BRCMF_C_GET_RATE` link bitrate reporting)
 - **Vermagic (all 37 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `18,089,992` | `d18a2bb7876093714a864037098e4c0f81cd343e883fe25278ab9c0c6ce19f76` |
-| `exynos7420-m86.dtb` | `75,851` | `ff56d413b2c22ebf1b43dc2f3840ce4416e0f425df22d8d538027d4f05493b4d` |
+| `Image` | `18,089,992` | `1b16b5e3381ef24823b03c825fe619ec4207cbfd45d505ecda6180371cfeb3a4` |
+| `exynos7420-m86.dtb` | `76,080` | `8c96fe46002233e150ad87efa116b654cdf0bbf51870108595e97842cf376bab` |
 
-- **Modules (`modules/*.ko`):** `37` active modules from `out-kernel/modules.order` (`3,365,184` bytes total; `brcmfmac.ko` updated for `K8` host-wake/WoWLAN)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `e9afa45521244ec5b152b938cb2d8b01cdbbb0287d8546a646efbd253491866d`
+- **Modules (`modules/*.ko`):** `37` active modules from `out-kernel/modules.order` (`3,365,832` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `2eacd78329242dbe584d57d15c3eb3fdf6bbbe09992a7f2c604e4eb0dc5074ea`
 
 ### Staged Module Checksums (sorted)
 
@@ -33,7 +33,7 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `brcmfmac-bca.ko` | `5,640` | `a45f979a8c26340baa30922d872991bfba67fbb5b13656e6a6055725b583872b` |
 | `brcmfmac-cyw.ko` | `6,824` | `33d9b0a0253ecb9a00c52f3be60d4bb34f8d1aee723edf6dfec3e1bb7eb0ef45` |
 | `brcmfmac-wcc.ko` | `5,840` | `e2c8a9c707ebede7505585f9dc5b0557cf031e770a08a3e4395544038a77b27e` |
-| `brcmfmac.ko` | `338,104` | `f1447fdeecaa365ae89bfad7752d8ddbccb050277ecd091f48e8a1525c4928e2` |
+| `brcmfmac.ko` | `338,752` | `0ad80deb95aacd12d991e8e6654a9cb4b63121e30d7dace3900ab61d774533e3` |
 | `brcmutil.ko` | `16,664` | `499e92d71271087b7b8ea05b3dc71a6280917c8838a121ced2b8c245dddc00d3` |
 | `cfg80211.ko` | `1,354,360` | `c7f3d32dec9421968bace5f25851357f6466fb2b2c32ee54d9910a88c4bf0428` |
 | `chacha-neon.ko` | `17,024` | `fc0761c9b5d557d6908dedcecc6951335dd701c70d010ac8f9b387c6997c0df4` |
