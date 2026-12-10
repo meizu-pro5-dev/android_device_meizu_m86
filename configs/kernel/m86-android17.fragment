@@ -8,8 +8,13 @@
 CONFIG_LOCALVERSION="-m86-a17"
 
 # ------------------------------------------------------------------------------
-# 1. Size optimization for PRO 5 24 MiB BOOT & 32 MiB RECOVERY partitions
+# 1. Size optimization & Toolchain (Clang 18 + ld.lld + RELR) for PRO 5
 # ------------------------------------------------------------------------------
+# Pack arm64 dynamic relocations via ld.lld (RELR shrinks .rela.dyn ~2.88 MiB
+# down to ~40-60 KiB in .relr.dyn) and keep Cortex-A53 erratum 843419 enabled.
+CONFIG_RELR=y
+CONFIG_ARM64_ERRATUM_843419=y
+
 # LOG_BUF_SHIFT=20 allocates 3.5 MiB of static _printk_rb_static_{infos,descs}
 # in .data directly inside the uncompressed Image. 12 (4 KiB) trims another
 # ~126 KiB vs 15; cmdline log_buf_len=4M reallocates 4 MiB in RAM early.
@@ -80,12 +85,29 @@ CONFIG_LRU_GEN=y
 CONFIG_LRU_GEN_ENABLED=y
 
 # ------------------------------------------------------------------------------
-# 4. Scheduler / EAS / PowerHAL Utilization Clamping (uclamp)
+# 4. Scheduler / EAS / PowerHAL Utilization Clamping (uclamp) & Telemetry
 # ------------------------------------------------------------------------------
 CONFIG_UCLAMP_TASK=y
 CONFIG_UCLAMP_TASK_GROUP=y
 CONFIG_UCLAMP_BUCKETS_COUNT=20
 CONFIG_RT_GROUP_SCHED=n
+CONFIG_RT_SOFTIRQ_AWARE_SCHED=y
+CONFIG_IRQ_TIME_ACCOUNTING=y
+CONFIG_PROFILING=y
+CONFIG_UID_SYS_STATS=y
+CONFIG_CPU_FREQ_TIMES=y
+CONFIG_CPU_FREQ_STAT=y
+CONFIG_DMABUF_SYSFS_STATS=y
+CONFIG_ANON_VMA_NAME=y
+
+# Thermal AIDL HAL netlink trips, stats, IPA power allocator, and idle-inject
+CONFIG_THERMAL_NETLINK=y
+CONFIG_THERMAL_STATISTICS=y
+CONFIG_THERMAL_GOV_POWER_ALLOCATOR=y
+CONFIG_THERMAL_GOV_USER_SPACE=y
+CONFIG_POWERCAP=y
+CONFIG_IDLE_INJECT=y
+CONFIG_CPU_IDLE_THERMAL=y
 
 # ------------------------------------------------------------------------------
 # 5. BPF, Android netd, Socket Diagnostics, IPsec/XFRM & Traffic Control
@@ -225,7 +247,7 @@ CONFIG_FW_LOADER_USER_HELPER=y
 CONFIG_FW_LOADER_USER_HELPER_FALLBACK=y
 
 # ------------------------------------------------------------------------------
-# 8. Android 17 Tracing, BPF Events, GPU Memory Tracepoint & Power Wakelocks
+# 8. Android 17 Tracing, BPF Events, Lockup Recovery, USB Audio & Wakelocks
 # ------------------------------------------------------------------------------
 # Required by Android 17 atrace/cutils-trace, bpfloader (gpuMem.o), and
 # system_server libmeminfo (ReadProcessGpuUsageKb -> /sys/fs/bpf/map_gpuMem_*).
@@ -242,7 +264,24 @@ CONFIG_PM_WAKELOCKS_LIMIT=0
 CONFIG_PM_AUTOSLEEP=y
 CONFIG_PM_USERSPACE_AUTOSLEEP=y
 
-# Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 (unavailable in local
-# Ubuntu 20.04 GCC container, and adds ~4-5 MiB to uncompressed Image). Enable
-# via a separate btf.fragment on GCP Ubuntu 24.04 + sbootz if ever required.
+# Lockup detection & Android usermode helper / APEX loop device tuning
+CONFIG_DETECT_HUNG_TASK=y
+CONFIG_DEFAULT_HUNG_TASK_TIMEOUT=120
+CONFIG_SOFTLOCKUP_DETECTOR=y
+CONFIG_HARDLOCKUP_DETECTOR=y
+CONFIG_BOOTPARAM_SOFTLOCKUP_PANIC=y
+CONFIG_BOOTPARAM_HARDLOCKUP_PANIC=y
+CONFIG_MODPROBE_PATH="/system/bin/modprobe"
+CONFIG_BLK_DEV_LOOP_MIN_COUNT=16
+
+# USB-C Audio (built-in for plug-and-play DAC/headsets without ueventd modprobe),
+# high-resolution ALSA timer, USB OTG, and fast UAS storage.
+CONFIG_SND_HRTIMER=y
+CONFIG_SND_USB=y
+CONFIG_SND_USB_AUDIO=y
+CONFIG_USB_OTG=y
+CONFIG_USB_UAS=y
+
+# Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
+# uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.
 CONFIG_DEBUG_INFO_NONE=y
