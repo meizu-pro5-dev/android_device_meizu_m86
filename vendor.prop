@@ -47,3 +47,10 @@ ro.config.alarm_vol_steps=15
 ro.config.media_vol_steps=30
 ro.config.system_vol_steps=15
 ro.config.vc_call_vol_steps=7
+
+# Power HAL INTERACTION window: hold touch boost for the gesture (min 500 ms,
+# no extra tail) and disable Pixel display idle_state polling (not exposed by
+# exynos-drm DECON7).
+vendor.powerhal.disp.idle_support=false
+vendor.powerhal.interaction.min=500
+vendor.powerhal.interaction.offset=0

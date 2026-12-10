@@ -1,0 +1,38 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Pixel Thermal AIDL HAL (android.hardware.thermal-service.pixel)
+#
+
+# Read thermal zones & cooling devices under /sys/devices/virtual/thermal and /dev/thermal
+allow hal_thermal_default sysfs_thermal:dir r_dir_perms;
+allow hal_thermal_default sysfs_thermal:file r_file_perms;
+allow hal_thermal_default sysfs_thermal:lnk_file r_file_perms;
+allow hal_thermal_default thermal_link_device:dir r_dir_perms;
+allow hal_thermal_default thermal_link_device:lnk_file r_file_perms;
+
+# initializeTrip() attempts O_WRONLY|O_CREAT writes to trip_point_0_{temp,hyst}
+# before TripPointIgnorable ignores the failure on PRO 5's read-only TMU trips
+# and trip-less power_supply zones; silence expected denials while keeping
+# sysfs_thermal strictly read-only.
+dontaudit hal_thermal_default sysfs_thermal:file { write create };
+dontaudit hal_thermal_default sysfs_thermal:dir { write add_name };
+
+# /acct / cgroup task metadata
+allow hal_thermal_default cgroup:file getattr;
+
+# Kernel thermal generic netlink trip events (persist.vendor.enable.thermal.genl=true)
+# and uevent fallback
+allow hal_thermal_default self:netlink_generic_socket create_socket_perms_no_ioctl;
+allow hal_thermal_default self:netlink_kobject_uevent_socket create_socket_perms_no_ioctl;
+
+# Thermal config & genl properties
+get_prop(hal_thermal_default, vendor_thermal_prop)
+
+# Power HAL client (ThermalHelperImpl queries supported power hints on startup)
+hal_client_domain(hal_thermal_default, hal_power)
+
+# Pixel stats reporting (libpixelstats -> IStats AIDL)
+allow hal_thermal_default fwk_stats_service:service_manager find;
+binder_call(hal_thermal_default, stats_service_server)

@@ -16,3 +16,14 @@ genfscon sysfs /devices/platform/soc@0/14e00000.i2c/i2c-6/6-0055/power_supply/m8
 
 # USB DWC3 wakeup source
 genfscon sysfs /devices/platform/soc@0/soc@0:usb@15400000/15400000.usb/wakeup                u:object_r:sysfs_wakeup:s0
+
+# Thermal zones & cooling devices (Pixel Thermal AIDL HAL)
+genfscon sysfs /devices/virtual/thermal                                                      u:object_r:sysfs_thermal:s0
+
+# Devfreq floors (Mali-T760 GPU, LPDDR4 MIF, INT) for Pixel Power HAL
+genfscon sysfs /devices/platform/soc@0/14ac0000.gpu/devfreq                                  u:object_r:sysfs_devfreq:s0
+genfscon sysfs /devices/platform/bus-mif/devfreq                                             u:object_r:sysfs_devfreq:s0
+genfscon sysfs /devices/platform/bus-int/devfreq                                             u:object_r:sysfs_devfreq:s0
+
+# Scheduler EAS knob
+genfscon proc  /sys/kernel/sched_energy_aware                                                u:object_r:proc_sched:s0

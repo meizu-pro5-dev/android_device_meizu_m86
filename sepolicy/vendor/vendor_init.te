@@ -1,0 +1,20 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Vendor init permissions for PRO 5 power, thermal, and scheduler setup
+# (init.m86.rc, init.m86.power.rc, pixel-thermal-symlinks.rc, /vendor/build.prop).
+#
+
+# Power & thermal vendor properties loaded from /vendor/build.prop and init rc triggers
+set_prop(vendor_init, vendor_powerhal_prop)
+set_prop(vendor_init, vendor_thermal_prop)
+
+# cpufreq, cpuidle, devfreq, cgroup, and scheduler sysctl tuning in init.m86.power.rc
+allow vendor_init sysfs_devices_system_cpu:file { rw_file_perms setattr };
+allow vendor_init sysfs_devfreq:file { rw_file_perms setattr };
+allow vendor_init cgroup:file { getattr setattr };
+allow vendor_init proc_sched:file w_file_perms;
+
+# /dev/thermal directory creation in pixel-thermal-symlinks.rc
+allow vendor_init thermal_link_device:dir create_dir_perms;

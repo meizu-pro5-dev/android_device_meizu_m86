@@ -21,8 +21,21 @@ ro.sf.blurs_are_expensive=1
 ro.zygote.disable_gl_preload=1
 debug.renderengine.backend=skiaglthreaded
 debug.sf.predict_hwc_composition_strategy=0
-debug.sf.enable_adpf_cpu_hint=false
+# ADPF CPU hints for SurfaceFlinger & HWUI (uclamp.min 600 holds SF on A57
+# cpu4-7 above A53 capacity 419 until the first ADPF session is established).
+debug.sf.enable_adpf_cpu_hint=true
 ro.surface_flinger.uclamp.min=600
+debug.hwui.use_hint_manager=true
+# SurfaceFlinger phase-offset durations calibrated for PRO 5 1080x1920 @ 60.00 Hz
+# (exact panel mode period 16,666,729 ns): wakes app 1 vsync ahead instead of 2
+# (16.67 + 10.50 = 27.17 ms) while leaving 15.67 ms for early/GL composition.
+debug.sf.use_phase_offsets_as_durations=1
+debug.sf.late.app.duration=16666729
+debug.sf.early.app.duration=16666729
+debug.sf.earlyGl.app.duration=16666729
+debug.sf.late.sf.duration=10500000
+debug.sf.early.sf.duration=15666729
+debug.sf.earlyGl.sf.duration=15666729
 
 # Media: no IOmx service declared in pure-AIDL Phase 1
 debug.stagefright.c2inputsurface=-1

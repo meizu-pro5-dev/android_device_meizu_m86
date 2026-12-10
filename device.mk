@@ -27,6 +27,11 @@ $(call inherit-product-if-exists, vendor/meizu/m86/mesa/mesa.mk)
 # Soong namespaces
 PRODUCT_SOONG_NAMESPACES += \
     $(LOCAL_PATH) \
+    hardware/google/interfaces \
+    hardware/google/pixel \
+    hardware/google/pixel/pixelstats \
+    hardware/google/pixel/power-libperfmgr \
+    hardware/google/pixel/thermal \
     vendor/meizu/m86 \
     vendor/meizu/m86/mesa
 
@@ -44,9 +49,14 @@ PRODUCT_PACKAGES += \
     M86LineageSdkOverlay \
     M86SimpleDeviceConfigOverlay
 
-# Speed profile services to reduce RAM & storage footprint
+# Speed profile services to reduce RAM & storage footprint, and speed-compile hot UI/IME apps
 PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed-profile
 PRODUCT_USE_PROFILE_FOR_BOOT_IMAGE := true
+PRODUCT_DEXPREOPT_SPEED_APPS += \
+    SystemUI \
+    Launcher3QuickStep \
+    TrebuchetQuickStep \
+    LatinIME
 
 # Init scripts, ueventd, and fstab
 # Install fstab.m86 into BOTH first-stage ramdisk (/fstab.m86) and /vendor/etc/fstab.m86
@@ -54,6 +64,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/fstab.m86:$(TARGET_COPY_OUT_RAMDISK)/fstab.m86 \
     $(LOCAL_PATH)/configs/fstab.m86:$(TARGET_COPY_OUT_VENDOR)/etc/fstab.m86 \
     $(LOCAL_PATH)/init/init.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.rc \
+    $(LOCAL_PATH)/init/init.m86.power.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.power.rc \
     $(LOCAL_PATH)/init/init.m86.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.usb.rc \
     $(LOCAL_PATH)/init/ueventd.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc
 
@@ -61,7 +72,8 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PACKAGES += \
     m86-identity
 
-# Task profiles override (keep SurfaceFlinger & RenderEngine on foreground cpuset)
+# Task profiles override (keep SurfaceFlinger & RenderEngine on foreground cpuset,
+# and stub SCHED_QOS_* profiles queried by Pixel power-libperfmgr on non-Pixel kernels)
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/task_profiles.json:$(TARGET_COPY_OUT_VENDOR)/etc/task_profiles.json
 
@@ -83,9 +95,24 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     android.hardware.health-service.example
 
-# Power (AIDL IPower V7, Phase 1 example HAL)
+# Power (Pixel AIDL IPower V7 + libperfmgr + ADPF tuned for PRO 5 policy0/policy4 topology)
 PRODUCT_PACKAGES += \
-    android.hardware.power-service.example
+    android.hardware.power-service.pixel-libperfmgr
+
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/power/powerhint.json:$(TARGET_COPY_OUT_VENDOR)/etc/powerhint.json
+
+# Thermal (Pixel AIDL IThermal V3 + netlink trip notifications + thermal_symlinks)
+PRODUCT_PACKAGES += \
+    android.hardware.thermal-service.pixel \
+    pixelatoms-cpp \
+    thermal_symlinks
+
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/thermal/thermal_info_config.json:$(TARGET_COPY_OUT_VENDOR)/etc/thermal_info_config.json
+
+PRODUCT_VENDOR_PROPERTIES += \
+    persist.vendor.enable.thermal.genl=true
 
 # USB (AIDL IUsb V4)
 PRODUCT_PACKAGES += \

@@ -25,6 +25,13 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 # Hardware RTC (S2MPS15 PMIC)
 /dev/rtc0                                                     0660   system     system
 
+# PM QoS CPU DMA latency (Pixel Power HAL INTERACTION / LAUNCH / AUDIO hints)
+/dev/cpu_dma_latency                                          0660   system     system
+
+# Devfreq floors for Pixel Power HAL (Mali-T760 GPU & LPDDR4 bus-mif)
+/sys/devices/platform/soc@0/14ac0000.gpu/devfreq/14ac0000.gpu min_freq  0664   system     system
+/sys/devices/platform/bus-mif/devfreq/bus-mif                 min_freq  0664   system     system
+
 # V4L2 (s5p-mfc v9 & FIMC-BNS camera)
 /dev/video*                                                   0660   mediacodec camera
 /dev/media*                                                   0660   camera     camera

@@ -3,5 +3,6 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
+type sysfs_devfreq, fs_type, sysfs_type, mlstrustedobject;
 type sysfs_m86_light, fs_type, sysfs_type, mlstrustedobject;
 type vendor_firmware_file, vendor_file_type, file_type;

@@ -5,6 +5,7 @@
 # Main init script for Meizu PRO 5 (m86 / Exynos 7420) — Android 17 (LineageOS 24.0)
 #
 
+import /vendor/etc/init/hw/init.m86.power.rc
 import /vendor/etc/init/hw/init.m86.usb.rc
 
 on early-init

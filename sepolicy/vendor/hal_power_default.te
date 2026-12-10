@@ -1,0 +1,47 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Pixel Power AIDL HAL (android.hardware.power-service.pixel-libperfmgr + ADPF)
+#
+
+# ADPF hint sessions apply sched_setattr() uclamp bounds on app, SurfaceFlinger,
+# system_server, and HWC threads across MLS categories.
+typeattribute hal_power_default mlstrustedsubject;
+allow hal_power_default self:capability sys_nice;
+allow hal_power_default appdomain:process { getsched setsched };
+allow hal_power_default { surfaceflinger system_server hal_graphics_composer_default }:process setsched;
+
+# cpufreq policies (policy0 A53, policy4 A57)
+allow hal_power_default sysfs_devices_system_cpu:dir r_dir_perms;
+allow hal_power_default sysfs_devices_system_cpu:file rw_file_perms;
+
+# GPU (14ac0000.gpu) & LPDDR4 (bus-mif) devfreq min_freq floors
+allow hal_power_default sysfs_devfreq:dir r_dir_perms;
+allow hal_power_default sysfs_devfreq:file rw_file_perms;
+
+# PM QoS CPU DMA latency (/dev/cpu_dma_latency)
+allow hal_power_default pm_qos_device:chr_file rw_file_perms;
+
+# Top-app utilization clamp (/dev/cpuctl/top-app/cpu.uclamp.min)
+allow hal_power_default cgroup:dir search;
+allow hal_power_default cgroup:file { getattr open read write };
+
+# CPU stats for ADPF session tracking
+allow hal_power_default proc_stat:file r_file_perms;
+
+# Power HAL hint/state properties (vendor.powerhal.*)
+set_prop(hal_power_default, vendor_powerhal_prop)
+
+# Thermal state integration (ThermalStateListener -> IThermal/default)
+hal_client_domain(hal_power_default, hal_thermal)
+allow hal_power_default thermal_link_device:dir r_dir_perms;
+allow hal_power_default thermal_link_device:lnk_file r_file_perms;
+allow hal_power_default sysfs_thermal:dir r_dir_perms;
+allow hal_power_default sysfs_thermal:file r_file_perms;
+allow hal_power_default sysfs_thermal:lnk_file r_file_perms;
+get_prop(hal_power_default, vendor_thermal_prop)
+
+# Pixel stats reporting (IStats AIDL)
+allow hal_power_default fwk_stats_service:service_manager find;
+binder_call(hal_power_default, stats_service_server)

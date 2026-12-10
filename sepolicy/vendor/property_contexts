@@ -12,3 +12,13 @@ vendor.minigbm.                  u:object_r:vendor_m86_graphics_prop:s0
 
 # Persisted Hi-Fi 2.0 DAC preferences
 persist.vendor.audio.hifi.       u:object_r:vendor_m86_audio_prop:s0
+
+# Pixel Power HAL (libperfmgr)
+vendor.powerhal.                 u:object_r:vendor_powerhal_prop:s0
+persist.vendor.powerhal.         u:object_r:vendor_powerhal_prop:s0
+
+# Pixel Thermal HAL
+vendor.thermal.                    u:object_r:vendor_thermal_prop:s0
+persist.vendor.enable.thermal.genl u:object_r:vendor_thermal_prop:s0 exact bool
+vendor.disable.thermalhal.control  u:object_r:vendor_thermal_prop:s0 exact bool
+vendor.disable.thermal.powerlink   u:object_r:vendor_thermal_prop:s0 exact bool

@@ -1,0 +1,96 @@
+{
+    "Comment": "Meizu PRO 5 (m86 / Exynos 7420) thermal configuration for Pixel AIDL Thermal HAL (IThermal V3)",
+    "Sensors": [
+        {
+            "Name": "cluster0-thermal",
+            "Type": "CPU",
+            "HotThreshold": ["NAN", 60.0, 68.0, 75.0, 82.0, 88.0, 95.0],
+            "HotHysteresis": [0.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0],
+            "Multiplier": 0.001,
+            "PollingDelay": 10000,
+            "PassiveDelay": 2000,
+            "TripPointIgnorable": true,
+            "SendCallback": true,
+            "SendPowerHint": false
+        },
+        {
+            "Name": "cluster1-thermal",
+            "Type": "CPU",
+            "HotThreshold": ["NAN", 60.0, 68.0, 75.0, 82.0, 88.0, 95.0],
+            "HotHysteresis": [0.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0],
+            "Multiplier": 0.001,
+            "PollingDelay": 10000,
+            "PassiveDelay": 2000,
+            "TripPointIgnorable": true,
+            "SendCallback": true,
+            "SendPowerHint": false
+        },
+        {
+            "Name": "gpu-thermal",
+            "Type": "GPU",
+            "HotThreshold": ["NAN", 60.0, 68.0, 75.0, 82.0, 88.0, 95.0],
+            "HotHysteresis": [0.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0],
+            "Multiplier": 0.001,
+            "PollingDelay": 10000,
+            "PassiveDelay": 2000,
+            "TripPointIgnorable": true,
+            "SendCallback": false,
+            "SendPowerHint": false
+        },
+        {
+            "Name": "isp-thermal",
+            "Type": "SOC",
+            "HotThreshold": ["NAN", 60.0, 68.0, 75.0, 82.0, 88.0, 95.0],
+            "HotHysteresis": [0.0, 3.0, 3.0, 3.0, 3.0, 3.0, 3.0],
+            "Multiplier": 0.001,
+            "PollingDelay": 10000,
+            "PassiveDelay": 2000,
+            "TripPointIgnorable": true,
+            "SendCallback": false,
+            "SendPowerHint": false
+        },
+        {
+            "Name": "m86-bq27532",
+            "Type": "BATTERY",
+            "HotThreshold": ["NAN", 39.0, 42.0, 45.0, 49.0, 54.0, 60.0],
+            "HotHysteresis": [0.0, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5],
+            "Multiplier": 0.001,
+            "PollingDelay": 10000,
+            "PassiveDelay": 5000,
+            "TripPointIgnorable": true,
+            "SendCallback": true,
+            "SendPowerHint": false
+        },
+        {
+            "Name": "VIRTUAL-SKIN",
+            "Type": "SKIN",
+            "VirtualSensor": true,
+            "Formula": "WEIGHTED_AVG",
+            "Combination": ["m86-bq27532", "isp-thermal"],
+            "Coefficient": [0.7, 0.3],
+            "TriggerSensor": ["cluster0-thermal", "cluster1-thermal"],
+            "HotThreshold": ["NAN", 39.0, 42.0, 45.0, 48.0, 52.0, 58.0],
+            "HotHysteresis": [0.0, 1.5, 1.5, 1.5, 1.5, 1.5, 1.5],
+            "VrThreshold": 45.0,
+            "Multiplier": 0.001,
+            "PollingDelay": 10000,
+            "PassiveDelay": 2000,
+            "SendCallback": true,
+            "SendPowerHint": false
+        }
+    ],
+    "CoolingDevices": [
+        {
+            "Name": "cpufreq-cpu0",
+            "Type": "CPU"
+        },
+        {
+            "Name": "cpufreq-cpu4",
+            "Type": "CPU"
+        },
+        {
+            "Name": "devfreq-14ac0000.gpu",
+            "Type": "GPU"
+        }
+    ]
+}

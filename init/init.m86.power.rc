@@ -1,0 +1,65 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Power, cpufreq, devfreq, cpuidle, and big.LITTLE cpuset setup for
+# Meizu PRO 5 (m86 / Exynos 7420):
+#   policy0 = cpu0-3 (Cortex-A53, 400..1500 MHz, capacity 419)
+#   policy4 = cpu4-7 (Cortex-A57, 800..2100 MHz, capacity 1024)
+#
+
+on boot
+    # cpufreq policies for Pixel Power HAL (libperfmgr)
+    chown system system /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq
+    chown system system /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
+    chown system system /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq
+    chown system system /sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/scaling_max_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/scaling_max_freq
+    chmod 0664 /sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq
+
+    # cpuidle: teo prefers WFI over deeper C-states when recent wakeups arrived
+    # faster than C2 target residency, improving UI frame latency.
+    write /sys/devices/system/cpu/cpuidle/current_governor teo
+
+    # Leave /proc/sys/kernel/sched_energy_aware at kernel default (1, PRO 5
+    # ASV-calibrated Energy Model) so EAS=1 vs EAS=0 can be A/B benchmarked
+    # alongside ADPF on live hardware.
+
+    # Top-app utilization clamp for Power HAL INTERACTION / LAUNCH boosts
+    chown system system /dev/cpuctl/top-app/cpu.uclamp.min
+    chmod 0664 /dev/cpuctl/top-app/cpu.uclamp.min
+    write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
+
+    # GPU (Mali-T760) & LPDDR4 MIF devfreq floors for Power HAL boosts
+    chown system system /sys/class/devfreq/14ac0000.gpu/min_freq
+    chmod 0664 /sys/class/devfreq/14ac0000.gpu/min_freq
+    chown system system /sys/class/devfreq/bus-mif/min_freq
+    chmod 0664 /sys/class/devfreq/bus-mif/min_freq
+
+    # big.LITTLE cpusets (cpu0-3 = Cortex-A53, cpu4-7 = Cortex-A57)
+    chown system system /dev/cpuset/top-app/cpus
+    chown system system /dev/cpuset/foreground/cpus
+    chown system system /dev/cpuset/background/cpus
+    chown system system /dev/cpuset/system-background/cpus
+    chown system system /dev/cpuset/restricted/cpus
+    chmod 0664 /dev/cpuset/top-app/cpus
+    chmod 0664 /dev/cpuset/foreground/cpus
+    chmod 0664 /dev/cpuset/background/cpus
+    chmod 0664 /dev/cpuset/system-background/cpus
+    chmod 0664 /dev/cpuset/restricted/cpus
+    write /dev/cpuset/top-app/cpus 0-7
+    write /dev/cpuset/top-app/mems 0
+    write /dev/cpuset/foreground/cpus 0-2,4-7
+    write /dev/cpuset/foreground/mems 0
+    write /dev/cpuset/background/cpus 0-1
+    write /dev/cpuset/background/mems 0
+    write /dev/cpuset/system-background/cpus 0-2
+    write /dev/cpuset/system-background/mems 0
+    write /dev/cpuset/restricted/cpus 0-3
+    write /dev/cpuset/restricted/mems 0
+
+# Release Pixel Power HAL looper, ADPF sessions, and ThermalStateListener once boot completes
+on property:sys.boot_completed=1
+    setprop vendor.powerhal.init 1

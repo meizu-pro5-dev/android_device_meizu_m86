@@ -12,3 +12,9 @@ get_prop({ domain -isolated_app_all }, vendor_m86_graphics_prop)
 
 # Persisted Hi-Fi 2.0 DAC preferences owned by the M86 Audio AIDL HAL
 vendor_internal_prop(vendor_m86_audio_prop)
+
+# Pixel Power HAL (libperfmgr) state and interaction tuning properties
+vendor_internal_prop(vendor_powerhal_prop)
+
+# Pixel Thermal HAL netlink & symlink readiness properties
+vendor_internal_prop(vendor_thermal_prop)
