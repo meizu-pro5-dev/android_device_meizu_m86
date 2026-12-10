@@ -1092,14 +1092,14 @@ Isl29125Sensor::Isl29125Sensor(int32_t handle, const std::string& sysfsDir,
     mInfo.version = 1;
     mInfo.type = SensorType::LIGHT;
     mInfo.typeAsString = "";
-    mInfo.maxRange = 40000.0f;
+    mInfo.maxRange = 100000.0f;
     mInfo.resolution = 1.0f;
     mInfo.power = 0.1f;
-    mInfo.minDelay = 0;
+    mInfo.minDelay = 250000;
     mInfo.fifoReservedEventCount = 0;
     mInfo.fifoMaxEventCount = 0;
     mInfo.requiredPermission = "";
-    mInfo.maxDelay = 0;
+    mInfo.maxDelay = 2000000;
     mInfo.flags = kOnChange;
 }
 
@@ -1142,8 +1142,8 @@ Result Isl29125Sensor::batch(int64_t samplingPeriodNs) {
     if (samplingPeriodNs < 0) return Result::BAD_VALUE;
     {
         std::lock_guard<std::mutex> lock(mLock);
-        /* isl29125 single-shot takes ~101 ms; clamp poll interval to 500..2000 ms. */
-        mPeriodNs = std::clamp<int64_t>(samplingPeriodNs, 500LL * kNsPerMs, 2000LL * kNsPerMs);
+        /* isl29125 single-shot takes ~112 ms; clamp poll interval to 250..2000 ms. */
+        mPeriodNs = std::clamp<int64_t>(samplingPeriodNs, 250LL * kNsPerMs, 2000LL * kNsPerMs);
     }
     wake();
     return Result::OK;
@@ -1182,6 +1182,9 @@ void Isl29125Sensor::run() {
                 timeoutMs = 0;
             } else {
                 const int64_t nowNs = android::elapsedRealtimeNano();
+                if (nextPollNs > nowNs + mPeriodNs) {
+                    nextPollNs = nowNs + mPeriodNs;
+                }
                 if (nextPollNs <= nowNs) {
                     timeoutMs = 0;
                 } else {
@@ -1215,12 +1218,18 @@ void Isl29125Sensor::run() {
 
         std::vector<Event> events;
         if (doRead) {
+            const int64_t pollStartNs = android::elapsedRealtimeNano();
             double luxDouble = 0.0;
-            const bool ok = readDouble(mSysfsDir + "/in_illuminance_input", &luxDouble);
+            const bool ok = readDouble(mSysfsDir + "/in_illuminance_input", &luxDouble) &&
+                            std::isfinite(luxDouble);
 
             std::lock_guard<std::mutex> lock(mLock);
             if (mEnabled) {
-                nextPollNs = android::elapsedRealtimeNano() + mPeriodNs;
+                const int64_t readDoneNs = android::elapsedRealtimeNano();
+                nextPollNs = pollStartNs + mPeriodNs;
+                if (nextPollNs <= readDoneNs) {
+                    nextPollNs = readDoneNs + std::min<int64_t>(mPeriodNs, 50LL * kNsPerMs);
+                }
                 if (ok) {
                     const float lux = std::max(0.0f, static_cast<float>(luxDouble));
                     if (mFirst || lux != mLastLux) {

@@ -14,52 +14,74 @@
          (SW_HEADPHONE_INSERT / SW_MICROPHONE_INSERT), not legacy /sys/class/switch/h2w. -->
     <bool name="config_useDevInputEventForAudioJack">true</bool>
 
-    <!-- Display backlight & AMOLED nits curve (5.7" 1080x1920 Samsung AMOLED, 0..255).
-         Backed by ISL29125 ALS via sensors.m86-iio MultiHAL sub-HAL. -->
+    <!-- Display backlight & AMOLED nits curve (5.7" 1080x1920 Samsung S6E3FA3 AMOLED).
+         Paired with /vendor/etc/displayconfig/display_id_0.xml (bl 0..255 normal 2..350 nits,
+         bl 256..300 native HBM 350..500 nits) and ISL29125 auto-range ALS. -->
     <bool name="config_automatic_brightness_available">true</bool>
     <integer name="config_screenBrightnessSettingMinimum">1</integer>
     <integer name="config_screenBrightnessSettingMaximum">255</integer>
-    <integer name="config_screenBrightnessSettingDefault">128</integer>
+    <integer name="config_screenBrightnessSettingDefault">77</integer>
     <integer name="config_screenBrightnessDoze">20</integer>
     <integer name="config_screenBrightnessDim">10</integer>
 
+    <!-- Fallback debounce & ramp overrides (aligned with display_id_0.xml) -->
+    <integer name="config_autoBrightnessBrighteningLightDebounce">1200</integer>
+    <integer name="config_autoBrightnessDarkeningLightDebounce">2500</integer>
+    <integer name="config_brightness_ramp_rate_slow">115</integer>
+    <integer name="config_brightness_ramp_rate_fast">255</integer>
+
+    <!-- Fallback non-linear S6E3FA3 normal curve (bl 1..255 -> 2..350 nits; bl=68 -> 60 nits) -->
     <integer-array name="config_screenBrightnessBacklight">
         <item>1</item>
-        <item>2</item>
+        <item>15</item>
+        <item>30</item>
+        <item>68</item>
+        <item>128</item>
+        <item>192</item>
         <item>255</item>
     </integer-array>
 
     <array name="config_screenBrightnessNits">
         <item>2</item>
-        <item>3</item>
+        <item>10</item>
+        <item>21</item>
+        <item>60</item>
+        <item>141</item>
+        <item>241</item>
         <item>350</item>
     </array>
 
+    <!-- Perceptual AMOLED auto-brightness curve (PhysicalMappingStrategy: 0..20000 lux -> 4..500 nits).
+         DisplayDeviceConfig getLuxLevels() prepends 0 lux; values >350 nits engage HBM >= 10000 lux. -->
     <integer-array name="config_autoBrightnessLevels">
-        <item>1</item>
-        <item>4</item>
+        <item>2</item>
+        <item>5</item>
         <item>10</item>
         <item>30</item>
         <item>100</item>
         <item>300</item>
+        <item>600</item>
         <item>1000</item>
         <item>3000</item>
+        <item>8000</item>
         <item>10000</item>
-        <item>30000</item>
+        <item>20000</item>
     </integer-array>
 
     <array name="config_autoBrightnessDisplayValuesNits">
-        <item>10</item>
-        <item>18</item>
-        <item>32</item>
-        <item>64</item>
-        <item>110</item>
-        <item>145</item>
-        <item>200</item>
-        <item>270</item>
-        <item>330</item>
+        <item>4</item>
+        <item>8</item>
+        <item>15</item>
+        <item>25</item>
+        <item>48</item>
+        <item>82</item>
+        <item>125</item>
+        <item>170</item>
+        <item>220</item>
+        <item>300</item>
         <item>350</item>
-        <item>350</item>
+        <item>420</item>
+        <item>500</item>
     </array>
 
     <!-- Notification breathing LED (TI LP5562 m86:white:breath) -->
@@ -80,9 +102,11 @@
     <bool name="config_animateScreenLights">true</bool>
     <bool name="config_enableBurnInProtection">true</bool>
 
-    <!-- Night display via GPU composition shader uniform -->
+    <!-- Color transforms via SurfaceFlinger/RenderEngine GPU shader (enables Night Light,
+         LiveDisplay Reading Mode & RGB calibration, Extra Dim, and Global Saturation;
+         identity matrix keeps DECON7 hardware overlay offload active). -->
     <bool name="config_nightDisplayAvailable">true</bool>
-    <bool name="config_setColorTransformAccelerated">false</bool>
+    <bool name="config_setColorTransformAccelerated">true</bool>
 
     <!-- Keep wallpaper 1:1/undimmed and windows square for DECON7 hardware offload -->
     <item name="config_wallpaperMaxScale" format="float" type="dimen">1.0</item>

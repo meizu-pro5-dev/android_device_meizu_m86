@@ -43,7 +43,7 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 /dev/media*                                                   0660   camera     camera
 /dev/v4l-subdev*                                              0660   camera     camera
 
-# Panel backlight (/sys/class/backlight/m86-panel, max=255)
+# Panel backlight (/sys/class/backlight/m86-panel, max=300: 0..255 normal, 256..300 HBM)
 /sys/class/backlight/m86-panel           brightness           0664   system     system
 /sys/class/backlight/m86-panel           bl_power             0664   system     system
 /sys/class/backlight/m86-panel           max_brightness       0444   system     system

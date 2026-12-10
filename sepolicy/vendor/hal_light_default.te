@@ -5,5 +5,6 @@
 
 allow hal_light_default sysfs_m86_light:dir r_dir_perms;
 allow hal_light_default sysfs_m86_light:file rw_file_perms;
+allow hal_light_default sysfs_m86_light:lnk_file r_file_perms;
 allow hal_light_default sysfs_leds:dir r_dir_perms;
 allow hal_light_default sysfs_leds:file rw_file_perms;

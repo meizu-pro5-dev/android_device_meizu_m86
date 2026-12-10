@@ -63,7 +63,7 @@ on boot
     insmod /vendor/lib/modules/brcmfmac-bca.ko
     start m86_identity_wifi
 
-    # Panel backlight (/sys/class/backlight/m86-panel, max_brightness=255)
+    # Panel backlight (/sys/class/backlight/m86-panel, max_brightness=300: 0..255 normal, 256..300 HBM)
     chown system system /sys/class/backlight/m86-panel/brightness
     chmod 0664 /sys/class/backlight/m86-panel/brightness
     chown system system /sys/class/backlight/m86-panel/bl_power
@@ -78,7 +78,7 @@ on boot
     chmod 0664 /sys/class/leds/m86:white:breath/trigger
     chmod 0664 /sys/class/leds/m86:white:breath/delay_on
     chmod 0664 /sys/class/leds/m86:white:breath/delay_off
-    # Clear DTS default heartbeat trigger once Android userspace takes control
+    # Ensure notification LED starts off before Lights HAL takes control
     write /sys/class/leds/m86:white:breath/trigger none
     write /sys/class/leds/m86:white:breath/brightness 0
 
@@ -131,25 +131,6 @@ on property:sys.boot_completed=1
     swapon_all /vendor/etc/fstab.m86
     # Reinitialize lmkd after boot completes
     setprop lmkd.reinit 1
-
-# Samsung S6E3FA3 AMOLED panel HBM & ACL triggers bridged from M86Parts (platform_app)
-on property:vendor.m86.panel.hbm=0
-    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/hbm 0
-
-on property:vendor.m86.panel.hbm=1
-    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/hbm 1
-
-on property:persist.vendor.m86.panel.acl=0
-    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/acl 0
-
-on property:persist.vendor.m86.panel.acl=1
-    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/acl 1
-
-on property:persist.vendor.m86.panel.acl=2
-    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/acl 2
-
-on property:persist.vendor.m86.panel.acl=3
-    write /sys/devices/platform/13900000.dsi/13900000.dsi.0/acl 3
 
 # ST FTS touchscreen Double-Tap-to-Wake (KEY_WAKEUP) bridged from M86Parts (platform_app)
 on property:persist.vendor.m86.panel.dt2w=0

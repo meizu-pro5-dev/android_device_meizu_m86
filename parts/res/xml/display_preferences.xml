@@ -7,33 +7,9 @@
     xmlns:app="http://schemas.android.com/apk/res-auto">
 
     <SwitchPreferenceCompat
-        android:key="panel_hbm"
-        android:title="@string/display_hbm_title"
-        android:summary="@string/display_hbm_summary_off"
-        android:persistent="false"
-        app:iconSpaceReserved="false" />
-
-    <ListPreference
-        android:key="panel_acl"
-        android:title="@string/display_acl_title"
-        android:dialogTitle="@string/display_acl_title"
-        android:entries="@array/panel_acl_entries"
-        android:entryValues="@array/panel_acl_values"
-        android:defaultValue="0"
-        android:persistent="false"
-        app:iconSpaceReserved="false" />
-
-    <SwitchPreferenceCompat
         android:key="touch_dt2w"
         android:title="@string/display_dt2w_title"
         android:summary="@string/display_dt2w_summary_off"
-        android:persistent="false"
-        app:iconSpaceReserved="false" />
-
-    <Preference
-        android:key="panel_info"
-        android:title="@string/display_panel_info_title"
-        android:selectable="false"
         android:persistent="false"
         app:iconSpaceReserved="false" />
 

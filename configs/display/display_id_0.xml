@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+
+     Android 17 DisplayDeviceConfig for Meizu PRO 5 (m86):
+       - Panel: Samsung S6E3FA3 5.7" 1080x1920 AMOLED
+       - Backlight sysfs: /sys/class/backlight/m86-panel (max_brightness = 300)
+         * [0.0000 .. 0.8500] -> bl 0..255   (normal mode: 2..350 nits; bl=68/300 -> 60 nits)
+         * (0.8500 .. 1.0000] -> bl 256..300 (hardware HBM: 350..500 nits, DCS 0x53 0xE0)
+       - Auto-brightness lux->nits table lives in M86FrameworksOverlay
+         (config_autoBrightnessLevels + config_autoBrightnessDisplayValuesNits)
+         so Android 17 DisplayBrightnessMappingConfig selects PhysicalMappingStrategy
+         with full physical-nits spline interpolation instead of SimpleMappingStrategy.
+-->
+<displayConfiguration>
+    <name>Samsung S6E3FA3 1080p AMOLED</name>
+
+    <!-- Calibrated non-linear S6E3FA3 brightness map (value = bl / 300) -->
+    <screenBrightnessMap>
+        <point>
+            <value>0.0</value>
+            <nits>2.0</nits>
+        </point>
+        <point>
+            <value>0.01</value>
+            <nits>2.8</nits>
+        </point>
+        <point>
+            <value>0.05</value>
+            <nits>9.5</nits>
+        </point>
+        <point>
+            <value>0.1</value>
+            <nits>21.1</nits>
+        </point>
+        <!-- Stock s6e3fa3 anchor: DCS 0x51 = 68 (68/300 = 0.2267) -> 60 nits -->
+        <point>
+            <value>0.2267</value>
+            <nits>60.0</nits>
+        </point>
+        <point>
+            <value>0.35</value>
+            <nits>106.5</nits>
+        </point>
+        <point>
+            <value>0.5</value>
+            <nits>171.5</nits>
+        </point>
+        <point>
+            <value>0.68</value>
+            <nits>259.2</nits>
+        </point>
+        <!-- Normal maximum (bl = 255/300) and HBM transition point -->
+        <point>
+            <value>0.85</value>
+            <nits>350.0</nits>
+        </point>
+        <!-- Hardware High Brightness Mode (bl = 256..300) -->
+        <point>
+            <value>0.92</value>
+            <nits>420.0</nits>
+        </point>
+        <point>
+            <value>1.0</value>
+            <nits>500.0</nits>
+        </point>
+    </screenBrightnessMap>
+
+    <!-- Comfortable ~88 nits indoor default (~bl 90/300) -->
+    <screenBrightnessDefault>0.30</screenBrightnessDefault>
+
+    <!-- Native Android 17 High Brightness Mode (sunlight auto-trigger + OLED burn-in budget) -->
+    <highBrightnessMode enabled="true">
+        <transitionPoint>0.85</transitionPoint>
+        <minimumLux>10000</minimumLux>
+        <timing>
+            <timeWindowSecs>1800</timeWindowSecs>
+            <timeMaxSecs>300</timeMaxSecs>
+            <timeMinSecs>60</timeMinSecs>
+        </timing>
+        <allowInLowPowerMode>false</allowInLowPowerMode>
+    </highBrightnessMode>
+
+    <!-- Responsive auto-brightness timing (paired with ISL29125 250 ms auto-range ALS) -->
+    <autoBrightness enabled="true">
+        <brighteningLightDebounceMillis>1200</brighteningLightDebounceMillis>
+        <darkeningLightDebounceMillis>2500</darkeningLightDebounceMillis>
+    </autoBrightness>
+
+    <ambientLightHorizonShort>1500</ambientLightHorizonShort>
+    <ambientLightHorizonLong>4500</ambientLightHorizonLong>
+
+    <!-- All four interactive ramp rates are required by DisplayDeviceConfig -->
+    <screenBrightnessRampFastDecrease>1.0</screenBrightnessRampFastDecrease>
+    <screenBrightnessRampFastIncrease>1.0</screenBrightnessRampFastIncrease>
+    <screenBrightnessRampSlowDecrease>0.45</screenBrightnessRampSlowDecrease>
+    <screenBrightnessRampSlowIncrease>0.45</screenBrightnessRampSlowIncrease>
+</displayConfiguration>

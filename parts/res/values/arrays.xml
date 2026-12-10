@@ -25,17 +25,4 @@
         <item>slow</item>
         <item>min_phase</item>
     </string-array>
-
-    <string-array name="panel_acl_entries">
-        <item>@string/display_acl_off</item>
-        <item>@string/display_acl_low</item>
-        <item>@string/display_acl_medium</item>
-        <item>@string/display_acl_high</item>
-    </string-array>
-    <string-array name="panel_acl_values" translatable="false">
-        <item>0</item>
-        <item>1</item>
-        <item>2</item>
-        <item>3</item>
-    </string-array>
 </resources>

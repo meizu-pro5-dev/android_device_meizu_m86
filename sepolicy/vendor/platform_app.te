@@ -2,8 +2,8 @@
 # Copyright (C) 2026 Meizu PRO 5 Mainline Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# M86Parts (platform_app) Samsung S6E3FA3 AMOLED panel HBM/ACL controls
-# Reads current state from /sys/devices/platform/13900000.dsi/13900000.dsi.0/{hbm,acl,panel_color,panel_id}
+# M86Parts (platform_app) ST FTS Double-Tap-to-Wake (DT2W) control
+# Reads current state from /sys/devices/platform/soc@0/13660000.i2c/i2c-18/18-0049/dt2w_enable
 # and writes via vendor_m86_panel_prop triggers handled by vendor_init in init.m86.rc.
 #
 

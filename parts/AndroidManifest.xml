@@ -64,18 +64,7 @@
                 android:resource="@string/display_settings_summary" />
             <meta-data
                 android:name="com.android.settings.icon"
-                android:resource="@drawable/ic_display_panel" />
+                android:resource="@drawable/ic_touch_gestures" />
         </activity>
-
-        <service
-            android:name=".HbmTileService"
-            android:exported="true"
-            android:icon="@drawable/ic_display_panel"
-            android:label="@string/display_hbm_tile_label"
-            android:permission="android.permission.BIND_QUICK_SETTINGS_TILE">
-            <intent-filter>
-                <action android:name="android.service.quicksettings.action.QS_TILE" />
-            </intent-filter>
-        </service>
     </application>
 </manifest>

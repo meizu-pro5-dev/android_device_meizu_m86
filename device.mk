@@ -91,6 +91,10 @@ PRODUCT_PACKAGES += \
     android.hardware.composer.hwc3-service.drm \
     libdrm
 
+# Native Android 17 DisplayDeviceConfig (S6E3FA3 calibrated brightness curve, HBM & auto-brightness)
+PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/display/display_id_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/displayconfig/display_id_0.xml
+
 # Health (AIDL IHealth V5 + charger mode + Lineage ChargingControl AIDL HAL)
 PRODUCT_PACKAGES += \
     android.hardware.health-service.example \

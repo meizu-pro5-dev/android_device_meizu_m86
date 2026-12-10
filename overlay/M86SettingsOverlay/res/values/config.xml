@@ -9,4 +9,7 @@
 
     <!-- Threshold in microwatts above which charging is reported as "Charging rapidly" (10.8 W) -->
     <integer name="config_chargingFastThreshold">10800000</integer>
+
+    <!-- Display live TI BQ27532 battery cycle count in Settings -> Battery information -->
+    <bool name="config_show_battery_cycle_count">true</bool>
 </resources>

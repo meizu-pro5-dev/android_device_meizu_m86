@@ -6,7 +6,7 @@
 # (init.m86.rc, init.m86.power.rc, pixel-thermal-symlinks.rc, /vendor/build.prop).
 #
 
-# Power, thermal, and AMOLED panel properties loaded from /vendor/build.prop and init rc triggers
+# Power, thermal, and ST FTS DT2W properties loaded from /vendor/build.prop and init rc triggers
 set_prop(vendor_init, vendor_powerhal_prop)
 set_prop(vendor_init, vendor_thermal_prop)
 set_prop(vendor_init, vendor_m86_panel_prop)
@@ -20,7 +20,7 @@ allow vendor_init proc_sched:file w_file_perms;
 # /dev/thermal directory creation in pixel-thermal-symlinks.rc
 allow vendor_init thermal_link_device:dir create_dir_perms;
 
-# ChargingControl, USB Type-C, AMOLED panel HBM/ACL triggers & /data/vendor/nfc creation
+# ChargingControl, USB Type-C, ST FTS DT2W trigger & /data/vendor/nfc creation
 allow vendor_init sysfs_batteryinfo:file setattr;
 allow vendor_init sysfs_typec:file setattr;
 allow vendor_init sysfs_m86_panel:file rw_file_perms;
