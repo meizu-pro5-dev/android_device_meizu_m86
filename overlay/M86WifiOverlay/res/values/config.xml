@@ -4,6 +4,24 @@
      SPDX-License-Identifier: Apache-2.0
 -->
 <resources>
+    <!-- BCM43455 supports 2.4 GHz and 5 GHz (802.11ac 1x1 VHT80). -->
+    <bool translatable="false" name="config_wifi5ghzSupport">true</bool>
+
+    <!-- SoftAP 5 GHz + Auto Channel Selection + LOHS 5 GHz.
+         BCM43455C0 FW 7.45.71.r8 rejects 80 MHz AP chanspecs with -EBADE (-52), and AOSP
+         hostapd AIDL hardcodes vht_oper_chwidth=1 whenever 11ac=true & maxBandwidth=AUTO;
+         use 5 GHz HT20/HT40 (<= 40 MHz) and unrestricted UNII-3 channels 149-165. -->
+    <bool translatable="false" name="config_wifi_softap_ieee80211ac_supported">false</bool>
+    <bool translatable="false" name="config_wifi_softap_acs_supported">true</bool>
+    <bool translatable="false" name="config_wifi_local_only_hotspot_5ghz">true</bool>
+    <string translatable="false" name="config_wifiSoftap5gChannelList">149,153,157,161,165</string>
+
+    <!-- Mainline cfg80211/brcmfmac notifies regulatory changes via nl80211
+         NL80211_CMD_REG_CHANGE / WIPHY_REG_CHANGE and supports dynamic country updates. -->
+    <bool translatable="false" name="config_wifiDriverSupportedNl80211RegChangedEvent">true</bool>
+    <bool translatable="false" name="config_wifiStaDynamicCountryCodeUpdateSupported">true</bool>
+    <bool translatable="false" name="config_wifiSoftApDynamicCountryCodeUpdateSupported">true</bool>
+
     <!-- Derive regulatory country code from 802.11d beacons when no cellular
          telephony country code is available, enabling 5 GHz channels 149-165. -->
     <bool translatable="false" name="config_wifiUpdateCountryCodeFromScanResultGeneric">true</bool>

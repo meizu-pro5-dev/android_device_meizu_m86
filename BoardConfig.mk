@@ -73,6 +73,7 @@ BOARD_KERNEL_CMDLINE := \
     androidboot.boot_devices=soc@0/15570000.ufs \
     androidboot.selinux=permissive \
     androidboot.init_fatal_reboot_target=recovery \
+    androidboot.wificountrycode=US \
     firmware_class.path=/vendor/firmware \
     loop.max_part=7
 
@@ -117,8 +118,9 @@ HWUI_COMPILE_FOR_PERF := true
 TARGET_USES_HWC2 := true
 NUM_FRAMEBUFFER_SURFACE_BUFFERS := 3
 
-# Wi-Fi (BCM43455 PCIe via mainline brcmfmac over nl80211; uses stub driver-cmd lib)
-BOARD_WLAN_DEVICE := bcmdhd
+# Wi-Fi (BCM43455 PCIe via mainline brcmfmac over standard nl80211; uses stub driver-cmd lib
+# and device-local libwifi-hal-m86 loaded via /vendor/etc/wifi/vendor_hals/m86.xml)
+BOARD_WLAN_DEVICE := wlan0
 BOARD_WPA_SUPPLICANT_DRIVER := NL80211
 BOARD_HOSTAPD_DRIVER := NL80211
 WPA_SUPPLICANT_VERSION := VER_0_8_X

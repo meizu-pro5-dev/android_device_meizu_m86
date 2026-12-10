@@ -1,0 +1,26 @@
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+
+cc_library_shared {
+    name: "libwifi-hal-m86",
+    vendor: true,
+    compile_multilib: "first",
+    srcs: [
+        "wifi_hal_m86.cpp",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-std=c++20",
+    ],
+    header_libs: [
+        "wifi_legacy_headers",
+    ],
+    shared_libs: [
+        "libbase",
+        "libcutils",
+        "liblog",
+        "libnl",
+    ],
+}

@@ -185,20 +185,23 @@ PRODUCT_COPY_FILES += \
 PRODUCT_PACKAGES += \
     android.hardware.drm-service.clearkey
 
-# Wi-Fi (BCM43455 PCIe via brcmfmac + nl80211)
+# Wi-Fi (BCM43455 PCIe via brcmfmac + standard nl80211)
 PRODUCT_PACKAGES += \
     android.hardware.wifi-service \
+    libwifi-hal-m86 \
     wpa_supplicant \
-    wpa_supplicant.conf \
     hostapd \
     libwpa_client \
     wificond
 
-# wpa_supplicant.conf is generated & installed to /vendor/etc/wifi/ by
-# hardware/broadcom/wlan/bcmdhd/config/Android.bp when BOARD_WLAN_DEVICE=bcmdhd.
+# Standard nl80211 wpa_supplicant config, vendor HAL descriptor, and signed regdb
 PRODUCT_COPY_FILES += \
+    $(LOCAL_PATH)/configs/wifi/wpa_supplicant.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant.conf \
     $(LOCAL_PATH)/configs/wifi/wpa_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/wpa_supplicant_overlay.conf \
-    $(LOCAL_PATH)/configs/wifi/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf
+    $(LOCAL_PATH)/configs/wifi/p2p_supplicant_overlay.conf:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/p2p_supplicant_overlay.conf \
+    $(LOCAL_PATH)/configs/wifi/vendor_hals/m86.xml:$(TARGET_COPY_OUT_VENDOR)/etc/wifi/vendor_hals/m86.xml \
+    $(LOCAL_PATH)/configs/wifi/regulatory.db:$(TARGET_COPY_OUT_VENDOR)/firmware/regulatory.db \
+    $(LOCAL_PATH)/configs/wifi/regulatory.db.p7s:$(TARGET_COPY_OUT_VENDOR)/firmware/regulatory.db.p7s
 
 # Bluetooth (BCM43455 serdev UART4 -> btlinux AIDL IBluetoothHci V1)
 PRODUCT_PACKAGES += \
