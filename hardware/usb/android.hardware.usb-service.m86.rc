@@ -1,0 +1,5 @@
+service vendor.usb-default /vendor/bin/hw/android.hardware.usb-service.m86
+    interface aidl android.hardware.usb.IUsb/default
+    class hal
+    user system
+    group system

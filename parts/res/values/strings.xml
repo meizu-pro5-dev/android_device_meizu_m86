@@ -55,4 +55,32 @@
     <string name="hifi_tile_subtitle_active_high">Active · High</string>
     <string name="hifi_tile_subtitle_active_clamped">Active · Low (Clamped)</string>
     <string name="hifi_tile_subtitle_active_lineout">Active · Line Out</string>
+
+    <string name="display_settings_title">AMOLED Panel</string>
+    <string name="display_settings_summary">High Brightness Mode (HBM), AMOLED ACL &amp; Double-Tap to Wake</string>
+
+    <string name="display_hbm_title">High Brightness Mode (HBM)</string>
+    <string name="display_hbm_summary_off">Off (standard brightness curve)</string>
+    <string name="display_hbm_summary_on">On (outdoor sunlight boost; resets on reboot)</string>
+
+    <string name="display_acl_title">AMOLED power saving (ACL)</string>
+    <string name="display_acl_off">Off</string>
+    <string name="display_acl_low">Low</string>
+    <string name="display_acl_medium">Medium</string>
+    <string name="display_acl_high">High</string>
+
+    <string name="display_dt2w_title">Double-tap to wake</string>
+    <string name="display_dt2w_summary_off">Off (touchscreen sleeps when screen is off)</string>
+    <string name="display_dt2w_summary_on">On (double-tap screen to wake; slightly higher standby power)</string>
+
+    <string name="display_panel_info_title">Panel information</string>
+    <string name="display_panel_info_summary">Samsung S6E3FA3 1080p AMOLED\nFront glass: %1$s · Panel ID: %2$s</string>
+    <string name="display_panel_color_white">White</string>
+    <string name="display_panel_color_black">Black</string>
+    <string name="display_panel_color_unknown">Unknown</string>
+
+    <string name="display_hbm_tile_label">High Brightness</string>
+    <string name="display_hbm_tile_on">On (Outdoor)</string>
+    <string name="display_hbm_tile_off">Off</string>
+    <string name="display_hbm_tile_unavailable">Unavailable</string>
 </resources>

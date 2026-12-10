@@ -1,0 +1,27 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+cc_binary {
+    name: "android.hardware.usb-service.m86",
+    relative_install_path: "hw",
+    vendor: true,
+    init_rc: ["android.hardware.usb-service.m86.rc"],
+    vintf_fragments: ["android.hardware.usb-service.m86.xml"],
+    srcs: [
+        "Usb.cpp",
+        "service.cpp",
+    ],
+    shared_libs: [
+        "android.hardware.usb-V4-ndk",
+        "libbase",
+        "libbinder_ndk",
+        "liblog",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}

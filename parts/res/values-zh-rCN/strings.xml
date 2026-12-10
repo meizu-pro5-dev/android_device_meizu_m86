@@ -55,4 +55,32 @@
     <string name="hifi_tile_subtitle_active_high">已激活 · 高增益</string>
     <string name="hifi_tile_subtitle_active_clamped">已激活 · 低增益（限幅）</string>
     <string name="hifi_tile_subtitle_active_lineout">已激活 · 线路输出</string>
+
+    <string name="display_settings_title">AMOLED 面板与触控</string>
+    <string name="display_settings_summary">户外高亮（HBM）、AMOLED ACL 省电与双击亮屏</string>
+
+    <string name="display_hbm_title">户外高亮模式（HBM）</string>
+    <string name="display_hbm_summary_off">已关闭（标准亮度曲线）</string>
+    <string name="display_hbm_summary_on">已开启（强光户外激发亮度，重启后自动复位）</string>
+
+    <string name="display_acl_title">AMOLED 省电限制（ACL）</string>
+    <string name="display_acl_off">关闭</string>
+    <string name="display_acl_low">低</string>
+    <string name="display_acl_medium">中</string>
+    <string name="display_acl_high">高</string>
+
+    <string name="display_dt2w_title">双击亮屏</string>
+    <string name="display_dt2w_summary_off">已关闭（熄屏后触控完全休眠）</string>
+    <string name="display_dt2w_summary_on">已开启（熄屏双击屏幕唤醒，待机功耗略有增加）</string>
+
+    <string name="display_panel_info_title">面板信息</string>
+    <string name="display_panel_info_summary">三星 S6E3FA3 1080p AMOLED\n前面板玻璃：%1$s · 面板 ID：%2$s</string>
+    <string name="display_panel_color_white">白色</string>
+    <string name="display_panel_color_black">黑色</string>
+    <string name="display_panel_color_unknown">未知</string>
+
+    <string name="display_hbm_tile_label">户外高亮</string>
+    <string name="display_hbm_tile_on">已开启</string>
+    <string name="display_hbm_tile_off">已关闭</string>
+    <string name="display_hbm_tile_unavailable">不可用</string>
 </resources>

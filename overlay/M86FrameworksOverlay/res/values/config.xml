@@ -15,8 +15,8 @@
     <bool name="config_useDevInputEventForAudioJack">true</bool>
 
     <!-- Display backlight & AMOLED nits curve (5.7" 1080x1920 Samsung AMOLED, 0..255).
-         Keep auto-brightness disabled until Phase 2 Sensors AIDL MultiHAL lands. -->
-    <bool name="config_automatic_brightness_available">false</bool>
+         Backed by ISL29125 ALS via sensors.m86-iio MultiHAL sub-HAL. -->
+    <bool name="config_automatic_brightness_available">true</bool>
     <integer name="config_screenBrightnessSettingMinimum">1</integer>
     <integer name="config_screenBrightnessSettingMaximum">255</integer>
     <integer name="config_screenBrightnessSettingDefault">128</integer>

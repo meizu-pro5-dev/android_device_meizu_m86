@@ -1,0 +1,48 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+// IIO sub-HAL for the AOSP sensors multihal service
+// (android.hardware.sensors-service.multihal), loaded via
+// /vendor/etc/sensors/hals.conf.
+//
+// Exposes Meizu PRO 5 (m86) physical sensors:
+//   - m86-cwmcu  : Accelerometer, Gyroscope, Magnetometer, Step Counter
+//   - isl29125   : Ambient Light (single-shot auto-PD, front-glass compensated)
+//   - pa12203001 : Wake-up Proximity (IIO threshold events + polling fallback)
+// Excludes vl6180 (rear camera laser autofocus only).
+
+cc_library_shared {
+    name: "sensors.m86-iio",
+    vendor: true,
+    relative_install_path: "hw",
+    srcs: [
+        "IioSensors.cpp",
+    ],
+    header_libs: ["android.hardware.sensors@2.X-multihal.header"],
+    shared_libs: [
+        "android.hardware.sensors@1.0",
+        "android.hardware.sensors@2.0",
+        "android.hardware.sensors@2.0-ScopedWakelock",
+        "android.hardware.sensors@2.1",
+        "libbase",
+        "libhidlbase",
+        "liblog",
+        "libutils",
+    ],
+    cflags: [
+        "-DLOG_TAG=\"sensors.m86-iio\"",
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}
+
+prebuilt_etc {
+    name: "hals.conf.m86",
+    vendor: true,
+    src: "hals.conf",
+    filename: "hals.conf",
+    sub_dir: "sensors",
+}

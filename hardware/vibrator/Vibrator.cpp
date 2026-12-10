@@ -183,6 +183,68 @@ ndk::ScopedAStatus Vibrator::on(int32_t timeoutMs,
 ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
                                      const std::shared_ptr<IVibratorCallback>& callback,
                                      int32_t* _aidl_return) {
+    uint16_t magnitude;
+    switch (strength) {
+        case EffectStrength::LIGHT:
+            magnitude = UINT16_MAX * 49 / 100;
+            break;
+        case EffectStrength::MEDIUM:
+            magnitude = UINT16_MAX * 65 / 100;
+            break;
+        case EffectStrength::STRONG:
+            magnitude = UINT16_MAX * 82 / 100;
+            break;
+        default:
+            return unsupported();
+    }
+
+    if (effect == Effect::DOUBLE_CLICK) {
+        static constexpr int32_t kPulseMs = 15;
+        static constexpr int32_t kGapMs = 40;
+        static constexpr int32_t kTotalMs = kPulseMs * 2 + kGapMs;
+
+        uint64_t generation;
+        Clock::time_point pulse1Start;
+        {
+            std::lock_guard<std::mutex> lock(mLock);
+            if (!openLocked() || !uploadLocked(kPulseMs, magnitude) || !startLocked(true)) {
+                return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_STATE);
+            }
+            mPlaying = true;
+            pulse1Start = Clock::now();
+            mStopAt = pulse1Start + std::chrono::milliseconds(kPulseMs);
+            generation = ++mGeneration;
+        }
+        mCv.notify_all();
+
+        std::thread([this, callback, generation, magnitude, pulse1Start] {
+            const Clock::time_point pulse2Start =
+                    pulse1Start + std::chrono::milliseconds(kPulseMs + kGapMs);
+            std::unique_lock<std::mutex> lock(mLock);
+            if (mCv.wait_until(lock, pulse2Start, [&] { return mGeneration != generation; })) {
+                return;
+            }
+            if (!openLocked() || !uploadLocked(kPulseMs, magnitude) || !startLocked(true)) {
+                mPlaying = false;
+                lock.unlock();
+                if (callback) callback->onComplete();
+                return;
+            }
+            mPlaying = true;
+            const Clock::time_point pulse2End = Clock::now() + std::chrono::milliseconds(kPulseMs);
+            mStopAt = pulse2End;
+            if (mCv.wait_until(lock, pulse2End, [&] { return mGeneration != generation; })) {
+                return;
+            }
+            mPlaying = false;
+            lock.unlock();
+            if (callback) callback->onComplete();
+        }).detach();
+
+        *_aidl_return = kTotalMs;
+        return ndk::ScopedAStatus::ok();
+    }
+
     int32_t durationMs;
     switch (effect) {
         case Effect::TEXTURE_TICK:
@@ -201,28 +263,14 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
             return unsupported();
     }
 
-    uint16_t magnitude;
-    switch (strength) {
-        case EffectStrength::LIGHT:
-            magnitude = UINT16_MAX * 49 / 100;
-            break;
-        case EffectStrength::MEDIUM:
-            magnitude = UINT16_MAX * 65 / 100;
-            break;
-        case EffectStrength::STRONG:
-            magnitude = UINT16_MAX * 82 / 100;
-            break;
-        default:
-            return unsupported();
-    }
-
     ndk::ScopedAStatus status = play(durationMs, magnitude, callback);
     if (status.isOk()) *_aidl_return = durationMs;
     return status;
 }
 
 ndk::ScopedAStatus Vibrator::getSupportedEffects(std::vector<Effect>* _aidl_return) {
-    *_aidl_return = {Effect::CLICK, Effect::TICK, Effect::HEAVY_CLICK, Effect::TEXTURE_TICK};
+    *_aidl_return = {Effect::CLICK, Effect::DOUBLE_CLICK, Effect::TICK, Effect::HEAVY_CLICK,
+                     Effect::TEXTURE_TICK};
     return ndk::ScopedAStatus::ok();
 }
 
