@@ -6,9 +6,6 @@
 #pragma once
 
 #include <memory>
-#include <mutex>
-
-#include <android-base/thread_annotations.h>
 
 #include "M86AudioRouter.h"
 #include "M86Stream.h"
@@ -51,16 +48,9 @@ class M86ModulePrimary final : public Module {
             const ::aidl::android::media::audio::common::AudioPortConfig& portConfig) override;
 
   private:
-    struct StreamRegistry {
-        mutable std::mutex lock;
-        bool directActive GUARDED_BY(lock) = false;
-        std::weak_ptr<M86StreamOut> primaryOutStream GUARDED_BY(lock);
-        std::weak_ptr<M86StreamOut> directOutStream GUARDED_BY(lock);
-    };
-
     std::shared_ptr<M86AudioRouter> mRouter;
     ChildInterface<ITelephony> mTelephony;
-    std::shared_ptr<StreamRegistry> mStreams;
+    std::shared_ptr<M86StreamArbiter> mArbiter;
 };
 
 }  // namespace aidl::android::hardware::audio::core::m86

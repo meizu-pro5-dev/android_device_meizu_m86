@@ -14,6 +14,7 @@
 
 #include <gtest/gtest.h>
 
+#include "M86AudioDsp.h"
 #include "M86AudioRouter.h"
 #include "vendor_ext/M86VendorParamCodec.h"
 
@@ -546,6 +547,396 @@ TEST(M86VendorParamCodecTest, SixKeyMappingAndValidation) {
     EXPECT_EQ(formatImpedanceValue(32), "32");
     EXPECT_EQ(formatImpedanceValue(0), "-1");
     EXPECT_EQ(formatImpedanceValue(-1), "-1");
+}
+
+// -----------------------------------------------------------------------------
+// Option B DSP: Format Repacking, Overlay Mixer, Hi-Fi OFF 48k Fallback & Arbitration
+// -----------------------------------------------------------------------------
+
+TEST(M86DspFormatRepackTest, AllFormatsToS24AndS16WithClamping) {
+    // PCM_FLOAT -> S24_LE (Q8.23) with NaN/Inf/Out-of-range clamping.
+    const std::vector<float> fltIn = {
+            0.0f, -0.0f, 0.5f, -0.5f, 1.0f, -1.0f, 1.5f, -2.5f,
+            std::numeric_limits<float>::infinity(), -std::numeric_limits<float>::infinity(),
+            std::numeric_limits<float>::quiet_NaN(),
+    };
+    std::vector<int32_t> s24Out(fltIn.size(), 0);
+    repackToS24(fltIn.data(), M86PcmFormat::PCM_FLOAT, fltIn.size(), s24Out.data());
+    EXPECT_EQ(s24Out[0], 0);
+    EXPECT_EQ(s24Out[1], 0);
+    EXPECT_EQ(s24Out[2], 4194304);
+    EXPECT_EQ(s24Out[3], -4194304);
+    EXPECT_EQ(s24Out[4], kS24Max);
+    EXPECT_EQ(s24Out[5], kS24Min);
+    EXPECT_EQ(s24Out[6], kS24Max);
+    EXPECT_EQ(s24Out[7], kS24Min);
+    EXPECT_EQ(s24Out[8], kS24Max);
+    EXPECT_EQ(s24Out[9], kS24Min);
+    EXPECT_EQ(s24Out[10], 0);
+
+    // PCM_24_BIT_PACKED (3-byte LE) -> S24_LE with proper 24->32 sign extension.
+    const uint8_t p24In[] = {
+            0x00, 0x00, 0x00,  // 0
+            0x01, 0x00, 0x00,  // +1
+            0xFF, 0xFF, 0x7F,  // +8388607 (kS24Max)
+            0x00, 0x00, 0x80,  // -8388608 (kS24Min)
+            0xFF, 0xFF, 0xFF,  // -1
+            0x34, 0x12, 0x80,  // 0xFF801234 = -8383948
+    };
+    std::vector<int32_t> p24Out(6, 0);
+    repackToS24(p24In, M86PcmFormat::PCM_24_BIT_PACKED, 6, p24Out.data());
+    EXPECT_EQ(p24Out[0], 0);
+    EXPECT_EQ(p24Out[1], 1);
+    EXPECT_EQ(p24Out[2], kS24Max);
+    EXPECT_EQ(p24Out[3], kS24Min);
+    EXPECT_EQ(p24Out[4], -1);
+    EXPECT_EQ(p24Out[5], -8383948);
+
+    // PCM_32_BIT -> S24_LE (>> 8).
+    const int32_t s32In[] = {0, std::numeric_limits<int32_t>::max(),
+                             std::numeric_limits<int32_t>::min(), 0x12345600, -256};
+    int32_t s32Out[5] = {};
+    repackToS24(s32In, M86PcmFormat::PCM_32_BIT, 5, s32Out);
+    EXPECT_EQ(s32Out[0], 0);
+    EXPECT_EQ(s32Out[1], kS24Max);
+    EXPECT_EQ(s32Out[2], kS24Min);
+    EXPECT_EQ(s32Out[3], 0x00123456);
+    EXPECT_EQ(s32Out[4], -1);
+
+    // PCM_8_24_BIT pass-through vs clamped.
+    const int32_t q823In[] = {0x00123456, 0x01000000, -0x01000000};
+    int32_t q823Pass[3] = {};
+    int32_t q823Clamped[3] = {};
+    repackToS24(q823In, M86PcmFormat::PCM_8_24_BIT, 3, q823Pass, false);
+    repackToS24(q823In, M86PcmFormat::PCM_8_24_BIT, 3, q823Clamped, true);
+    EXPECT_EQ(q823Pass[0], 0x00123456);
+    EXPECT_EQ(q823Pass[1], 0x01000000);
+    EXPECT_EQ(q823Pass[2], -0x01000000);
+    EXPECT_EQ(q823Clamped[0], 0x00123456);
+    EXPECT_EQ(q823Clamped[1], kS24Max);
+    EXPECT_EQ(q823Clamped[2], kS24Min);
+
+    // PCM_16_BIT -> S24_LE (<< 8).
+    const int16_t s16In[] = {0, 1, -1, kS16Max, kS16Min};
+    int32_t s16To24Out[5] = {};
+    repackToS24(s16In, M86PcmFormat::PCM_16_BIT, 5, s16To24Out);
+    EXPECT_EQ(s16To24Out[0], 0);
+    EXPECT_EQ(s16To24Out[1], 256);
+    EXPECT_EQ(s16To24Out[2], -256);
+    EXPECT_EQ(s16To24Out[3], 32767 * 256);
+    EXPECT_EQ(s16To24Out[4], kS24Min);
+
+    // All formats -> S16_LE.
+    int16_t s16FromFloat[4] = {};
+    const float f4[] = {0.0f, 0.5f, 1.5f, -1.5f};
+    repackToS16(f4, M86PcmFormat::PCM_FLOAT, 4, s16FromFloat);
+    EXPECT_EQ(s16FromFloat[0], 0);
+    EXPECT_EQ(s16FromFloat[1], 16384);
+    EXPECT_EQ(s16FromFloat[2], kS16Max);
+    EXPECT_EQ(s16FromFloat[3], kS16Min);
+
+    int16_t s16FromP24[2] = {};
+    repackToS16(p24In + 6, M86PcmFormat::PCM_24_BIT_PACKED, 2, s16FromP24);
+    EXPECT_EQ(s16FromP24[0], kS16Max);
+    EXPECT_EQ(s16FromP24[1], kS16Min);
+
+    int16_t s16From32[2] = {};
+    repackToS16(s32In + 1, M86PcmFormat::PCM_32_BIT, 2, s16From32);
+    EXPECT_EQ(s16From32[0], kS16Max);
+    EXPECT_EQ(s16From32[1], kS16Min);
+}
+
+TEST(M86DspOverlayMixerTest, LinearUpsample2xAnd4xBoundaryContinuity) {
+    // 2x (48 -> 96 kHz): push linear ramp across 2 separate calls and drain with odd chunk sizes.
+    M86OverlayChannel ch2x(48000, 64);
+    const int16_t ramp1[] = {200, -200, 400, -400};  // 2 stereo frames
+    const int16_t ramp2[] = {600, -600, 800, -800};  // 2 stereo frames
+    ch2x.push(ramp1, M86PcmFormat::PCM_16_BIT, 2, 2);
+    ch2x.push(ramp2, M86PcmFormat::PCM_16_BIT, 2, 2);
+
+    // Drain 3 output frames (1.5 source frames!), then 5 output frames across boundary.
+    std::vector<int32_t> out(8 * 2, 0);
+    EXPECT_EQ(ch2x.mixIntoS24(out.data(), 3, 96000), 3u);
+    EXPECT_EQ(ch2x.mixIntoS24(out.data() + 3 * 2, 5, 96000), 5u);
+
+    // Expected L channel (prev starts at 0): 100, 200, 300, 400, 500, 600, 700, 800 (all * 256).
+    for (size_t i = 0; i < 8; ++i) {
+        const int32_t expectedL = static_cast<int32_t>((i + 1) * 100 * 256);
+        EXPECT_EQ(out[i * 2 + 0], expectedL) << "frame " << i;
+        EXPECT_EQ(out[i * 2 + 1], -expectedL) << "frame " << i;
+    }
+
+    // Drain tail: ramps smoothly from 800*256 -> 400*256 -> 0, then stops cleanly.
+    std::vector<int32_t> tail(6 * 2, 0);
+    EXPECT_EQ(ch2x.mixIntoS24(tail.data(), 6, 96000), 2u);
+    EXPECT_EQ(tail[0], 400 * 256);
+    EXPECT_EQ(tail[2], 0);
+    EXPECT_EQ(ch2x.mixIntoS24(tail.data(), 6, 96000), 0u);
+
+    // 4x (48 -> 192 kHz): push 3 stereo frames and drain in non-multiple-of-4 chunks (5 + 7 = 12).
+    M86OverlayChannel ch4x(48000, 64);
+    const int16_t ramp4[] = {400, 0, 800, 0, 1200, 0};
+    ch4x.push(ramp4, M86PcmFormat::PCM_16_BIT, 3, 2);
+    std::vector<int32_t> out4(12 * 2, 0);
+    EXPECT_EQ(ch4x.mixIntoS24(out4.data(), 5, 192000), 5u);
+    EXPECT_EQ(ch4x.mixIntoS24(out4.data() + 5 * 2, 7, 192000), 7u);
+    for (size_t i = 0; i < 12; ++i) {
+        const int32_t expectedL = static_cast<int32_t>((i + 1) * 100 * 256);
+        EXPECT_EQ(out4[i * 2 + 0], expectedL) << "4x frame " << i;
+    }
+}
+
+TEST(M86DspOverlayMixerTest, SaturationOverflowDirectIsolationAndFallback1x) {
+    // Ring overflow drops oldest frames cleanly without heap allocation or corruption.
+    M86OverlayChannel smallCh(48000, 4);
+    const int16_t sixFrames[] = {10, 10, 20, 20, 30, 30, 40, 40, 50, 50, 60, 60};
+    EXPECT_EQ(smallCh.push(sixFrames, M86PcmFormat::PCM_16_BIT, 6, 2), 4u);
+    EXPECT_EQ(smallCh.overflowFrames(), 2u);
+    std::vector<int32_t> out(4 * 2, 0);
+    EXPECT_EQ(smallCh.mixIntoS24(out.data(), 4, 48000), 4u);
+    EXPECT_EQ(out[0], 30 * 256);
+    EXPECT_EQ(out[2], 40 * 256);
+    EXPECT_EQ(out[4], 50 * 256);
+    EXPECT_EQ(out[6], 60 * 256);
+
+    // Multi-slot M86OverlayMixer: DIRECT_PCM stays strictly bit-exact, HIFI_96K mixes PRIMARY,
+    // HIFI_192K mixes both PRIMARY (4x) and HIFI_96K (2x), with Q8.23 saturation.
+    M86OverlayMixer mixer;
+    const int16_t loudPrimary[] = {kS16Max, kS16Min, kS16Max, kS16Min};
+    mixer.pushOverlay(OutputStreamRole::PRIMARY, loudPrimary, M86PcmFormat::PCM_16_BIT, 2, 2);
+
+    // DIRECT_PCM must never mix overlays and must not consume buffered frames.
+    std::vector<int32_t> directBuf = {12345, -54321, 99999, -99999};
+    EXPECT_EQ(mixer.mixActiveOverlaysIntoS24(OutputStreamRole::DIRECT_PCM, directBuf.data(), 2,
+                                             96000),
+              0u);
+    EXPECT_EQ(directBuf[0], 12345);
+    EXPECT_EQ(directBuf[1], -54321);
+    EXPECT_EQ(mixer.bufferedFrames(OutputStreamRole::PRIMARY), 2u);
+
+    // HIFI_96K saturates cleanly at kS24Max / kS24Min.
+    std::vector<int32_t> hifiBuf = {6000000, -6000000, 6000000, -6000000,
+                                    6000000, -6000000, 6000000, -6000000};
+    EXPECT_EQ(mixer.mixActiveOverlaysIntoS24(OutputStreamRole::HIFI_96K, hifiBuf.data(), 4, 96000),
+              4u);
+    EXPECT_EQ(hifiBuf[2], kS24Max);
+    EXPECT_EQ(hifiBuf[3], kS24Min);
+
+    // Hi-Fi OFF 48 kHz S16_LE fallback: PRIMARY (1x) + HIFI_96K (2:1) into HIFI_192K.
+    mixer.clearAll();
+    const int16_t p16[] = {1000, -1000};
+    const int32_t h96[] = {2000 * 256, -2000 * 256, 2000 * 256, -2000 * 256};
+    mixer.pushOverlay(OutputStreamRole::PRIMARY, p16, M86PcmFormat::PCM_16_BIT, 1, 2);
+    mixer.pushOverlay(OutputStreamRole::HIFI_96K, h96, M86PcmFormat::PCM_8_24_BIT, 2, 2);
+    int16_t fb16[2] = {500, -500};
+    EXPECT_EQ(mixer.mixActiveOverlaysIntoS16(OutputStreamRole::HIFI_192K, fb16, 1, 48000), 1u);
+    EXPECT_EQ(fb16[0], 3500);
+    EXPECT_EQ(fb16[1], -3500);
+}
+
+TEST(M86DspFallback48kTest, DecimationRationalResamplingAndPositionScaling) {
+    // 96 -> 48 kHz (2:1 box filter) across odd chunk boundary.
+    M86FallbackResampler48k r96;
+    r96.configure(96000, M86PcmFormat::PCM_8_24_BIT, 2);
+    std::vector<int32_t> in96(960 * 2);
+    for (size_t i = 0; i < 960; ++i) {
+        in96[i * 2 + 0] = 10000 * 256;
+        in96[i * 2 + 1] = -12000 * 256;
+    }
+    std::vector<int16_t> out96(1000 * 2, 0);
+    const size_t n1 = r96.process(in96.data(), 333, out96.data(), 1000);
+    const size_t n2 = r96.process(in96.data() + 333 * 2, 627, out96.data() + n1 * 2, 1000 - n1);
+    EXPECT_EQ(n1 + n2, 480u);
+    EXPECT_EQ(out96[0], 10000);
+    EXPECT_EQ(out96[1], -12000);
+    EXPECT_EQ(out96[479 * 2 + 0], 10000);
+    EXPECT_EQ(out96[479 * 2 + 1], -12000);
+
+    // 192 -> 48 kHz (4:1 box filter) across non-multiple-of-4 chunks.
+    M86FallbackResampler48k r192;
+    r192.configure(192000, M86PcmFormat::PCM_8_24_BIT, 2);
+    std::vector<int32_t> in192(1920 * 2, 4000 * 256);
+    std::vector<int16_t> out192(600 * 2, 0);
+    const size_t m1 = r192.process(in192.data(), 137, out192.data(), 600);
+    const size_t m2 = r192.process(in192.data() + 137 * 2, 500, out192.data() + m1 * 2, 600 - m1);
+    const size_t m3 = r192.process(in192.data() + 637 * 2, 1283, out192.data() + (m1 + m2) * 2,
+                                   600 - m1 - m2);
+    EXPECT_EQ(m1 + m2 + m3, 480u);
+    EXPECT_EQ(out192[0], 4000);
+    EXPECT_EQ(out192[479 * 2], 4000);
+
+    // Exact rational resampler for 44.1 / 88.2 / 176.4 -> 48 kHz (1 full second in 1024f chunks).
+    for (uint32_t inRate : {44100u, 88200u, 176400u}) {
+        M86FallbackResampler48k r;
+        r.configure(inRate, M86PcmFormat::PCM_FLOAT, 2);
+        std::vector<float> in(inRate * 2);
+        for (size_t i = 0; i < inRate; ++i) {
+            in[i * 2 + 0] = 0.5f;   // DC +16384 in S16
+            in[i * 2 + 1] = -0.25f; // DC -8192 in S16
+        }
+        std::vector<int16_t> chunkOut(M86FallbackResampler48k::maxOutputFrames(1024, inRate) * 2);
+        size_t totalOut = 0;
+        for (size_t off = 0; off < inRate; off += 1024) {
+            const size_t count = std::min<size_t>(1024, inRate - off);
+            const size_t produced = r.process(in.data() + off * 2, count, chunkOut.data(),
+                                              chunkOut.size() / 2);
+            ASSERT_GT(produced, 0u);
+            EXPECT_EQ(chunkOut[0], 16384) << "rate=" << inRate << " off=" << off;
+            EXPECT_EQ(chunkOut[1], -8192) << "rate=" << inRate << " off=" << off;
+            totalOut += produced;
+        }
+        EXPECT_EQ(totalOut, 48000u) << "Exact 1-second output frame count for rate=" << inRate;
+    }
+
+    // Position scaling & hardware period sizes.
+    EXPECT_EQ(scaleHwFramesToLogical(48000, 48000, 96000), 96000);
+    EXPECT_EQ(scaleHwFramesToLogical(48000, 48000, 192000), 192000);
+    EXPECT_EQ(scaleHwFramesToLogical(48000, 48000, 44100), 44100);
+    EXPECT_EQ(scaleHwFramesToLogical(24000, 48000, 88200), 44100);
+    EXPECT_EQ(scaleHwFramesToLogical(48000, 48000, 176400), 176400);
+    EXPECT_EQ(scaleHwFramesToLogical(1000000000LL, 48000, 192000), 4000000000LL);
+    EXPECT_EQ(hardwarePeriodSizeForRate(44100), 1024u);
+    EXPECT_EQ(hardwarePeriodSizeForRate(48000), 1024u);
+    EXPECT_EQ(hardwarePeriodSizeForRate(88200), 2048u);
+    EXPECT_EQ(hardwarePeriodSizeForRate(96000), 2048u);
+    EXPECT_EQ(hardwarePeriodSizeForRate(176400), 4096u);
+    EXPECT_EQ(hardwarePeriodSizeForRate(192000), 4096u);
+}
+
+TEST(M86DspArbitrationTest, MultiStreamPriorityOverlayDirectAndSpeakerCoexistence) {
+    EXPECT_EQ(classifyOutputStream(false, true, 48000), OutputStreamRole::PRIMARY);
+    EXPECT_EQ(classifyOutputStream(false, false, 96000), OutputStreamRole::HIFI_96K);
+    EXPECT_EQ(classifyOutputStream(false, false, 192000), OutputStreamRole::HIFI_192K);
+    EXPECT_EQ(classifyOutputStream(true, false, 44100), OutputStreamRole::DIRECT_PCM);
+    EXPECT_EQ(classifyOutputStream(true, false, 192000), OutputStreamRole::DIRECT_PCM);
+
+    // 1. PRIMARY + HIFI_96K on HEADPHONE_HIFI -> HIFI_96K owns HW, PRIMARY overlays.
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::HEADPHONE_HIFI};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_HIFI};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::OVERLAY_MIX);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].hwOwner,
+                  OutputStreamRole::HIFI_96K);
+    }
+
+    // 2. PRIMARY + HIFI_96K + HIFI_192K on HEADPHONE_HIFI -> HIFI_192K owns HW, both overlay.
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::HEADPHONE_HIFI};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_HIFI};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_192K)] = {true, OutputRoute::HEADPHONE_HIFI};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_192K)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::OVERLAY_MIX);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::OVERLAY_MIX);
+    }
+
+    // 3. Adding DIRECT_PCM -> DIRECT_PCM owns HW, all others SILENT_PREEMPT (bit-exact!).
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::HEADPHONE_HIFI};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_HIFI};
+        in[static_cast<size_t>(OutputStreamRole::DIRECT_PCM)] = {true, OutputRoute::HEADPHONE_HIFI};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::DIRECT_PCM)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::SILENT_PREEMPT);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::SILENT_PREEMPT);
+    }
+
+    // 4. PRIMARY on SPEAKER + HIFI_96K on HEADPHONE_HIFI -> BOTH own their separate PCMs!
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::SPEAKER};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_HIFI};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::HARDWARE);
+    }
+
+    // 5. Hi-Fi OFF: PRIMARY + HIFI_96K on HEADPHONE_WM8998 -> HIFI_96K owns hw:0,0, PRIMARY overlays.
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::HEADPHONE_WM8998};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_WM8998};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::OVERLAY_MIX);
+    }
+
+    // 6. Hi-Fi OFF + Speaker alarm: PRIMARY on SPEAKER stays un-preempted on hw:0,0!
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::SPEAKER};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_WM8998};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::SILENT_PREEMPT);
+    }
+}
+
+TEST(M86RouterStateTest, OrthogonalSpeakerAndHifiRoutesAndMultiStreamRefcount) {
+    RouterHarness h;
+    ASSERT_TRUE(h.router->init());
+    h.mixer->readableInts["Headphone Impedance"] = 100;  // eff=65
+
+    // Enable HEADPHONE_HIFI on hw:0,1, then SPEAKER on hw:0,0 simultaneously.
+    ASSERT_TRUE(h.router->enableOutputRoute(OutputRoute::HEADPHONE_HIFI));
+    h.mixer->writes.clear();
+    ASSERT_TRUE(h.router->enableOutputRoute(OutputRoute::SPEAKER));
+    EXPECT_TRUE(h.router->isOutputRouteActive(OutputRoute::HEADPHONE_HIFI));
+    EXPECT_TRUE(h.router->isOutputRouteActive(OutputRoute::SPEAKER));
+    EXPECT_EQ(h.mixer->ints["Speaker Switch"], 1);
+    // Enabling SPEAKER must NEVER revert Headphone Path or power off ES9018K2M!
+    for (const auto& [ctl, val] : h.mixer->writes) {
+        EXPECT_NE(ctl, "Headphone Path");
+        EXPECT_NE(ctl, "HiFi DAC Power Switch");
+    }
+
+    // Disabling SPEAKER leaves HEADPHONE_HIFI intact.
+    h.router->disableOutputRoute(OutputRoute::SPEAKER);
+    EXPECT_FALSE(h.router->isOutputRouteActive(OutputRoute::SPEAKER));
+    EXPECT_TRUE(h.router->isOutputRouteActive(OutputRoute::HEADPHONE_HIFI));
+    EXPECT_EQ(h.mixer->ints["Speaker Switch"], 0);
+
+    // Disabling HEADPHONE_HIFI cleanly restores Headphone Path -> WM8998.
+    h.router->disableOutputRoute(OutputRoute::HEADPHONE_HIFI);
+    EXPECT_FALSE(h.router->isOutputRouteActive(OutputRoute::HEADPHONE_HIFI));
+    EXPECT_EQ(h.mixer->enums["Headphone Path"], "WM8998");
+
+    // Multi-stream Hi-Fi active refcounting across all 4 roles (idempotent set/clear).
+    EXPECT_FALSE(h.router->isHifiActive());
+    EXPECT_EQ(h.router->hifiActiveStreamCount(), 0u);
+    h.router->setStreamHifiActive(OutputStreamRole::HIFI_96K, true);
+    h.router->setStreamHifiActive(OutputStreamRole::HIFI_96K, true);  // idempotent
+    EXPECT_TRUE(h.router->isHifiActive());
+    EXPECT_EQ(h.router->hifiActiveStreamCount(), 1u);
+    h.router->setStreamHifiActive(OutputStreamRole::HIFI_192K, true);
+    h.router->setStreamHifiActive(OutputStreamRole::DIRECT_PCM, true);
+    EXPECT_EQ(h.router->hifiActiveStreamCount(), 3u);
+    h.router->setStreamHifiActive(OutputStreamRole::HIFI_96K, false);
+    h.router->setStreamHifiActive(OutputStreamRole::HIFI_96K, false);  // idempotent
+    EXPECT_EQ(h.router->hifiActiveStreamCount(), 2u);
+    h.router->setStreamHifiActive(OutputStreamRole::HIFI_192K, false);
+    h.router->setStreamHifiActive(OutputStreamRole::DIRECT_PCM, false);
+    EXPECT_FALSE(h.router->isHifiActive());
+    EXPECT_EQ(h.router->hifiActiveStreamCount(), 0u);
 }
 
 }  // namespace

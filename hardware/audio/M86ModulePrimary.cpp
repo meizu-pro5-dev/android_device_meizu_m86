@@ -15,6 +15,7 @@
 #include <android-base/logging.h>
 
 #include "M86AudioDeviceRouting.h"
+#include "M86AudioDsp.h"
 #include "core-impl/Telephony.h"
 
 using aidl::android::hardware::audio::common::isBitPositionFlagSet;
@@ -45,13 +46,18 @@ bool hasDirectOutputFlag(const AudioIoFlags& flags) {
            isBitPositionFlagSet(flags.get<AudioIoFlags::Tag::output>(), AudioOutputFlags::DIRECT);
 }
 
+bool hasPrimaryOutputFlag(const AudioIoFlags& flags) {
+    return flags.getTag() == AudioIoFlags::Tag::output &&
+           isBitPositionFlagSet(flags.get<AudioIoFlags::Tag::output>(), AudioOutputFlags::PRIMARY);
+}
+
 }  // namespace
 
 M86ModulePrimary::M86ModulePrimary(std::unique_ptr<Configuration>&& config,
                                    std::shared_ptr<M86AudioRouter> router)
     : Module(Type::DEFAULT, std::move(config)),
       mRouter(std::move(router)),
-      mStreams(std::make_shared<StreamRegistry>()) {}
+      mArbiter(std::make_shared<M86StreamArbiter>(mRouter)) {}
 
 ndk::ScopedAStatus M86ModulePrimary::getTelephony(std::shared_ptr<ITelephony>* _aidl_return) {
     if (!mTelephony) {
@@ -103,44 +109,19 @@ ndk::ScopedAStatus M86ModulePrimary::createOutputStream(
         StreamContext&& context, const SourceMetadata& sourceMetadata,
         const std::optional<AudioOffloadInfo>& offloadInfo, std::shared_ptr<StreamOut>* result) {
     const bool isDirect = hasDirectOutputFlag(context.getFlags());
-    M86Stream::DirectLifecycleCallback directCb;
-    if (isDirect) {
-        std::shared_ptr<StreamRegistry> registry = mStreams;
-        directCb = [registry](bool active) {
-            std::shared_ptr<M86StreamOut> primary;
-            {
-                std::lock_guard<std::mutex> guard(registry->lock);
-                registry->directActive = active;
-                primary = registry->primaryOutStream.lock();
-            }
-            if (primary != nullptr) {
-                if (active) {
-                    primary->preemptByDirect();
-                } else {
-                    primary->resumeFromDirect();
-                }
-            }
-        };
-    }
+    const bool isPrimary = hasPrimaryOutputFlag(context.getFlags());
+    const uint32_t sampleRateHz = static_cast<uint32_t>(std::max(0, context.getSampleRate()));
+    const OutputStreamRole role = classifyOutputStream(isDirect, isPrimary, sampleRateHz);
+
+    LOG(INFO) << __func__ << ": role=" << toString(role) << " rate=" << sampleRateHz
+              << " format=" << context.getFormat().toString()
+              << " flags=" << context.getFlags().toString();
 
     ndk::ScopedAStatus status = createStreamInstance<M86StreamOut>(
-            result, std::move(context), sourceMetadata, offloadInfo, mRouter, isDirect,
-            std::move(directCb));
+            result, std::move(context), sourceMetadata, offloadInfo, mRouter, mArbiter, role);
     if (status.isOk() && result != nullptr && *result != nullptr) {
         auto outStream = std::static_pointer_cast<M86StreamOut>(*result);
-        bool preemptImmediately = false;
-        {
-            std::lock_guard<std::mutex> guard(mStreams->lock);
-            if (isDirect) {
-                mStreams->directOutStream = outStream;
-            } else {
-                mStreams->primaryOutStream = outStream;
-                preemptImmediately = mStreams->directActive;
-            }
-        }
-        if (preemptImmediately) {
-            outStream->preemptByDirect();
-        }
+        mArbiter->registerOutputStream(role, outStream);
     }
     return status;
 }
@@ -208,19 +189,7 @@ ndk::ScopedAStatus M86ModulePrimary::setVendorParameters(
                 return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
             }
             mRouter->setHifiEnabled(val->value);
-            std::shared_ptr<M86StreamOut> primaryOut;
-            std::shared_ptr<M86StreamOut> directOut;
-            {
-                std::lock_guard<std::mutex> guard(mStreams->lock);
-                primaryOut = mStreams->primaryOutStream.lock();
-                directOut = mStreams->directOutStream.lock();
-            }
-            if (primaryOut != nullptr) {
-                primaryOut->notifyHifiConfigChanged();
-            }
-            if (directOut != nullptr) {
-                directOut->notifyHifiConfigChanged();
-            }
+            mArbiter->notifyAllHifiConfigChanged();
         } else if (param.id == M86AudioRouter::kVendorParamHifiGain) {
             std::optional<Int> val;
             if (param.ext.getParcelable(&val) != STATUS_OK || !val.has_value()) {

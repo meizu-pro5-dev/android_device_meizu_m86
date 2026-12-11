@@ -30,6 +30,20 @@ const char* toString(OutputRoute route) {
     return "UNKNOWN";
 }
 
+const char* toString(OutputStreamRole role) {
+    switch (role) {
+        case OutputStreamRole::PRIMARY:
+            return "PRIMARY";
+        case OutputStreamRole::HIFI_96K:
+            return "HIFI_96K";
+        case OutputStreamRole::HIFI_192K:
+            return "HIFI_192K";
+        case OutputStreamRole::DIRECT_PCM:
+            return "DIRECT_PCM";
+    }
+    return "UNKNOWN";
+}
+
 const char* toString(InputRoute route) {
     switch (route) {
         case InputRoute::NONE:
@@ -321,8 +335,9 @@ bool M86AudioRouter::init() {
     mHifiEnabled.store(enabled, std::memory_order_release);
     mHifiGainMode.store(gainMode, std::memory_order_release);
     mHifiFilterMode.store(filterMode, std::memory_order_release);
-    mPrimaryHifiActive.store(false, std::memory_order_release);
-    mDirectHifiActive.store(false, std::memory_order_release);
+    mHifiActiveMask.store(0, std::memory_order_release);
+    mActivePrimaryPcmRoute = OutputRoute::NONE;
+    mHifiRouteActive = false;
     mDirectOutputActive = false;
     mDirectHwVolL = 1.0f;
     mDirectHwVolR = 1.0f;
@@ -533,8 +548,8 @@ bool M86AudioRouter::applyWm8998HeadphoneVolumeLocked() {
     return setCtlInt2Locked("HPOUT Digital Volume", kWm8998Digital0dB, kWm8998Digital0dB);
 }
 
-void M86AudioRouter::disableOutputRouteLocked() {
-    switch (mActiveOutput) {
+void M86AudioRouter::disablePrimaryPcmRouteLocked() {
+    switch (mActivePrimaryPcmRoute) {
         case OutputRoute::SPEAKER:
             setCtlIntLocked("Speaker Switch", 0);
             clearSpeakerDspLocked();
@@ -553,15 +568,26 @@ void M86AudioRouter::disableOutputRouteLocked() {
             setCtlEnumLocked("HPOUTR Input 1", "None");
             break;
         case OutputRoute::HEADPHONE_HIFI:
-            // Kernel es9018k2m_dai_shutdown mutes and powers off ES9018K2M + OPA1612;
-            // explicitly restore WM8998 analog path and ensure manual power switch is off.
-            setCtlEnumLocked("Headphone Path", "WM8998");
-            setCtlIntLocked("HiFi DAC Power Switch", 0);
-            break;
         case OutputRoute::NONE:
             break;
     }
-    mActiveOutput = OutputRoute::NONE;
+    mActivePrimaryPcmRoute = OutputRoute::NONE;
+}
+
+void M86AudioRouter::disableHifiRouteLocked() {
+    if (!mHifiRouteActive) {
+        return;
+    }
+    // Kernel es9018k2m_dai_shutdown mutes and powers off ES9018K2M + OPA1612;
+    // explicitly restore WM8998 analog path and ensure manual power switch is off.
+    setCtlEnumLocked("Headphone Path", "WM8998");
+    setCtlIntLocked("HiFi DAC Power Switch", 0);
+    mHifiRouteActive = false;
+}
+
+void M86AudioRouter::disableOutputRouteLocked() {
+    disableHifiRouteLocked();
+    disablePrimaryPcmRouteLocked();
 }
 
 bool M86AudioRouter::enableOutputRoute(OutputRoute route) {
@@ -570,19 +596,50 @@ bool M86AudioRouter::enableOutputRoute(OutputRoute route) {
         LOG(ERROR) << __func__ << ": mixer unavailable";
         return false;
     }
-    if (mActiveOutput == route) {
-        // Re-sync volume/gain if active output is already on a headphone path (e.g., direct handoff).
-        if (route == OutputRoute::HEADPHONE_HIFI) {
+
+    if (route == OutputRoute::NONE) {
+        return true;
+    }
+
+    if (route == OutputRoute::HEADPHONE_HIFI) {
+        // HEADPHONE_HIFI shares the 3.5mm jack analog switch with HEADPHONE_WM8998,
+        // so tear down HEADPHONE_WM8998 if active, while leaving SPEAKER / EARPIECE untouched.
+        if (mActivePrimaryPcmRoute == OutputRoute::HEADPHONE_WM8998) {
+            disablePrimaryPcmRouteLocked();
+        }
+        if (mHifiRouteActive) {
+            // Re-sync impedance, filter, and volume/gain on active Hi-Fi path (e.g., stream handoff).
             refreshHeadphoneImpedanceLocked();
             applyHifiFilterLocked(mHifiFilterMode.load(std::memory_order_acquire));
             applyHifiGainAndVolumeLocked();
-        } else if (route == OutputRoute::HEADPHONE_WM8998) {
+            return true;
+        }
+        LOG(INFO) << "Enabling output route: " << toString(route);
+        // Keep WM8998 HPOUT muted; hw:0,1 startup/hw_params power on ES9018K2M + OPA1612
+        // and switch Headphone Path to "ES9018K2M HiFi".
+        setCtlIntLocked("Headphone Switch", 0);
+        setCtlInt2Locked("HPOUT Digital Switch", 0, 0);
+        refreshHeadphoneImpedanceLocked();
+        applyHifiFilterLocked(mHifiFilterMode.load(std::memory_order_acquire));
+        applyHifiGainAndVolumeLocked();
+        mHifiRouteActive = true;
+        return true;
+    }
+
+    // Primary PCM (hw:0,0) routes: SPEAKER, EARPIECE, HEADPHONE_WM8998.
+    // Only HEADPHONE_WM8998 conflicts with HEADPHONE_HIFI (shared 3.5mm analog switch).
+    if (route == OutputRoute::HEADPHONE_WM8998 && mHifiRouteActive) {
+        disableHifiRouteLocked();
+    }
+
+    if (mActivePrimaryPcmRoute == route) {
+        if (route == OutputRoute::HEADPHONE_WM8998) {
             applyWm8998HeadphoneVolumeLocked();
         }
         return true;
     }
-    if (mActiveOutput != OutputRoute::NONE) {
-        disableOutputRouteLocked();
+    if (mActivePrimaryPcmRoute != OutputRoute::NONE) {
+        disablePrimaryPcmRouteLocked();
     }
 
     LOG(INFO) << "Enabling output route: " << toString(route);
@@ -621,25 +678,26 @@ bool M86AudioRouter::enableOutputRoute(OutputRoute route) {
             setCtlIntLocked("Headphone Switch", 1);
             break;
         case OutputRoute::HEADPHONE_HIFI:
-            // Keep WM8998 HPOUT muted; hw:0,1 startup/hw_params power on ES9018K2M + OPA1612
-            // and switch Headphone Path to "ES9018K2M HiFi".
-            setCtlIntLocked("Headphone Switch", 0);
-            setCtlInt2Locked("HPOUT Digital Switch", 0, 0);
-            refreshHeadphoneImpedanceLocked();
-            applyHifiFilterLocked(mHifiFilterMode.load(std::memory_order_acquire));
-            applyHifiGainAndVolumeLocked();
-            break;
         case OutputRoute::NONE:
             break;
     }
 
-    mActiveOutput = route;
+    mActivePrimaryPcmRoute = route;
     return true;
 }
 
 void M86AudioRouter::disableOutputRoute() {
     std::lock_guard<std::mutex> guard(mLock);
     disableOutputRouteLocked();
+}
+
+void M86AudioRouter::disableOutputRoute(OutputRoute route) {
+    std::lock_guard<std::mutex> guard(mLock);
+    if (route == OutputRoute::HEADPHONE_HIFI) {
+        disableHifiRouteLocked();
+    } else if (route != OutputRoute::NONE && mActivePrimaryPcmRoute == route) {
+        disablePrimaryPcmRouteLocked();
+    }
 }
 
 void M86AudioRouter::disableInputRouteLocked() {
@@ -777,7 +835,7 @@ bool M86AudioRouter::isHifiEffectiveHighGain() {
     std::lock_guard<std::mutex> guard(mLock);
     const HifiGainDecision prev = mLastGainDecision;
     refreshHeadphoneImpedanceLocked();
-    if (mActiveOutput == OutputRoute::HEADPHONE_HIFI &&
+    if (mHifiRouteActive &&
         (mLastGainDecision.highGain != prev.highGain ||
          mLastGainDecision.ceilingVolume != prev.ceilingVolume)) {
         applyHifiGainAndVolumeLocked();
@@ -789,7 +847,7 @@ int M86AudioRouter::getHeadphoneImpedanceOhms() {
     std::lock_guard<std::mutex> guard(mLock);
     const HifiGainDecision prev = mLastGainDecision;
     refreshHeadphoneImpedanceLocked();
-    if (mActiveOutput == OutputRoute::HEADPHONE_HIFI &&
+    if (mHifiRouteActive &&
         (mLastGainDecision.highGain != prev.highGain ||
          mLastGainDecision.ceilingVolume != prev.ceilingVolume)) {
         applyHifiGainAndVolumeLocked();
@@ -813,14 +871,14 @@ void M86AudioRouter::onHeadphoneConnectionChanged(bool connected) {
         mLastRawImpedanceOhms = 0;
         mLastGainDecision =
                 computeHifiGainDecision(mHifiGainMode.load(std::memory_order_acquire), 0);
-        if (mActiveOutput == OutputRoute::HEADPHONE_HIFI) {
+        if (mHifiRouteActive) {
             applyHifiGainAndVolumeLocked();
         }
         return;
     }
 
     refreshHeadphoneImpedanceLocked();
-    if (mActiveOutput == OutputRoute::HEADPHONE_HIFI) {
+    if (mHifiRouteActive) {
         applyHifiGainAndVolumeLocked();
     }
 }
@@ -837,15 +895,34 @@ bool M86AudioRouter::setHifiFilterMode(HifiFilterMode mode) {
     return ok;
 }
 
+size_t M86AudioRouter::hifiActiveStreamCount() const {
+    uint32_t mask = mHifiActiveMask.load(std::memory_order_acquire);
+    size_t count = 0;
+    while (mask != 0) {
+        count += (mask & 1u);
+        mask >>= 1u;
+    }
+    return count;
+}
+
+void M86AudioRouter::setStreamHifiActive(OutputStreamRole role, bool active) {
+    const uint32_t bit = 1u << static_cast<uint32_t>(role);
+    if (active) {
+        mHifiActiveMask.fetch_or(bit, std::memory_order_acq_rel);
+    } else {
+        mHifiActiveMask.fetch_and(~bit, std::memory_order_acq_rel);
+    }
+}
+
 void M86AudioRouter::setDirectOutputActive(bool active) {
     std::lock_guard<std::mutex> guard(mLock);
     if (mDirectOutputActive == active) {
         return;
     }
     mDirectOutputActive = active;
-    if (mActiveOutput == OutputRoute::HEADPHONE_HIFI) {
+    if (mHifiRouteActive) {
         applyHifiGainAndVolumeLocked();
-    } else if (mActiveOutput == OutputRoute::HEADPHONE_WM8998) {
+    } else if (mActivePrimaryPcmRoute == OutputRoute::HEADPHONE_WM8998) {
         applyWm8998HeadphoneVolumeLocked();
     }
 }
@@ -857,10 +934,10 @@ bool M86AudioRouter::setDirectHwVolume(float volL, float volR) {
     if (!mDirectOutputActive) {
         return true;
     }
-    if (mActiveOutput == OutputRoute::HEADPHONE_HIFI) {
+    if (mHifiRouteActive) {
         return applyHifiGainAndVolumeLocked();
     }
-    if (mActiveOutput == OutputRoute::HEADPHONE_WM8998) {
+    if (mActivePrimaryPcmRoute == OutputRoute::HEADPHONE_WM8998) {
         return applyWm8998HeadphoneVolumeLocked();
     }
     return true;
@@ -868,7 +945,15 @@ bool M86AudioRouter::setDirectHwVolume(float volL, float volR) {
 
 OutputRoute M86AudioRouter::activeOutputRoute() const {
     std::lock_guard<std::mutex> guard(mLock);
-    return mActiveOutput;
+    return mHifiRouteActive ? OutputRoute::HEADPHONE_HIFI : mActivePrimaryPcmRoute;
+}
+
+bool M86AudioRouter::isOutputRouteActive(OutputRoute route) const {
+    std::lock_guard<std::mutex> guard(mLock);
+    if (route == OutputRoute::HEADPHONE_HIFI) {
+        return mHifiRouteActive;
+    }
+    return mActivePrimaryPcmRoute == route;
 }
 
 InputRoute M86AudioRouter::activeInputRoute() const {

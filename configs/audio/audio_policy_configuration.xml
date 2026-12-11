@@ -8,10 +8,17 @@
       * Speaker / Earpiece               -> hw:0,0 (WM8998 DSP + TFA9890 / EPOUT)
       * 3.5mm Headphone/Headset Hi-Fi 0  -> hw:0,0 (WM8998 HPOUT)
       * 3.5mm Headphone/Headset Hi-Fi 1  -> hw:0,1 (ES9018K2M + OPA1612)
+  - hifi_96k / hifi_192k (flagless wired-headphone-only Hi-Res mixers):
+      * 24-in-32 (PCM_8_24 -> S24_LE) 96 kHz & 192 kHz mixers opened on 3.5mm
+        plug-in for standard AudioTrack Hi-Res apps (NetEase/QQ/Apple Music).
+      * hifi_96k is declared before hifi_192k so 44.1/48 kHz float/24-bit tracks
+        select hifi_96k rather than upsampling to 192 kHz.
+      * Option B HAL overlay mixer blends primary (48 kHz) into active hifi_*
+        streams; Hi-Fi OFF safely decimates to 48 kHz S16_LE on hw:0,0.
   - direct_pcm (AUDIO_OUTPUT_FLAG_DIRECT):
-      * Bit-exact 16-bit & 24-in-32 (PCM_8_24 -> S24_LE) 44.1..192 kHz Hi-Res
-        direct playback to 3.5mm Wired Headphone / Wired Headset with hardware
-        volume control and clean primary preemption.
+      * Bit-exact 16-bit, 24-bit packed, 8.24, 32-bit, and float32 44.1..192 kHz
+        Hi-Res direct playback to 3.5mm Wired Headphone / Wired Headset with
+        hardware volume control and clean preemption.
   - primary input:
       * Built-In Mic / Built-In Back Mic -> hw:0,0 capture (ES705 PDM Board Mic)
       * Wired Headset Mic                -> hw:0,0 capture (WM8998 IN2B via ES705 DHWPT)
@@ -37,9 +44,32 @@
                              samplingRates="48000"
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                 </mixPort>
+                <mixPort name="hifi_96k" role="source"
+                         flags=""
+                         maxOpenCount="1" maxActiveCount="1">
+                    <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
+                             samplingRates="96000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                </mixPort>
+                <mixPort name="hifi_192k" role="source"
+                         flags=""
+                         maxOpenCount="1" maxActiveCount="1">
+                    <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
+                             samplingRates="192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                </mixPort>
                 <mixPort name="direct_pcm" role="source"
                          flags="AUDIO_OUTPUT_FLAG_DIRECT"
                          maxOpenCount="1" maxActiveCount="1">
+                    <profile name="" format="AUDIO_FORMAT_PCM_FLOAT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_24_BIT_PACKED"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_32_BIT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                     <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
                              samplingRates="44100 48000 88200 96000 176400 192000"
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
@@ -67,6 +97,15 @@
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                 </devicePort>
                 <devicePort tagName="Wired Headset" type="AUDIO_DEVICE_OUT_WIRED_HEADSET" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_FLOAT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_24_BIT_PACKED"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_32_BIT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                     <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
                              samplingRates="44100 48000 88200 96000 176400 192000"
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
@@ -75,6 +114,15 @@
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                 </devicePort>
                 <devicePort tagName="Wired Headphone" type="AUDIO_DEVICE_OUT_WIRED_HEADPHONE" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_FLOAT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_24_BIT_PACKED"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_32_BIT"
+                             samplingRates="44100 48000 88200 96000 176400 192000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
                     <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
                              samplingRates="44100 48000 88200 96000 176400 192000"
                              channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
@@ -102,8 +150,10 @@
             <routes>
                 <route type="mix" sink="Earpiece" sources="primary output"/>
                 <route type="mix" sink="Speaker" sources="primary output"/>
-                <route type="mix" sink="Wired Headset" sources="primary output,direct_pcm"/>
-                <route type="mix" sink="Wired Headphone" sources="primary output,direct_pcm"/>
+                <route type="mix" sink="Wired Headset"
+                       sources="primary output,hifi_96k,hifi_192k,direct_pcm"/>
+                <route type="mix" sink="Wired Headphone"
+                       sources="primary output,hifi_96k,hifi_192k,direct_pcm"/>
                 <route type="mix" sink="primary input"
                        sources="Built-In Mic,Built-In Back Mic,Wired Headset Mic"/>
             </routes>

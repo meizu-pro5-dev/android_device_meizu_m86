@@ -6,6 +6,7 @@ cc_library_static {
     vendor: true,
     host_supported: true,
     srcs: [
+        "M86AudioDsp.cpp",
         "M86AudioRouter.cpp",
     ],
     shared_libs: [

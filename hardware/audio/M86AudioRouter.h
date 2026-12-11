@@ -25,6 +25,16 @@ enum class OutputRoute {
     HEADPHONE_HIFI,
 };
 
+// Output stream roles ordered strictly by wired-headphone arbitration priority:
+// DIRECT_PCM > HIFI_192K > HIFI_96K > PRIMARY.
+enum class OutputStreamRole : uint8_t {
+    PRIMARY = 0,
+    HIFI_96K = 1,
+    HIFI_192K = 2,
+    DIRECT_PCM = 3,
+};
+constexpr size_t kOutputStreamRoleCount = 4;
+
 enum class InputRoute {
     NONE,
     MAIN_MIC,
@@ -68,6 +78,7 @@ struct HifiGainDecision {
 };
 
 const char* toString(OutputRoute route);
+const char* toString(OutputStreamRole role);
 const char* toString(InputRoute route);
 const char* toString(HifiGainMode mode);
 const char* toString(HifiFilterMode mode);
@@ -174,8 +185,11 @@ class M86AudioRouter {
     bool init();
 
     // Output/input route lifecycle.
+    // hw:0,0 (SPEAKER / EARPIECE / HEADPHONE_WM8998) and hw:0,1 (HEADPHONE_HIFI) are tracked
+    // orthogonally so Speaker/Earpiece ringtones can coexist with active ES9018K2M playback.
     bool enableOutputRoute(OutputRoute route);
     void disableOutputRoute();
+    void disableOutputRoute(OutputRoute route);
     bool enableInputRoute(InputRoute route);
     void disableInputRoute();
 
@@ -204,16 +218,16 @@ class M86AudioRouter {
     }
     bool setHifiFilterMode(HifiFilterMode mode);
 
-    // Read-only live status: true iff primary OR direct playback is actively running on hw:0,1.
-    bool isHifiActive() const {
-        return mPrimaryHifiActive.load(std::memory_order_acquire) ||
-               mDirectHifiActive.load(std::memory_order_acquire);
-    }
+    // Read-only live status: true iff any output stream (primary, hifi_96k, hifi_192k, or
+    // direct_pcm) is actively running on hw:0,1 (ES9018K2M Hi-Fi DAC).
+    bool isHifiActive() const { return mHifiActiveMask.load(std::memory_order_acquire) != 0; }
+    size_t hifiActiveStreamCount() const;
+    void setStreamHifiActive(OutputStreamRole role, bool active);
     void setPrimaryHifiActive(bool active) {
-        mPrimaryHifiActive.store(active, std::memory_order_release);
+        setStreamHifiActive(OutputStreamRole::PRIMARY, active);
     }
     void setDirectHifiActive(bool active) {
-        mDirectHifiActive.store(active, std::memory_order_release);
+        setStreamHifiActive(OutputStreamRole::DIRECT_PCM, active);
     }
 
     // Tracks whether the currently active output route belongs to direct_pcm (hardware volume).
@@ -221,11 +235,14 @@ class M86AudioRouter {
     bool setDirectHwVolume(float volL, float volR);
 
     OutputRoute activeOutputRoute() const;
+    bool isOutputRouteActive(OutputRoute route) const;
     InputRoute activeInputRoute() const;
 
   private:
     bool ensureMixerLocked();
     void applyBootSequenceLocked();
+    void disablePrimaryPcmRouteLocked();
+    void disableHifiRouteLocked();
     void disableOutputRouteLocked();
     void disableInputRouteLocked();
     bool enableSpeakerDspLocked();
@@ -245,7 +262,8 @@ class M86AudioRouter {
     std::unique_ptr<MixerBackend> mMixer;
     std::unique_ptr<PropertyStore> mProps;
     bool mBootSeqApplied = false;
-    OutputRoute mActiveOutput = OutputRoute::NONE;
+    OutputRoute mActivePrimaryPcmRoute = OutputRoute::NONE;
+    bool mHifiRouteActive = false;
     InputRoute mActiveInput = InputRoute::NONE;
 
     int mLastRawImpedanceOhms = 0;
@@ -257,8 +275,7 @@ class M86AudioRouter {
     std::atomic<bool> mHifiEnabled{false};
     std::atomic<HifiGainMode> mHifiGainMode{HifiGainMode::AUTO};
     std::atomic<HifiFilterMode> mHifiFilterMode{HifiFilterMode::CUSTOM};
-    std::atomic<bool> mPrimaryHifiActive{false};
-    std::atomic<bool> mDirectHifiActive{false};
+    std::atomic<uint32_t> mHifiActiveMask{0};
 };
 
 }  // namespace aidl::android::hardware::audio::core::m86
