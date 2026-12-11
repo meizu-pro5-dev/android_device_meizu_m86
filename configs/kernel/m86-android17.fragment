@@ -298,6 +298,33 @@ CONFIG_IIO_BUFFER=y
 CONFIG_IIO_KFIFO_BUF=y
 CONFIG_IIO_TRIGGER=y
 
+# ------------------------------------------------------------------------------
+# 10. Phase 2.5A K18: modular WM8998/Arizona audio + Bluetooth (TWRP headroom)
+# ------------------------------------------------------------------------------
+# Neither is used by TWRP or first-stage init; Android loads them from
+# /vendor/lib/modules via vendor_modprobe in early-init (before audioserver and
+# the Bluetooth HAL). In 6.6 Arizona jack detection (ex extcon-arizona) lives in
+# snd-soc-arizona.ko (arizona-jack.o). Hidden symbols follow their selectors:
+# MFD_ARIZONA <- MFD_ARIZONA_I2C, SND_SOC_WM8998/SND_SAMSUNG_I2S <- machine,
+# SND_SOC_ARIZONA <- SND_SOC_WM8998, BT_BCM <- BT_HCIUART_BCM. ES9018K2M is built
+# with the machine driver (sound/soc/codecs/Makefile).
+CONFIG_MFD_ARIZONA_I2C=m
+CONFIG_MFD_ARIZONA=m
+CONFIG_REGULATOR_ARIZONA_LDO1=m
+CONFIG_REGULATOR_ARIZONA_MICSUPP=m
+CONFIG_SND_SOC_ARIZONA=m
+CONFIG_SND_SOC_WM8998=m
+CONFIG_SND_SOC_ES705=m
+CONFIG_SND_SOC_TFA989X=m
+CONFIG_SND_SOC_SAMSUNG_M86_WM8998=m
+
+CONFIG_BT=m
+CONFIG_BT_RFCOMM=m
+CONFIG_BT_BNEP=m
+CONFIG_BT_HIDP=m
+CONFIG_BT_HCIUART=m
+CONFIG_BT_BCM=m
+
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
 # uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.
 CONFIG_DEBUG_INFO_NONE=y

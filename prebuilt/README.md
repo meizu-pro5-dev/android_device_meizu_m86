@@ -13,33 +13,49 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 - **Kernel release:** `6.6.144-m86-a17+`
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `--fix-cortex-a53-843419`)
-- **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `47,576` B (`46.5 KiB`, `100,509` packed relocations), `.rela.dyn` = `120` B (`0.1 KiB`) — down from `2,910,696` B (`2.78 MiB`) under GCC 9.4 / `ld.bfd` 2.34
-- **Kernel branch / base commit:** `android17-m86` @ `6a8f825f7` + uncommitted Wi-Fi regulatory tree (`brcmfmac/cfg80211.c`: shared ISO3166 rev-0 `ccode` fallback for both missing `brcm,ccode-map` and unlisted ISO codes, dropped private `"99"` `REGULATORY_CUSTOM_REG` regdomain so `wiphy->regd` stays NULL and follows the signed `regulatory.db`; `exynos7420-m86.dts` `wifi@0,0` `brcm,ccode-map` with 18 BCM4345 FW `7.45.71.r8` non-zero country revisions)
-- **Vermagic (all 37 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
+- **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `32,496` B (`31.7 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
+- **Kernel branch / base commit:** `android17-m86` @ `3eaf41a1c` + uncommitted Phase 2.5A tree:
+  - `drivers/thermal/samsung/exynos_tmu.c`: `gpu-thermal` (TMU bank 2) reports the hottest cached powered-bank sample (then last G3D sample, then 25 °C idle floor) instead of `-EAGAIN` while `pd-g3d` is power-gated; live G3D reading whenever the GPU is powered.
+  - `exynos7420-m86.dts`: `/chosen` drops `stdout-path`, `earlycon=` and `console=ttySAC0`; unwired UART2 `serial_2` disabled so no tty-backed console is default-enabled; `m86-initrd.c` strips firmware `earlycon*` / `console=ttySAC*` from older boot/recovery headers (`ramoops@f9480000` `console-ramoops-0` unchanged; BT `serial_4`/`ttySAC4` unchanged).
+  - K18: WM8998/Arizona audio (incl. ES705, TFA989X, ES9018K2M, m86 machine) and Bluetooth (`bluetooth`, `hci_uart`+BCM, `btbcm`, RFCOMM/BNEP/HIDP) moved from built-in to `=m`.
+- **K18 Image savings:** `18,089,992` → `16,496,648` B (`-1,593,344` B / `-1.52` MiB); TWRP 12.1 estimate (12.35 MiB LZMA ramdisk budget) headroom `2,514,527` B (2.40 MiB) → `4,107,871` B (3.92 MiB) before 32 MiB.
+- **Vermagic (all 56 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `18,089,992` | `825096e14a15a673e0bf33d62a8f6edb92b7c10689041a508811d59bf853542d` |
-| `exynos7420-m86.dtb` | `76,255` | `366b3e5b752b09928eca6c0028595dae9d243b3ff6c41ef2e6fc0356b4a84568` |
+| `Image` | `16,496,648` | `211d3621695e9b4f70ce890623ea16f1ced01571a889cfe7984142a6365cd074` |
+| `exynos7420-m86.dtb` | `76,159` | `027f4b4cff56074d7a4eeaf905e333884ea5d74a24bf04cb2230af7fa34508ff` |
 
-- **Modules (`modules/*.ko`):** `37` active modules from `out-kernel/modules.order` (`3,365,344` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `020a6348a543b0fb05bbdf3887454a62c80f92c4e1569319490ad140653758e1`
+- **Modules (`modules/*.ko`):** `56` active modules from `out-kernel/modules.order` (`6,150,408` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `ba3bf93477afedf8fc1c59ba1ae1f7616667951a1e1c5917d9a3b0e93d5792d2`
 
 ### Staged Module Checksums (sorted)
 
 | Module | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
+| `arizona-i2c.ko` | `10,624` | `7ea525b8faf48e97efe617c4d11680c74e2f467cbe3dbfb8dc7c4b24b1611e92` |
+| `arizona-ldo1.ko` | `13,984` | `1e03d32f69a8513c1263d9792dfa96617dc3d7733179dca2bd366307539793d0` |
+| `arizona-micsupp.ko` | `13,616` | `c62568d2529de161146c6fc7109068eb5f3d1ee3708baf15d0c2558638f53ed3` |
+| `arizona.ko` | `54,232` | `e65c0c7e931a2cdf8590d59ce9fd9acf02c95e4cf46f2d893a34694c923c5de8` |
+| `bluetooth.ko` | `657,168` | `956d0691c2b856143054e41af9cedc73aca5d16c4cf2290064865a8ebbc353be` |
+| `bnep.ko` | `28,880` | `6a9fc98df01cabd028d95821aa9bb9f4e35b6987a387710398f82c36bd854679` |
 | `brcmfmac-bca.ko` | `5,640` | `a45f979a8c26340baa30922d872991bfba67fbb5b13656e6a6055725b583872b` |
 | `brcmfmac-cyw.ko` | `6,824` | `33d9b0a0253ecb9a00c52f3be60d4bb34f8d1aee723edf6dfec3e1bb7eb0ef45` |
 | `brcmfmac-wcc.ko` | `5,840` | `e2c8a9c707ebede7505585f9dc5b0557cf031e770a08a3e4395544038a77b27e` |
 | `brcmfmac.ko` | `338,264` | `e1d32af96ba32f50e7d13e763ee918c88a43b7755eb1aea918b4de5b3730aec6` |
 | `brcmutil.ko` | `16,664` | `499e92d71271087b7b8ea05b3dc71a6280917c8838a121ced2b8c245dddc00d3` |
+| `btbcm.ko` | `21,848` | `c00bdaee7a2ba8f1a354ab735e31648f7ecdd29a51fe454becdc641e4a77956c` |
 | `cfg80211.ko` | `1,354,360` | `c7f3d32dec9421968bace5f25851357f6466fb2b2c32ee54d9910a88c4bf0428` |
 | `chacha-neon.ko` | `17,024` | `fc0761c9b5d557d6908dedcecc6951335dd701c70d010ac8f9b387c6997c0df4` |
+| `cmac.ko` | `9,392` | `d55b55308ab4a42baa428c998221e43a21bc9ccf72d6003feab9c8fb9480cb10` |
 | `dns_resolver.ko` | `17,640` | `a3260c8acbc12c2938e0b07d6e02d3ab7e96952eabd63525c1bc405aa56e5ac1` |
+| `ecc.ko` | `33,192` | `7f5f2426e4145b0b700f37bc2c425c83ed101460d09355a27fdddaa8cda2e6cb` |
+| `ecdh_generic.ko` | `11,728` | `a2dfa510dfcf9f38b705d65ab42c3f033b29abe93aee76a59492ccbca1732170` |
 | `exynos-mipi-lli-mphy.ko` | `16,656` | `b73a3a75dea6b06c16388de2c03b009c5738f067a6f3d7a05da781a6e519864c` |
 | `fimc-bns.ko` | `26,920` | `2d05b52797631fa7a8414d64bf34de86c460480fc3d568b8bcce1f7e56562f0f` |
+| `hci_uart.ko` | `54,128` | `32ab1ff978e1bb51450b157209522fe3563ec3ccaa52979bd020c36a1565043a` |
+| `hidp.ko` | `32,720` | `5f7f80dfa8f018b5565eda0b5799491ecc5c6735fe8dc0c27f2b8287700aa1ad` |
 | `imx-mipi-csis.ko` | `28,984` | `18a035b9f758093eb00b7fe8161baa73fd21a9905ae9c86d7aa05f2cb289c22e` |
 | `imx230.ko` | `38,568` | `802717aa2bc81dbb33973ceef965a559f0dc25081b94b165405f32ecf1fb0a3c` |
 | `ip6_udp_tunnel.ko` | `7,776` | `31004b8da824ae73a81ef91a1e5dd42efd08f889582c44772e8b40d1e446dade` |
@@ -52,10 +68,17 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `modem_spi_boot.ko` | `14,840` | `5cd541c4ad99e1968b280d98aeab17a2e7b5145342cf0a770383b217424b25cf` |
 | `ov5670.ko` | `31,816` | `9a2825d11be3bf0ae753094a4bc852ce2cf7eec204b4320ea998e52f7d136cfc` |
 | `poly1305-neon.ko` | `14,160` | `bc64c7ae0b900e1b07bc0e5ff63077891ed2cb0aeca51006f7d5d3e1377d4e82` |
+| `rfcomm.ko` | `70,552` | `23344081a37b02b1d7f96175cbecb574c895e570a491348523e5f124bbf19154` |
 | `s5p-mfc.ko` | `215,640` | `0ab5855e7d10aba690bbad11ae26df082c55709cc54a432ac6c45e04d438a555` |
 | `snd-seq-midi-event.ko` | `12,400` | `65f0d059c0658dd98f8663822a95c3102ab54cbb241f036eb25ae8ef0b0d7486` |
 | `snd-seq-midi.ko` | `15,272` | `5781c92548b73fe74f1782c76d8960a02ab2d48220b2abf105805db7406334e7` |
 | `snd-seq.ko` | `107,024` | `57e92830398c6562a8a4157215c9d5c7f67630e428b3357047717e3227061870` |
+| `snd-soc-arizona.ko` | `89,768` | `be1cba7f4c89b19e0ee3ef76dcd2178e11b362c0fa9cb3bb32abba13b0fa525a` |
+| `snd-soc-es705.ko` | `26,048` | `7cfa11b1ebab43dc69f13105bb160d1f54d7bc76470fc418eb2e8ec5a1069228` |
+| `snd-soc-es9018k2m.ko` | `31,304` | `86c1ff5aa2bf27cad40c86a3062a8d82d584a5c8764ae8594d9822b87b6322fb` |
+| `snd-soc-m86-wm8998.ko` | `25,168` | `e5594e8a1a324f0eeb2e329d89f41f915c82c360192c23748041c08e4d3ad2ff` |
+| `snd-soc-tfa989x.ko` | `18,704` | `144e3b3ca598c34a5535848259ee68464c166ee9cb463361656a14beac5e7435` |
+| `snd-soc-wm8998.ko` | `1,582,008` | `eee14d7ca8f978c8f3c44274ac1515f855403a650af799f2dc3d9d33f8d322d3` |
 | `udp_tunnel.ko` | `26,368` | `e35c15d8d1478bb0023f8b9b179a68ea451c25f76762326b6021a03f38c32d31` |
 | `v4l2-async.ko` | `22,064` | `dc99dea61d24be5f3bedf820c779849c505ed6a8f93e38609d3807d5f4cd7e78` |
 | `v4l2-cci.ko` | `7,848` | `9616b306ddbf9acafb905445248052dc9e3d9a3b5d6f9a87866e64dea686dea3` |

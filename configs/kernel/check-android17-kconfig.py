@@ -25,7 +25,9 @@ DPM_WATCHDOG USB_DWC3 USB_DWC3_EXYNOS PHY_EXYNOS5_USBDRD USB_OTG USB_UAS
 CONFIGFS_FS USB_CONFIGFS USB_CONFIGFS_F_FS ANDROID_USB_CONFIGFS_UEVENT
 USB_CONFIGFS_RNDIS USB_CONFIGFS_NCM USB_CONFIGFS_ACM USB_CONFIGFS_ECM ANDROID_USB_CONFIGFS_F_ACC
 SND_HRTIMER SND_USB SND_USB_AUDIO
-BT BT_HCIUART BT_HCIUART_SERDEV BT_HCIUART_BCM INPUT_UINPUT UHID HIDRAW
+BT_BREDR BT_LE BT_RFCOMM_TTY BT_HCIUART_SERDEV BT_HCIUART_H4 BT_HCIUART_BCM
+SERIAL_DEV_BUS SERIAL_DEV_CTRL_TTYPORT MFD_WM8998 SND_SOC SND_SOC_SAMSUNG SND_SAMSUNG_I2S
+INPUT_UINPUT UHID HIDRAW
 IIO IIO_BUFFER IIO_KFIFO_BUF IIO_TRIGGER ISL29125 PA12203001 VL6180 M86_CWMCU
 NFC_PN544_M86 TYPEC TYPEC_TCPM TYPEC_FUSB302 CHARGER_BQ25890 M86_BQ27532 BRCMFMAC_PCIE
 CFG80211_REQUIRE_SIGNED_REGDB CFG80211_USE_KERNEL_REGDB_KEYS
@@ -50,6 +52,15 @@ NETFILTER_XT_MATCH_OWNER NETFILTER_XT_MATCH_QUOTA2 NETFILTER_XT_TARGET_SECMARK
 XFRM_USER XFRM_INTERFACE INET_ESP INET6_ESP TUN VETH BRIDGE
 """.split()
 
+# Phase 2.5A K18: Wi-Fi, WM8998/Arizona audio and Bluetooth stacks are loaded
+# from /vendor/lib/modules (keeps uncompressed Image lean for TWRP 12.1).
+required_m = """
+CFG80211 BRCMFMAC BRCMUTIL
+MFD_ARIZONA MFD_ARIZONA_I2C REGULATOR_ARIZONA_LDO1 REGULATOR_ARIZONA_MICSUPP
+SND_SOC_ARIZONA SND_SOC_WM8998 SND_SOC_ES705 SND_SOC_TFA989X SND_SOC_SAMSUNG_M86_WM8998
+BT BT_BCM BT_HCIUART BT_RFCOMM BT_BNEP BT_HIDP
+""".split()
+
 required_n = """
 SECURITY_APPARMOR SQUASHFS VT DRM_FBDEV_EMULATION RT_GROUP_SCHED KEXEC DRM_EXYNOS_FIMD
 NFC NFC_NCI NFC_NXP_NCI NFC_NXP_NCI_I2C
@@ -69,6 +80,10 @@ for k in required_y:
     if values.get('CONFIG_' + k) != 'y':
         errors.append(f"CONFIG_{k} expected=y got={values.get('CONFIG_' + k, 'n')}")
 
+for k in required_m:
+    if values.get('CONFIG_' + k) != 'm':
+        errors.append(f"CONFIG_{k} expected=m got={values.get('CONFIG_' + k, 'n')}")
+
 for k in required_n:
     if values.get('CONFIG_' + k) in ('y', 'm'):
         errors.append(f"CONFIG_{k} expected=n got={values.get('CONFIG_' + k)}")
@@ -85,13 +100,11 @@ lsm = values.get('CONFIG_LSM', '')
 if 'selinux' not in lsm or 'apparmor' in lsm:
     errors.append(f"CONFIG_LSM invalid for Android: {lsm}")
 
-if values.get('CONFIG_CFG80211') != 'm':
-    errors.append(f"CONFIG_CFG80211 expected=m got={values.get('CONFIG_CFG80211', '<unset>')}")
-
 if values.get('CONFIG_USB_DWC3_GADGET') != 'y' and values.get('CONFIG_USB_DWC3_DUAL_ROLE') != 'y':
     errors.append("USB_DWC3_GADGET or USB_DWC3_DUAL_ROLE must be =y")
 
 if errors:
     raise SystemExit("Android 17 Kconfig verification FAILED:\n  " + "\n  ".join(errors))
 
-print(f"OK: All {len(required_y)} built-in Android 17 + PRO 5 requirements and {len(required_n)} exclusions verified (LSM={lsm}).")
+print(f"OK: All {len(required_y)} built-in Android 17 + PRO 5 requirements, {len(required_m)} modular "
+      f"(=m) drivers and {len(required_n)} exclusions verified (LSM={lsm}).")
