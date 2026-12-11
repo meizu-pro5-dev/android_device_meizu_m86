@@ -13,22 +13,26 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 - **Kernel release:** `6.6.144-m86-a17+`
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `--fix-cortex-a53-843419`)
-- **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `32,496` B (`31.7 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / base commit:** `android17-m86` @ `3eaf41a1c` + uncommitted Phase 2.5A tree:
-  - `drivers/thermal/samsung/exynos_tmu.c`: `gpu-thermal` (TMU bank 2) reports the hottest cached powered-bank sample (then last G3D sample, then 25 °C idle floor) instead of `-EAGAIN` while `pd-g3d` is power-gated; live G3D reading whenever the GPU is powered.
-  - `exynos7420-m86.dts`: `/chosen` drops `stdout-path`, `earlycon=` and `console=ttySAC0`; unwired UART2 `serial_2` disabled so no tty-backed console is default-enabled; `m86-initrd.c` strips firmware `earlycon*` / `console=ttySAC*` from older boot/recovery headers (`ramoops@f9480000` `console-ramoops-0` unchanged; BT `serial_4`/`ttySAC4` unchanged).
-  - K18: WM8998/Arizona audio (incl. ES705, TFA989X, ES9018K2M, m86 machine) and Bluetooth (`bluetooth`, `hci_uart`+BCM, `btbcm`, RFCOMM/BNEP/HIDP) moved from built-in to `=m`.
-- **K18 Image savings:** `18,089,992` → `16,496,648` B (`-1,593,344` B / `-1.52` MiB); TWRP 12.1 estimate (12.35 MiB LZMA ramdisk budget) headroom `2,514,527` B (2.40 MiB) → `4,107,871` B (3.92 MiB) before 32 MiB.
+- **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `32,712` B (`31.9 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
+- **Kernel branch / base commit:** `android17-m86` @ `18ac8960f` + uncommitted Phase 2.5B tree:
+  - `drivers/input/touchscreen/st_fts.c` + `exynos7420-m86.dts`: drop `regulator-always-on` on `m86_touch_3v3` (LDO21) and `m86_touch_1v8` (LDO23); switch to explicit balanced regulator control, clean power-off on display blank/suspend and stay off over system resume when `dt2w_enable=0`, ESD power-cycle recovery (100 ms discharge) on warm-reboot probe timeout, gesture sleep-out timeout, `0x0f/0x0a` error event, or consecutive FIFO I2C faults; preserve `dt2w_enable=1` rails + wake IRQ in gesture mode (`0xad`) across blank and suspend.
+  - `arch/arm64/boot/dts/exynos/exynos7.dtsi` + `m86-android17.fragment` + `check-android17-kconfig.py`: add single `pmu-a53` (SPI 32–35, `cpu_apollo0..3`) and `pmu-a57` (SPI 56–59, `cpu_atlas0..3`) nodes and enable `CONFIG_ARM_PMU=y` (`CONFIG_HW_PERF_EVENTS=y`, `CONFIG_ARM_PMUV3=y`).
+  - `drivers/media/platform/nxp/imx-mipi-csis.c`: poll `MIPI_CSIS_CMN_CTRL_RESET` clear (`read_poll_timeout_atomic`, 10 us / 100 us) on Exynos 7420 CSIS v3.4 and propagate timeout errors through `mipi_csis_start_stream()` / `mipi_csis_s_stream()`.
+  - `drivers/char/hw_random/exynos-trng.c`: align SMC retry count (`1000`) and transient `HWRNG_RET_TEST_ERROR` (`-EAGAIN` / single startup re-run) with vendor `exyswd-rng` (live `prng_seeder` race closed in `init.m86.rc` `early-init`).
+  - `drivers/power/supply/bq27532_battery.c`: retry transient `-ENXIO`/`-EAGAIN`/`-ETIMEDOUT` I2C NACKs up to 3 attempts (10–15 ms spacing, never retrying `-ESHUTDOWN` or suspended state).
+  - `drivers/iio/imu/cwmcu.c`: demote benign post-reset STM32 FW 3.0 absent-BOM I2C probe NACKs (`buf[0] == 0xf1` within 1 s post-reset window) to `dev_dbg`, preserving `dev_warn_ratelimited` for all runtime and non-BOM MCU errors.
+  - `arch/arm64/boot/dts/exynos/exynos7420-m86.dts` (`audio_codec_wm8998`): add `wlf,gpio-defaults` (5× `ARIZONA_GP_DEFAULT`, preserving chip defaults while eliminating `Failed to parse GPIO defaults: -22`), drop deprecated duplicate `wlf,reset`, and rename `wlf,ldoena` → `wlf,ldoena-gpios`.
+- **Image & TWRP headroom:** `Image` `16,568,328` B (`15.80 MiB`, `+71,680` B vs Phase 2.5A for `ARM_PMU`/`ARM_PMUV3` + `st_fts` ESD); BOOT headroom `8,593,400` B (`8.20 MiB`); TWRP 12.1 estimate (`12.35 MiB` LZMA ramdisk budget) `29,518,241` B (`28.15 MiB`) → `4,036,191` B (`3.85 MiB`) before `32 MiB`.
 - **Vermagic (all 56 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `16,496,648` | `211d3621695e9b4f70ce890623ea16f1ced01571a889cfe7984142a6365cd074` |
-| `exynos7420-m86.dtb` | `76,159` | `027f4b4cff56074d7a4eeaf905e333884ea5d74a24bf04cb2230af7fa34508ff` |
+| `Image` | `16,568,328` | `f1f42a78ebfe020ca091a9a0af8bc8aceca1ba6cb693c482a47128b19377771e` |
+| `exynos7420-m86.dtb` | `76,448` | `c7425369586b5c4c81d7075ff04894fcc1e863aa6896f7451209c5171179499d` |
 
-- **Modules (`modules/*.ko`):** `56` active modules from `out-kernel/modules.order` (`6,150,408` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `ba3bf93477afedf8fc1c59ba1ae1f7616667951a1e1c5917d9a3b0e93d5792d2`
+- **Modules (`modules/*.ko`):** `56` active modules from `out-kernel/modules.order` (`6,151,120` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `98c1947f8e7438b0b9aa7786be444ff156db666c0c4c8347957234f85e4c40cd`
 
 ### Staged Module Checksums (sorted)
 
@@ -56,7 +60,7 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `fimc-bns.ko` | `26,920` | `2d05b52797631fa7a8414d64bf34de86c460480fc3d568b8bcce1f7e56562f0f` |
 | `hci_uart.ko` | `54,128` | `32ab1ff978e1bb51450b157209522fe3563ec3ccaa52979bd020c36a1565043a` |
 | `hidp.ko` | `32,720` | `5f7f80dfa8f018b5565eda0b5799491ecc5c6735fe8dc0c27f2b8287700aa1ad` |
-| `imx-mipi-csis.ko` | `28,984` | `18a035b9f758093eb00b7fe8161baa73fd21a9905ae9c86d7aa05f2cb289c22e` |
+| `imx-mipi-csis.ko` | `29,696` | `9a5a31f89efa00491dcba931a9bbafdc680c16cbb845ee9578cbcd3a0d06672f` |
 | `imx230.ko` | `38,568` | `802717aa2bc81dbb33973ceef965a559f0dc25081b94b165405f32ecf1fb0a3c` |
 | `ip6_udp_tunnel.ko` | `7,776` | `31004b8da824ae73a81ef91a1e5dd42efd08f889582c44772e8b40d1e446dade` |
 | `libchacha20poly1305.ko` | `13,112` | `e4f511842c8a708a59ab7c44a646e22090e3e323ed449df9a88916e6d28c3abe` |
