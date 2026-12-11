@@ -19,6 +19,22 @@ genfscon sysfs /devices/platform/soc@0/14e00000.i2c/i2c-6/6-006b/power_supply/m8
 genfscon sysfs /devices/platform/soc@0/136a0000.i2c/i2c-11/11-006b/power_supply/m86-charger-main      u:object_r:sysfs_batteryinfo:s0
 genfscon sysfs /devices/platform/soc@0/14e20000.i2c/i2c-8/8-0022/power_supply/tcpm-source-psy-8-0022  u:object_r:sysfs_batteryinfo:s0
 
+# Hardware wakeup sources for system_suspend (prefix-matched; power_supply wakeupN dirs live directly under the psy node)
+genfscon sysfs /devices/platform/soc@0/14e00000.i2c/i2c-6/6-0055/power_supply/m86-bq27532/wakeup            u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/14e00000.i2c/i2c-6/6-006b/power_supply/m86-charger-aux/wakeup        u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/136a0000.i2c/i2c-11/11-006b/power_supply/m86-charger-main/wakeup     u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/14e20000.i2c/i2c-8/8-0022/power_supply/tcpm-source-psy-8-0022/wakeup u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/13670000.i2c/i2c-5/5-0066/wakeup                                     u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/13670000.i2c/i2c-5/5-0066/s2mps15-rtc/wakeup                         u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/10590000.rtc/wakeup                                                  u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/10590000.rtc/rtc/rtc1/alarmtimer.0.auto/wakeup                       u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/15660000.pcie/pci0000:00/0000:00:00.0/0000:01:00.0/wakeup            u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/13660000.i2c/i2c-18/18-0049/wakeup                                   u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/13680000.i2c/i2c-20/20-0028/wakeup                                   u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/11460000.serial/serial0/serial0-0/wakeup                             u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/fpc1155-mback/wakeup                                                       u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/gpio-keys/wakeup                                                           u:object_r:sysfs_wakeup:s0
+
 # USB DWC3 wakeup source & FUSB302 Type-C port0/partner
 genfscon sysfs /devices/platform/soc@0/soc@0:usb@15400000/15400000.usb/wakeup                u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/14e20000.i2c/i2c-8/8-0022/typec                       u:object_r:sysfs_typec:s0

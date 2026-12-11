@@ -5,19 +5,21 @@
 # Pixel Thermal AIDL HAL (android.hardware.thermal-service.pixel)
 #
 
-# Read thermal zones & cooling devices under /sys/devices/virtual/thermal and /dev/thermal
+# Read thermal zones and write cooling device cur_state under /sys/devices/virtual/thermal and /dev/thermal
 allow hal_thermal_default sysfs_thermal:dir r_dir_perms;
-allow hal_thermal_default sysfs_thermal:file r_file_perms;
+allow hal_thermal_default sysfs_thermal:file rw_file_perms;
 allow hal_thermal_default sysfs_thermal:lnk_file r_file_perms;
 allow hal_thermal_default thermal_link_device:dir r_dir_perms;
 allow hal_thermal_default thermal_link_device:lnk_file r_file_perms;
 
 # initializeTrip() attempts O_WRONLY|O_CREAT writes to trip_point_0_{temp,hyst}
 # before TripPointIgnorable ignores the failure on PRO 5's read-only TMU trips
-# and trip-less power_supply zones; silence expected denials while keeping
-# sysfs_thermal strictly read-only.
-dontaudit hal_thermal_default sysfs_thermal:file { write create };
+# and trip-less power_supply zones; silence expected create/dir-write denials.
+dontaudit hal_thermal_default sysfs_thermal:file create;
 dontaudit hal_thermal_default sysfs_thermal:dir { write add_name };
+
+# Silence /sys/class/powercap scan (not present on Exynos 7420)
+dontaudit hal_thermal_default sysfs:dir r_dir_perms;
 
 # /acct / cgroup task metadata
 allow hal_thermal_default cgroup:file getattr;

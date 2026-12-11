@@ -3,8 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 # drm_hwcomposer HWC3 setDisplayBrightness -> /sys/class/backlight/m86-panel/*
-#
-
 allow hal_graphics_composer_default sysfs_m86_light:dir r_dir_perms;
 allow hal_graphics_composer_default sysfs_m86_light:file rw_file_perms;
 allow hal_graphics_composer_default sysfs_m86_light:lnk_file r_file_perms;
+
+# DRM/KMS hotplug uevent monitoring and minigbm allocator buffer import
+allow hal_graphics_composer_default self:netlink_kobject_uevent_socket { create bind read setopt };
+hal_client_domain(hal_graphics_composer_default, hal_graphics_allocator)

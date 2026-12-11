@@ -10,6 +10,7 @@
 set_prop(vendor_init, vendor_powerhal_prop)
 set_prop(vendor_init, vendor_thermal_prop)
 set_prop(vendor_init, vendor_m86_panel_prop)
+get_prop(vendor_init, vendor_m86_serial_prop)
 
 # cpufreq, cpuidle, devfreq, cgroup, and scheduler sysctl tuning in init.m86.power.rc
 allow vendor_init sysfs_devices_system_cpu:file { rw_file_perms setattr };
