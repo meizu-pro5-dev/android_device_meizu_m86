@@ -24,6 +24,12 @@ on early-init
     # ZRAM VM tuning
     write /proc/sys/vm/page-cluster 0
 
+    # Wait for ueventd coldboot to pass /sys/class (which creates /dev/hw_random)
+    # and reach /sys/block (by-name/userdata) before /system/etc/init/prng_seeder.rc
+    # starts prng_seeder in early-init. Avoid waiting directly on /dev/hw_random
+    # because AOSP sepolicy neverallows init/vendor_init access to hw_random_device.
+    wait /dev/block/platform/soc@0/15570000.ufs/by-name/userdata 5
+
 on init
     # Prevent RT wakeups from forcing schedutil to max OPP on Cortex-A57
     write /proc/sys/kernel/sched_util_clamp_min_rt_default 0
@@ -124,13 +130,6 @@ on property:sys.boot_completed=1
     swapon_all /vendor/etc/fstab.m86
     # Reinitialize lmkd after boot completes
     setprop lmkd.reinit 1
-
-# ST FTS touchscreen Double-Tap-to-Wake (KEY_WAKEUP) bridged from M86Parts (platform_app)
-on property:persist.vendor.m86.panel.dt2w=0
-    write /sys/devices/platform/soc@0/13660000.i2c/i2c-18/18-0049/dt2w_enable 0
-
-on property:persist.vendor.m86.panel.dt2w=1
-    write /sys/devices/platform/soc@0/13660000.i2c/i2c-18/18-0049/dt2w_enable 1
 
 # Unified native identity helper (reads private slots 0/1/2: serial, Wi-Fi MAC, BT BDADDR)
 service m86_identity_serial /vendor/bin/m86-identity serial

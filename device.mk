@@ -137,6 +137,10 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     android.hardware.vibrator-service.m86
 
+# Lineage Touch AIDL HAL (IKeyDisabler over FPC1155 mBack capacitive Back key)
+PRODUCT_PACKAGES += \
+    vendor.lineage.touch-service.m86
+
 # KeyMint & Gatekeeper (Phase 1 software / non-TEE, pure AIDL)
 PRODUCT_PACKAGES += \
     android.hardware.security.keymint-service.nonsecure \

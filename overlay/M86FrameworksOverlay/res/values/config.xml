@@ -90,6 +90,10 @@
     <!-- Hall sensor (SW_LID in gpio-keys) -->
     <bool name="config_lidControlsSleep">true</bool>
 
+    <!-- ST FTS touchscreen Double-Tap-to-Wake (Settings -> Display -> Tap to wake,
+         bridged by PowerManagerService -> IPower::setMode(DOUBLE_TAP_TO_WAKE) -> powerhint.json) -->
+    <bool name="config_supportDoubleTapWake">true</bool>
+
     <!-- Battery thermal safety shutdown (60.0 C) -->
     <integer name="config_shutdownBatteryTemperature">600</integer>
 

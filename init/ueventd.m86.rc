@@ -43,6 +43,10 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 # Thermal cooling device cur_state for Pixel Thermal HAL BindedCdevInfo throttling
 /sys/devices/virtual/thermal/cooling_device*                  cur_state 0664   system     system
 
+# Touchscreen DT2W (ST FTS on hsi2c_2 -> Power HAL) & mBack key disabler (FPC1155 -> Lineage Touch HAL)
+/sys/devices/platform/soc@0/13660000.i2c/i2c-*/*-0049         dt2w_enable        0664   system     system
+/sys/devices/platform/fpc1155-mback                           mback_input_enable 0664   system     system
+
 # V4L2 (s5p-mfc v9 & FIMC-BNS camera)
 /dev/video*                                                   0660   mediacodec camera
 /dev/media*                                                   0660   camera     camera

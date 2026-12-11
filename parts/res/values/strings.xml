@@ -55,11 +55,4 @@
     <string name="hifi_tile_subtitle_active_high">Active · High</string>
     <string name="hifi_tile_subtitle_active_clamped">Active · Low (Clamped)</string>
     <string name="hifi_tile_subtitle_active_lineout">Active · Line Out</string>
-
-    <string name="display_settings_title">Touch Gestures</string>
-    <string name="display_settings_summary">Double-tap screen to wake</string>
-
-    <string name="display_dt2w_title">Double-tap to wake</string>
-    <string name="display_dt2w_summary_off">Off (touchscreen sleeps when screen is off)</string>
-    <string name="display_dt2w_summary_on">On (double-tap screen to wake; slightly higher standby power)</string>
 </resources>

@@ -55,11 +55,4 @@
     <string name="hifi_tile_subtitle_active_high">已激活 · 高增益</string>
     <string name="hifi_tile_subtitle_active_clamped">已激活 · 低增益（限幅）</string>
     <string name="hifi_tile_subtitle_active_lineout">已激活 · 线路输出</string>
-
-    <string name="display_settings_title">触控手势</string>
-    <string name="display_settings_summary">熄屏双击唤醒屏幕</string>
-
-    <string name="display_dt2w_title">双击亮屏</string>
-    <string name="display_dt2w_summary_off">已关闭（熄屏后触控完全休眠）</string>
-    <string name="display_dt2w_summary_on">已开启（熄屏双击屏幕唤醒，待机功耗略有增加）</string>
 </resources>
