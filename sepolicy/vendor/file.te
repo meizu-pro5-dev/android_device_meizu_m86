@@ -7,5 +7,6 @@ type nfc_vendor_data_file, file_type, data_file_type;
 type sysfs_devfreq, fs_type, sysfs_type, mlstrustedobject;
 type sysfs_m86_iio, fs_type, sysfs_type;
 type sysfs_m86_light, fs_type, sysfs_type, mlstrustedobject;
-type sysfs_m86_panel, fs_type, sysfs_type, mlstrustedobject;
+type sysfs_m86_panel, fs_type, sysfs_type;
+type sysfs_m86_touch, fs_type, sysfs_type;
 type vendor_firmware_file, vendor_file_type, file_type;

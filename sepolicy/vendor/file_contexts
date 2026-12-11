@@ -13,6 +13,7 @@
 /vendor/bin/hw/android\.hardware\.thermal-service\.pixel       u:object_r:hal_thermal_default_exec:s0
 /vendor/bin/hw/android\.hardware\.usb-service\.m86             u:object_r:hal_usb_default_exec:s0
 /vendor/bin/hw/android\.hardware\.vibrator-service\.m86        u:object_r:hal_vibrator_default_exec:s0
+/vendor/bin/hw/vendor\.lineage\.touch-service\.m86             u:object_r:hal_lineage_touch_default_exec:s0
 /vendor/bin/hw/android\.hardware\.graphics\.allocator-service\.minigbm  u:object_r:hal_graphics_allocator_default_exec:s0
 /vendor/bin/hw/android\.hardware\.composer\.hwc3-service\.drm           u:object_r:hal_graphics_composer_default_exec:s0
 /vendor/bin/hw/android\.hardware\.security\.keymint-service\.nonsecure  u:object_r:hal_keymint_default_exec:s0

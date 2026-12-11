@@ -25,8 +25,5 @@ vendor_internal_prop(vendor_nfc_prop)
 # PRO 5 IIO Sensors sub-HAL calibration override properties (persist.vendor.sensors.m86.*)
 vendor_internal_prop(vendor_m86_sensors_prop)
 
-# ST FTS DT2W property bridged from M86Parts (platform_app) to vendor_init
-vendor_public_prop(vendor_m86_panel_prop)
-
 # Wi-Fi firmware/driver version strings published by the Wi-Fi HAL
 vendor_internal_prop(vendor_m86_wifi_version_prop)

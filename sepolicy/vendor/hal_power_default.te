@@ -23,6 +23,9 @@ allow hal_power_default sysfs_devfreq:file rw_file_perms;
 # PM QoS CPU DMA latency (/dev/cpu_dma_latency)
 allow hal_power_default pm_qos_device:chr_file rw_file_perms;
 
+# ST FTS touchscreen Double-Tap-to-Wake (Mode::DOUBLE_TAP_TO_WAKE -> dt2w_enable)
+allow hal_power_default sysfs_m86_panel:file rw_file_perms;
+
 # Top-app utilization clamp (/dev/cpuctl/top-app/cpu.uclamp.min)
 allow hal_power_default cgroup:dir search;
 allow hal_power_default cgroup:file { getattr open read write };

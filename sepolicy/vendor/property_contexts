@@ -29,9 +29,6 @@ vendor.nfc.                        u:object_r:vendor_nfc_prop:s0
 # PRO 5 IIO Sensors sub-HAL calibration overrides
 persist.vendor.sensors.m86.        u:object_r:vendor_m86_sensors_prop:s0
 
-# ST FTS touchscreen Double-Tap-to-Wake control (M86Parts -> vendor_init)
-persist.vendor.m86.panel.dt2w      u:object_r:vendor_m86_panel_prop:s0 exact string
-
 # Wi-Fi firmware/driver version reported by the Wi-Fi HAL
 vendor.wlan.firmware.version      u:object_r:vendor_m86_wifi_version_prop:s0 exact string
 vendor.wlan.driver.version        u:object_r:vendor_m86_wifi_version_prop:s0 exact string

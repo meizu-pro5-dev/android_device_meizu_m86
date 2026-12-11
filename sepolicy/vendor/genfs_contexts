@@ -7,10 +7,11 @@
 genfscon sysfs /devices/platform/exynos-drm/uevent                                           u:object_r:sysfs_gpu:s0
 genfscon sysfs /devices/platform/soc@0/14ac0000.gpu/uevent                                   u:object_r:sysfs_gpu:s0
 
-# Panel backlight (m86-panel + /sys/class/backlight discovery), ST FTS DT2W, and LED (TI LP5562)
+# Panel backlight (m86-panel + /sys/class/backlight discovery), ST FTS DT2W, FPC1155 mBack, and LED (TI LP5562)
 genfscon sysfs /class/backlight                                                              u:object_r:sysfs_m86_light:s0
 genfscon sysfs /devices/platform/13900000.dsi/13900000.dsi.0/backlight/m86-panel             u:object_r:sysfs_m86_light:s0
 genfscon sysfs /devices/platform/soc@0/13660000.i2c/i2c-18/18-0049/dt2w_enable               u:object_r:sysfs_m86_panel:s0
+genfscon sysfs /devices/platform/fpc1155-mback/mback_input_enable                            u:object_r:sysfs_m86_touch:s0
 genfscon sysfs /devices/platform/i2c-lp5562/i2c-13/13-0030/leds/m86:white:breath             u:object_r:sysfs_m86_light:s0
 
 # Battery fuel gauge (TI BQ27532), dual BQ25892 chargers, and FUSB302 TCPM PD supply
