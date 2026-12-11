@@ -1,0 +1,9 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Keylayout for Meizu PRO 5 TEE Fingerprint HAL /dev/uinput mBack light-touch device
+# (android.hardware.biometrics.fingerprint-service.m86 emits KEY_BACK = 158)
+#
+
+key 158   BACK

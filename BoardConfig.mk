@@ -54,6 +54,7 @@ BOARD_VENDOR_KERNEL_MODULES := $(wildcard $(DEVICE_PATH)/prebuilt/modules/*.ko)
 # until their phases.
 BOARD_VENDOR_KERNEL_MODULES_LOAD := \
     mcDrvModule.ko \
+    m86-fp-secbuf.ko \
     arizona.ko \
     arizona-ldo1.ko \
     arizona-micsupp.ko \

@@ -327,11 +327,14 @@ CONFIG_BT_HCIUART=m
 CONFIG_BT_BCM=m
 
 # ------------------------------------------------------------------------------
-# 11. Phase 2D: Trustonic MobiCore (t-base 302A) TEE driver (=m, 0 B boot bloat)
+# 11. Phase 2D: Trustonic MobiCore (t-base 302A) TEE & FP secbuf (=m, 0 B boot bloat)
 # ------------------------------------------------------------------------------
 # Provides /dev/mobicore and /dev/mobicore-user for Flyme 8 mcDriverDaemon
-# (loaded from /vendor/lib/modules/mcDrvModule.ko via vendor_modprobe).
+# (loaded from /vendor/lib/modules/mcDrvModule.ko via vendor_modprobe), and
+# dedicated 8 MiB DMA-pool /dev/ion + /dev/s5p-smem shim (m86-fp-secbuf.ko) for
+# Flyme 8 FPC1150B TrustZone Secure SPI4 DMA.
 CONFIG_TRUSTONIC_MOBICORE=m
+CONFIG_M86_FP_SECBUF=m
 
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
 # uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.

@@ -6,7 +6,9 @@
 /*
  * Pure-AIDL Lineage Touch V1 HAL (IKeyDisabler) for Meizu PRO 5 (m86):
  * - Binds FPC1155 mBack capacitive Back key enablement to
- *   /sys/devices/platform/fpc1155-mback/mback_input_enable.
+ *   /sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0/mback_nav_enable
+ *   (read by android.hardware.biometrics.fingerprint-service.m86 before emitting
+ *   KEY_BACK via /dev/uinput "uinput-fpc").
  * - Polarity (verified against LineageParts ButtonSettings):
  *     IKeyDisabler::setEnabled(true)  -> keys DISABLED -> write "0"
  *     IKeyDisabler::setEnabled(false) -> keys ENABLED  -> write "1"
@@ -41,7 +43,7 @@ namespace touch {
 namespace {
 
 constexpr const char* kControlPath =
-        "/sys/devices/platform/fpc1155-mback/mback_input_enable";
+        "/sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0/mback_nav_enable";
 
 }  // namespace
 

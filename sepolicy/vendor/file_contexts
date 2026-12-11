@@ -19,6 +19,7 @@
 /vendor/bin/hw/android\.hardware\.composer\.hwc3-service\.drm           u:object_r:hal_graphics_composer_default_exec:s0
 /vendor/bin/hw/android\.hardware\.gatekeeper-service\.m86              u:object_r:hal_gatekeeper_default_exec:s0
 /vendor/bin/hw/android\.hardware\.security\.keymint-service\.m86        u:object_r:hal_keymint_default_exec:s0
+/vendor/bin/hw/android\.hardware\.biometrics\.fingerprint-service\.m86  u:object_r:hal_fingerprint_default_exec:s0
 
 # Vendor firmware (ES705, Wi-Fi, BT, MFC); /vendor/app/mcRegistry stays vendor_app_file
 # so system_server package-parsing scans /vendor/app cleanly without AVCs.
@@ -40,9 +41,11 @@
 /dev/dri                                                       u:object_r:gpu_device:s0
 /dev/dri/card[0-9]+                                            u:object_r:gpu_device:s0
 /dev/dri/renderD[0-9]+                                         u:object_r:gpu_device:s0
+/dev/ion                                                       u:object_r:m86_fp_secbuf_device:s0
 /dev/mobicore                                                  u:object_r:tee_device:s0
 /dev/mobicore-user                                             u:object_r:tee_device:s0
 /dev/rfkill                                                    u:object_r:m86_rfkill_device:s0
+/dev/s5p-smem                                                  u:object_r:m86_fp_secbuf_device:s0
 /dev/thermal(/.*)?                                             u:object_r:thermal_link_device:s0
 
 # Vendor persistent data (/data/vendor/gatekeeper is already labeled in AOSP vendor_file_contexts)

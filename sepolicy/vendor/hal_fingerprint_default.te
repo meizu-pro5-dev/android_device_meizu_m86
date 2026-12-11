@@ -1,0 +1,29 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Class 3 STRONG Fingerprint AIDL HAL (android.hardware.biometrics.fingerprint-service.m86)
+# Backs IFingerprint/default with TrustZone FPC1150B (0401.tlbin + 0702.tlbin Secure SPI4),
+# verifies resetLockout HAT via 07061000.tlbin, and emits mBack KEY_BACK via /dev/uinput.
+#
+
+# Trustonic MobiCore TEE (/dev/mobicore-user, mcDriverDaemon socket, 0401.tlbin in /vendor/app/mcRegistry)
+allow hal_fingerprint_default tee_device:chr_file rw_file_perms;
+allow hal_fingerprint_default tee:unix_stream_socket connectto;
+r_dir_file(hal_fingerprint_default, vendor_app_file)
+
+# Dedicated 8 MiB < 4 GiB DMA-pool shim (/dev/ion + /dev/s5p-smem) for 0702.tlbin Secure SPI4 DMA
+allow hal_fingerprint_default m86_fp_secbuf_device:chr_file rw_file_perms;
+
+# FPC1150B SPI4 IRQ/clock/wakeup/QoS sysfs, IKeyDisabler flag, and backlight screen-on state
+allow hal_fingerprint_default sysfs:dir r_dir_perms;
+allow hal_fingerprint_default sysfs_m86_fpc:dir r_dir_perms;
+allow hal_fingerprint_default sysfs_m86_fpc:lnk_file r_file_perms;
+allow hal_fingerprint_default sysfs_m86_fpc:file rw_file_perms;
+allow hal_fingerprint_default sysfs_m86_touch:file r_file_perms;
+allow hal_fingerprint_default sysfs_m86_light:dir r_dir_perms;
+allow hal_fingerprint_default sysfs_m86_light:lnk_file r_file_perms;
+allow hal_fingerprint_default sysfs_m86_light:file r_file_perms;
+
+# /dev/uinput ("uinput-fpc") for mBack KEY_BACK navigation
+allow hal_fingerprint_default uhid_device:chr_file rw_file_perms;

@@ -21,9 +21,11 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 # NFC (NXP PN547/PN65T raw NCI char device -> android.hardware.nfc-service.nxp)
 /dev/pn544                                                    0660   nfc        nfc
 
-# Trustonic MobiCore TEE (mcDrvModule -> mcDriverDaemon, Gatekeeper, KeyMint, Fingerprint HALs)
+# Trustonic MobiCore TEE & dedicated 8 MiB DMA-pool fingerprint secure buffer shim
 /dev/mobicore                                                 0600   system     system
 /dev/mobicore-user                                            0660   system     system
+/dev/ion                                                      0660   system     system
+/dev/s5p-smem                                                 0660   system     system
 
 # IIO sensor char devices (m86-cwmcu kfifo, pa12203001 threshold event fd)
 /dev/iio:device*                                              0660   system     system
@@ -47,9 +49,15 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 # Thermal cooling device cur_state for Pixel Thermal HAL BindedCdevInfo throttling
 /sys/devices/virtual/thermal/cooling_device*                  cur_state 0664   system     system
 
-# Touchscreen DT2W (ST FTS on hsi2c_2 -> Power HAL) & mBack key disabler (FPC1155 -> Lineage Touch HAL)
-/sys/devices/platform/soc@0/13660000.i2c/i2c-*/*-0049         dt2w_enable        0664   system     system
-/sys/devices/platform/fpc1155-mback                           mback_input_enable 0664   system     system
+# Touchscreen DT2W (ST FTS on hsi2c_2 -> Power HAL) & FPC1150B TEE Fingerprint / mBack (spi4.0)
+/sys/devices/platform/soc@0/13660000.i2c/i2c-*/*-0049                                   dt2w_enable        0664   system     system
+/sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0                         irq                0660   system     system
+/sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0                         clk_enable         0660   system     system
+/sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0                         wakeup_enable      0660   system     system
+/sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0                         lock_freq          0660   system     system
+/sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0                         hw_reset           0660   system     system
+/sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0                         mback_input_enable 0660   system     system
+/sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0                         mback_nav_enable   0664   system     system
 
 # V4L2 (s5p-mfc v9 & FIMC-BNS camera)
 /dev/video*                                                   0660   mediacodec camera

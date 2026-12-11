@@ -1,0 +1,49 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Pure-AIDL V5 Class 3 STRONG Fingerprint HAL for Meizu PRO 5 (m86):
+//   - Backs IFingerprint/default (SensorStrength::STRONG, HOME_BUTTON) with
+//     Flyme 8.0.5.0A TrustZone FPC1150B TA (0401.tlbin + 0702.tlbin Secure SPI4)
+//     via lib_fpc_tac_shared.so.
+//   - Verifies resetLockout(hat) via TrustZone 07061000.tlbin (shared keymaster1
+//     HMAC key across TEE Gatekeeper, Hybrid KeyMint, and TEE Fingerprint).
+//   - Drives mBack light-touch KEY_BACK via /dev/uinput ("uinput-fpc"),
+//     coordinating cleanly with vendor.lineage.touch.IKeyDisabler.
+//
+
+cc_binary {
+    name: "android.hardware.biometrics.fingerprint-service.m86",
+    relative_install_path: "hw",
+    vendor: true,
+    compile_multilib: "64",
+    init_rc: ["android.hardware.biometrics.fingerprint-service.m86.rc"],
+    vintf_fragments: ["android.hardware.biometrics.fingerprint-service.m86.xml"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    srcs: [
+        "UinputNav.cpp",
+        "LockoutTracker.cpp",
+        "FpcEngine.cpp",
+        "Session.cpp",
+        "Fingerprint.cpp",
+        "service.cpp",
+    ],
+    header_libs: [
+        "libhardware_headers",
+    ],
+    static_libs: [
+        "libm86_tee_gatekeeper_client",
+    ],
+    shared_libs: [
+        "android.hardware.biometrics.common-V4-ndk",
+        "android.hardware.biometrics.fingerprint-V5-ndk",
+        "android.hardware.keymaster-V4-ndk",
+        "libbase",
+        "libbinder_ndk",
+        "liblog",
+    ],
+}

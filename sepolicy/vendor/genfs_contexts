@@ -11,7 +11,12 @@ genfscon sysfs /devices/platform/soc@0/14ac0000.gpu/uevent                      
 genfscon sysfs /class/backlight                                                              u:object_r:sysfs_m86_light:s0
 genfscon sysfs /devices/platform/13900000.dsi/13900000.dsi.0/backlight/m86-panel             u:object_r:sysfs_m86_light:s0
 genfscon sysfs /devices/platform/soc@0/13660000.i2c/i2c-18/18-0049/dt2w_enable               u:object_r:sysfs_m86_panel:s0
-genfscon sysfs /devices/platform/fpc1155-mback/mback_input_enable                            u:object_r:sysfs_m86_touch:s0
+genfscon sysfs /bus/spi/devices                                                              u:object_r:sysfs_m86_fpc:s0
+genfscon sysfs /devices/platform/soc@0/14d30000.spi/spi_master/spi1/spi1.0/modalias          u:object_r:sysfs_m86_fpc:s0
+genfscon sysfs /devices/platform/soc@0/14d50000.spi/spi_master/spi3/spi3.0/modalias          u:object_r:sysfs_m86_fpc:s0
+genfscon sysfs /devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0                   u:object_r:sysfs_m86_fpc:s0
+genfscon sysfs /devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0/mback_nav_enable  u:object_r:sysfs_m86_touch:s0
+genfscon sysfs /devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0/wakeup_enable     u:object_r:sysfs_m86_fpc:s0
 genfscon sysfs /devices/platform/i2c-lp5562/i2c-13/13-0030/leds/m86:white:breath             u:object_r:sysfs_m86_light:s0
 
 # Battery fuel gauge (TI BQ27532), dual BQ25892 chargers, and FUSB302 TCPM PD supply
@@ -33,7 +38,7 @@ genfscon sysfs /devices/platform/soc@0/15660000.pcie/pci0000:00/0000:00:00.0/000
 genfscon sysfs /devices/platform/soc@0/13660000.i2c/i2c-18/18-0049/wakeup                                   u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/13680000.i2c/i2c-20/20-0028/wakeup                                   u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/11460000.serial/serial0/serial0-0/wakeup                             u:object_r:sysfs_wakeup:s0
-genfscon sysfs /devices/platform/fpc1155-mback/wakeup                                                       u:object_r:sysfs_wakeup:s0
+genfscon sysfs /devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0/wakeup            u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/gpio-keys/wakeup                                                           u:object_r:sysfs_wakeup:s0
 
 # USB DWC3 wakeup source & FUSB302 Type-C port0/partner
