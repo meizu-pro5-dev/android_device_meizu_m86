@@ -1,0 +1,42 @@
+From c801708a4ab81da13d60be6408dbbd1c4740b161 Mon Sep 17 00:00:00 2001
+From: FAROVITUS <farovitus@gmail.com>
+Date: Thu, 19 Nov 2026 14:00:13 +0200
+Subject: [PATCH 3/3] v4l2_codec2: join the H.264 parameter sets with the first
+ frame
+
+With PREPEND_SPSPPS_TO_IDR set, the IDR already carries SPS and PPS. A
+device left in the default HEADER_MODE_SEPARATE (s5p-mfc) also returns a
+header-only buffer at stream start. It has no source frame, so the HAL
+matched it to the first frame's work item.
+
+Ask for HEADER_MODE_JOINED_WITH_1ST_FRAME when the device can prepend the
+parameter sets; a device without the control is unaffected.
+
+Signed-off-by: FAROVITUS <farovitus@gmail.com>
+---
+ v4l2/V4L2Encoder.cpp | 9 +++++++++
+ 1 file changed, 9 insertions(+)
+
+diff --git a/v4l2/V4L2Encoder.cpp b/v4l2/V4L2Encoder.cpp
+index 2c7a22e..7babf23 100644
+--- a/v4l2/V4L2Encoder.cpp
++++ b/v4l2/V4L2Encoder.cpp
+@@ -680,6 +680,15 @@ bool V4L2Encoder::configureH264(C2Config::profile_t outputProfile,
+         }
+         mInjectParamsBeforeIDR = false;
+         ALOGV("Device supports prepending SPS and PPS to each IDR");
++        // The IDR carries the parameter sets, so no separate header buffer is needed. A device
++        // that emits one at stream start (HEADER_MODE_SEPARATE, the V4L2 default) returns it
++        // without a source frame, and it would be matched to the first frame's work item.
++        if (mDevice->isCtrlExposed(V4L2_CID_MPEG_VIDEO_HEADER_MODE) &&
++            !mDevice->setExtCtrls(V4L2_CTRL_CLASS_MPEG,
++                                  {V4L2ExtCtrl(V4L2_CID_MPEG_VIDEO_HEADER_MODE,
++                                               V4L2_MPEG_VIDEO_HEADER_MODE_JOINED_WITH_1ST_FRAME)})) {
++            ALOGW("Failed to join the SPS and PPS with the first frame");
++        }
+     } else {
+         mInjectParamsBeforeIDR = true;
+         ALOGV("Device doesn't support prepending SPS and PPS to IDR, injecting manually.");
+-- 
+2.54.0 (Apple Git-157)
+

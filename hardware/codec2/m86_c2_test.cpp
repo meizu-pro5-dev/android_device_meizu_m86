@@ -1,0 +1,380 @@
+/*
+ * Copyright (C) 2026 Meizu PRO 5 Mainline Project
+ * SPDX-License-Identifier: Apache-2.0
+ *
+ * End-to-end hardware Codec2 verification tool for Exynos 7420 s5p-mfc v9
+ * (c2.v4l2.avc.{encoder,decoder}, c2.v4l2.hevc.{encoder,decoder}, and MP4 playback).
+ */
+
+#include <chrono>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <fcntl.h>
+#include <string>
+#include <unistd.h>
+#include <vector>
+
+#include <android/binder_process.h>
+#include <media/NdkMediaCodec.h>
+#include <media/NdkMediaExtractor.h>
+#include <media/NdkMediaFormat.h>
+
+namespace {
+
+constexpr int32_t kColorFormatNV12 = 21;            // COLOR_FormatYUV420SemiPlanar
+constexpr int32_t kColorFormatFlexible = 0x7f420888; // COLOR_FormatYUV420Flexible
+
+struct EncodedChunk {
+    std::vector<uint8_t> data;
+    int64_t ptsUs;
+    uint32_t flags;
+};
+
+static void fillSyntheticNV12(uint8_t* dst, int w, int h, int frameIdx) {
+    // Y plane: moving diagonal gradient
+    for (int y = 0; y < h; ++y) {
+        uint8_t* row = dst + y * w;
+        for (int x = 0; x < w; ++x) {
+            row[x] = static_cast<uint8_t>(16 + ((x + y + frameIdx * 11) % 219));
+        }
+    }
+    // UV plane: alternating color tint
+    uint8_t* uv = dst + w * h;
+    for (int y = 0; y < h / 2; ++y) {
+        uint8_t* row = uv + y * w;
+        for (int x = 0; x < w; x += 2) {
+            row[x] = static_cast<uint8_t>(64 + ((x / 8 + frameIdx * 5) % 128));
+            row[x + 1] = static_cast<uint8_t>(64 + ((y / 4 + frameIdx * 7) % 128));
+        }
+    }
+}
+
+static bool testEncodeAndDecode(const char* label, const char* mime,
+                                const char* encName, const char* decName,
+                                int width, int height, int numFrames) {
+    printf("=== Testing %s %dx%d (%d frames) ===\n", label, width, height, numFrames);
+
+    // 1. Hardware Encode
+    AMediaCodec* enc = AMediaCodec_createCodecByName(encName);
+    if (!enc) {
+        printf("[FAIL] Could not create encoder %s\n", encName);
+        return false;
+    }
+
+    AMediaFormat* encFmt = AMediaFormat_new();
+    AMediaFormat_setString(encFmt, AMEDIAFORMAT_KEY_MIME, mime);
+    AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_WIDTH, width);
+    AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_HEIGHT, height);
+    AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_COLOR_FORMAT, kColorFormatNV12);
+    AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_BIT_RATE, 4000000);
+    AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_FRAME_RATE, 30);
+    AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, 1);
+
+    media_status_t st = AMediaCodec_configure(
+            enc, encFmt, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
+    AMediaFormat_delete(encFmt);
+    if (st != AMEDIA_OK) {
+        printf("[FAIL] %s configure failed: %d\n", encName, st);
+        AMediaCodec_delete(enc);
+        return false;
+    }
+    if ((st = AMediaCodec_start(enc)) != AMEDIA_OK) {
+        printf("[FAIL] %s start failed: %d\n", encName, st);
+        AMediaCodec_delete(enc);
+        return false;
+    }
+
+    std::vector<EncodedChunk> chunks;
+    size_t totalBytes = 0;
+    int keyFrames = 0;
+    int sent = 0;
+    bool inputEos = false;
+    bool outputEos = false;
+    auto t0 = std::chrono::steady_clock::now();
+
+    for (int iter = 0; iter < 500 && !outputEos; ++iter) {
+        if (!inputEos) {
+            ssize_t inIdx = AMediaCodec_dequeueInputBuffer(enc, 10000);
+            if (inIdx >= 0) {
+                size_t bufSize = 0;
+                uint8_t* buf = AMediaCodec_getInputBuffer(enc, inIdx, &bufSize);
+                if (sent < numFrames) {
+                    size_t needed = static_cast<size_t>(width) * height * 3 / 2;
+                    if (!buf || bufSize < needed) {
+                        printf("[FAIL] %s input buffer too small (%zu < %zu)\n",
+                               encName, bufSize, needed);
+                        AMediaCodec_stop(enc);
+                        AMediaCodec_delete(enc);
+                        return false;
+                    }
+                    fillSyntheticNV12(buf, width, height, sent);
+                    int64_t ptsUs = static_cast<int64_t>(sent) * 33333;
+                    uint32_t flags = (sent == numFrames - 1)
+                            ? AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM : 0;
+                    AMediaCodec_queueInputBuffer(enc, inIdx, 0, needed, ptsUs, flags);
+                    sent++;
+                    if (flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) inputEos = true;
+                }
+            }
+        }
+
+        AMediaCodecBufferInfo info{};
+        ssize_t outIdx = AMediaCodec_dequeueOutputBuffer(enc, &info, 20000);
+        if (outIdx >= 0) {
+            size_t outCap = 0;
+            uint8_t* outBuf = AMediaCodec_getOutputBuffer(enc, outIdx, &outCap);
+            if (outBuf && info.size > 0) {
+                EncodedChunk c;
+                c.data.assign(outBuf + info.offset, outBuf + info.offset + info.size);
+                c.ptsUs = info.presentationTimeUs;
+                c.flags = info.flags;
+                totalBytes += info.size;
+                if (info.flags & 1 /* BUFFER_FLAG_KEY_FRAME */) keyFrames++;
+                chunks.push_back(std::move(c));
+            }
+            if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) outputEos = true;
+            AMediaCodec_releaseOutputBuffer(enc, outIdx, false);
+        }
+    }
+
+    auto t1 = std::chrono::steady_clock::now();
+    double encMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+    AMediaCodec_stop(enc);
+    AMediaCodec_delete(enc);
+
+    if (!outputEos || chunks.empty() || totalBytes < 4096) {
+        printf("[FAIL] %s encode incomplete: eos=%d chunks=%zu bytes=%zu\n",
+               encName, outputEos, chunks.size(), totalBytes);
+        return false;
+    }
+    printf("[OK]   %s encoded %d frames -> %zu chunks (%zu bytes, %d keyframes) in %.1f ms (%.1f fps)\n",
+           encName, numFrames, chunks.size(), totalBytes, keyFrames,
+           encMs, numFrames * 1000.0 / (encMs > 0.1 ? encMs : 0.1));
+
+    // 2. Hardware Decode the encoded bitstream
+    AMediaCodec* dec = AMediaCodec_createCodecByName(decName);
+    if (!dec) {
+        printf("[FAIL] Could not create decoder %s\n", decName);
+        return false;
+    }
+
+    AMediaFormat* decFmt = AMediaFormat_new();
+    AMediaFormat_setString(decFmt, AMEDIAFORMAT_KEY_MIME, mime);
+    AMediaFormat_setInt32(decFmt, AMEDIAFORMAT_KEY_WIDTH, width);
+    AMediaFormat_setInt32(decFmt, AMEDIAFORMAT_KEY_HEIGHT, height);
+    AMediaFormat_setInt32(decFmt, AMEDIAFORMAT_KEY_COLOR_FORMAT, kColorFormatFlexible);
+
+    st = AMediaCodec_configure(dec, decFmt, nullptr, nullptr, 0);
+    AMediaFormat_delete(decFmt);
+    if (st != AMEDIA_OK) {
+        printf("[FAIL] %s configure failed: %d\n", decName, st);
+        AMediaCodec_delete(dec);
+        return false;
+    }
+    if ((st = AMediaCodec_start(dec)) != AMEDIA_OK) {
+        printf("[FAIL] %s start failed: %d\n", decName, st);
+        AMediaCodec_delete(dec);
+        return false;
+    }
+
+    size_t chunkIdx = 0;
+    bool decInEos = false;
+    bool decOutEos = false;
+    int decodedFrames = 0;
+    int nonZeroFrames = 0;
+    auto td0 = std::chrono::steady_clock::now();
+
+    for (int iter = 0; iter < 800 && !decOutEos; ++iter) {
+        if (!decInEos) {
+            ssize_t inIdx = AMediaCodec_dequeueInputBuffer(dec, 10000);
+            if (inIdx >= 0) {
+                if (chunkIdx < chunks.size()) {
+                    const auto& c = chunks[chunkIdx++];
+                    size_t cap = 0;
+                    uint8_t* dst = AMediaCodec_getInputBuffer(dec, inIdx, &cap);
+                    if (!dst || cap < c.data.size()) {
+                        printf("[FAIL] %s input buffer too small\n", decName);
+                        AMediaCodec_stop(dec);
+                        AMediaCodec_delete(dec);
+                        return false;
+                    }
+                    memcpy(dst, c.data.data(), c.data.size());
+                    uint32_t f = (c.flags & AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG)
+                            ? AMEDIACODEC_BUFFER_FLAG_CODEC_CONFIG : 0;
+                    AMediaCodec_queueInputBuffer(dec, inIdx, 0, c.data.size(), c.ptsUs, f);
+                } else {
+                    AMediaCodec_queueInputBuffer(
+                            dec, inIdx, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+                    decInEos = true;
+                }
+            }
+        }
+
+        AMediaCodecBufferInfo info{};
+        ssize_t outIdx = AMediaCodec_dequeueOutputBuffer(dec, &info, 20000);
+        if (outIdx >= 0) {
+            size_t outCap = 0;
+            uint8_t* outBuf = AMediaCodec_getOutputBuffer(dec, outIdx, &outCap);
+            if (outBuf && info.size > 0) {
+                decodedFrames++;
+                uint64_t sum = 0;
+                size_t sampleLen = std::min<size_t>(info.size, 4096);
+                for (size_t k = 0; k < sampleLen; ++k) sum += outBuf[info.offset + k];
+                if (sum > 0) nonZeroFrames++;
+            }
+            if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) decOutEos = true;
+            AMediaCodec_releaseOutputBuffer(dec, outIdx, false);
+        } else if (outIdx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            AMediaFormat* outFmt = AMediaCodec_getOutputFormat(dec);
+            if (outFmt) {
+                int32_t ow = 0, oh = 0;
+                AMediaFormat_getInt32(outFmt, AMEDIAFORMAT_KEY_WIDTH, &ow);
+                AMediaFormat_getInt32(outFmt, AMEDIAFORMAT_KEY_HEIGHT, &oh);
+                printf("[INFO] %s output format changed: %dx%d\n", decName, ow, oh);
+                AMediaFormat_delete(outFmt);
+            }
+        }
+    }
+
+    auto td1 = std::chrono::steady_clock::now();
+    double decMs = std::chrono::duration<double, std::milli>(td1 - td0).count();
+    AMediaCodec_stop(dec);
+    AMediaCodec_delete(dec);
+
+    if (!decOutEos || decodedFrames < numFrames - 2 || nonZeroFrames == 0) {
+        printf("[FAIL] %s decode incomplete: eos=%d decoded=%d/%d nonZero=%d\n",
+               decName, decOutEos, decodedFrames, numFrames, nonZeroFrames);
+        return false;
+    }
+    printf("[OK]   %s decoded %d/%d non-zero frames (eos=1) in %.1f ms (%.1f fps)\n",
+           decName, decodedFrames, numFrames, decMs,
+           decodedFrames * 1000.0 / (decMs > 0.1 ? decMs : 0.1));
+    return true;
+}
+
+static bool testDecodeFile(const char* path, const char* decName) {
+    printf("=== Testing MP4 file decode (%s via %s) ===\n", path, decName);
+    int fd = open(path, O_RDONLY);
+    if (fd < 0) {
+        printf("[FAIL] Could not open %s\n", path);
+        return false;
+    }
+    off_t sz = lseek(fd, 0, SEEK_END);
+    lseek(fd, 0, SEEK_SET);
+
+    AMediaExtractor* ex = AMediaExtractor_new();
+    media_status_t st = AMediaExtractor_setDataSourceFd(ex, fd, 0, sz);
+    close(fd);
+    if (st != AMEDIA_OK) {
+        printf("[FAIL] AMediaExtractor_setDataSourceFd failed: %d\n", st);
+        AMediaExtractor_delete(ex);
+        return false;
+    }
+
+    size_t trackCount = AMediaExtractor_getTrackCount(ex);
+    AMediaFormat* fmt = nullptr;
+    for (size_t i = 0; i < trackCount; ++i) {
+        AMediaFormat* tf = AMediaExtractor_getTrackFormat(ex, i);
+        const char* mime = nullptr;
+        if (AMediaFormat_getString(tf, AMEDIAFORMAT_KEY_MIME, &mime) &&
+            mime && strncmp(mime, "video/", 6) == 0) {
+            AMediaExtractor_selectTrack(ex, i);
+            fmt = tf;
+            printf("[INFO] Selected video track %zu (%s)\n", i, mime);
+            break;
+        }
+        AMediaFormat_delete(tf);
+    }
+    if (!fmt) {
+        printf("[FAIL] No video track found in %s\n", path);
+        AMediaExtractor_delete(ex);
+        return false;
+    }
+
+    AMediaCodec* dec = AMediaCodec_createCodecByName(decName);
+    if (!dec) {
+        printf("[FAIL] Could not create %s\n", decName);
+        AMediaFormat_delete(fmt);
+        AMediaExtractor_delete(ex);
+        return false;
+    }
+
+    st = AMediaCodec_configure(dec, fmt, nullptr, nullptr, 0);
+    AMediaFormat_delete(fmt);
+    if (st != AMEDIA_OK || AMediaCodec_start(dec) != AMEDIA_OK) {
+        printf("[FAIL] %s configure/start failed: %d\n", decName, st);
+        AMediaCodec_delete(dec);
+        AMediaExtractor_delete(ex);
+        return false;
+    }
+
+    bool inEos = false;
+    bool outEos = false;
+    int decodedFrames = 0;
+    for (int iter = 0; iter < 2000 && !outEos; ++iter) {
+        if (!inEos) {
+            ssize_t inIdx = AMediaCodec_dequeueInputBuffer(dec, 10000);
+            if (inIdx >= 0) {
+                size_t cap = 0;
+                uint8_t* dst = AMediaCodec_getInputBuffer(dec, inIdx, &cap);
+                ssize_t sampleSize = AMediaExtractor_readSampleData(ex, dst, cap);
+                if (sampleSize < 0) {
+                    AMediaCodec_queueInputBuffer(
+                            dec, inIdx, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+                    inEos = true;
+                } else {
+                    int64_t pts = AMediaExtractor_getSampleTime(ex);
+                    AMediaCodec_queueInputBuffer(dec, inIdx, 0, sampleSize, pts, 0);
+                    AMediaExtractor_advance(ex);
+                }
+            }
+        }
+        AMediaCodecBufferInfo info{};
+        ssize_t outIdx = AMediaCodec_dequeueOutputBuffer(dec, &info, 20000);
+        if (outIdx >= 0) {
+            if (info.size > 0) decodedFrames++;
+            if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) outEos = true;
+            AMediaCodec_releaseOutputBuffer(dec, outIdx, false);
+        }
+    }
+
+    AMediaCodec_stop(dec);
+    AMediaCodec_delete(dec);
+    AMediaExtractor_delete(ex);
+
+    if (!outEos || decodedFrames == 0) {
+        printf("[FAIL] File decode failed: eos=%d frames=%d\n", outEos, decodedFrames);
+        return false;
+    }
+    printf("[OK]   Decoded %d frames from %s via %s (eos=1)\n", decodedFrames, path, decName);
+    return true;
+}
+
+}  // namespace
+
+int main(int argc, char** argv) {
+    // Codec2 AIDL delivers onWorkDone() callbacks asynchronously over binder;
+    // a binder thread pool is mandatory for native AMediaCodec clients.
+    ABinderProcess_setThreadPoolMaxThreadCount(4);
+    ABinderProcess_startThreadPool();
+
+    if (argc == 3 && strcmp(argv[1], "--file") == 0) {
+        return testDecodeFile(argv[2], "c2.v4l2.avc.decoder") ? 0 : 1;
+    }
+
+    bool ok = true;
+    ok &= testEncodeAndDecode("H.264 1080p", "video/avc",
+                              "c2.v4l2.avc.encoder", "c2.v4l2.avc.decoder",
+                              1920, 1080, 30);
+    ok &= testEncodeAndDecode("HEVC 1080p", "video/hevc",
+                              "c2.v4l2.hevc.encoder", "c2.v4l2.hevc.decoder",
+                              1920, 1080, 30);
+    if (ok) {
+        printf("[PASS] m86_c2_test: s5p-mfc v9 hardware H.264 & HEVC Codec2 round-trips passed\n");
+        return 0;
+    }
+    printf("[FAIL] m86_c2_test: one or more Codec2 tests failed\n");
+    return 1;
+}

@@ -1,0 +1,20 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Exynos 7420 s5p-mfc v9 pure-AIDL V4L2 Codec2 HAL (mediacodec domain).
+#
+
+# V4L2 device discovery & ioctls (/dev/video0 s5p-mfc-dec, /dev/video1 s5p-mfc-enc)
+allow mediacodec video_device:chr_file rw_file_perms;
+
+# DMA-BUF system heap + minigbm gralloc / allocator / mapper 5
+allow mediacodec dmabuf_system_heap_device:chr_file r_file_perms;
+allow mediacodec gpu_device:dir r_dir_perms;
+allow mediacodec gpu_device:chr_file rw_file_perms;
+allow mediacodec hal_graphics_mapper_service:service_manager find;
+hal_client_domain(mediacodec, hal_graphics_allocator)
+
+# MediaCodec / libion probes stat("/dev/ion") during startup; /dev/ion on PRO 5 is
+# exclusively the fingerprint TEE <4 GiB DMA-pool shim and must remain blocked.
+dontaudit { mediacodec mediaswcodec system_server platform_app } m86_fp_secbuf_device:chr_file getattr;

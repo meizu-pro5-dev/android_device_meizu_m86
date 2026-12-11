@@ -1,0 +1,13 @@
+# Syscalls used by external/v4l2_codec2 and AIDL binder in addition to
+# AOSP's android.hardware.media.c2-default-arm64.policy.
+eventfd2: 1
+epoll_create1: 1
+epoll_ctl: 1
+epoll_pwait: 1
+fcntl: 1
+# debuggerd crash dump handler
+getppid: 1
+recvfrom: 1
+setsockopt: 1
+sysinfo: 1
+uname: 1

@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Meizu PRO 5 Mainline Project <m86@lineageos.org>
+Date: Sat, 12 Dec 2026 03:55:00 +0800
+Subject: [PATCH] v4l2_codec2: support AIDL bufferpool2 blocks in VideoFramePool
+
+When running the Codec2 HAL over AIDL (media.c2.hal.selection=aidl),
+C2BlockPool allocates GRALLOC graphic blocks backed by AIDL bufferpool2
+(_C2BlockPoolData::TYPE_BUFFERPOOL2) or AHardwareBuffer (TYPE_AHWBUFFER)
+rather than legacy HIDL bufferpool (TYPE_BUFFERPOOL).
+
+Derive the unique buffer ID for TYPE_BUFFERPOOL2 and TYPE_AHWBUFFER blocks
+from the underlying DMA-BUF inode via android::getDmabufId(), matching the
+existing BUFFERQUEUE and SECURE_GRAPHIC paths.
+
+Change-Id: I9c4d7a1e8f2b6a3052c44e9b6d3f1a82e0b7c4d1
+---
+ components/VideoFramePool.cpp | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/components/VideoFramePool.cpp b/components/VideoFramePool.cpp
+index b52d492..e48a103 100644
+--- a/components/VideoFramePool.cpp
++++ b/components/VideoFramePool.cpp
+@@ -48,6 +48,16 @@ std::optional<uint32_t> VideoFramePool::getBufferIdFromGraphicBlock(C2BlockPool&
+     case V4L2AllocatorId::SECURE_LINEAR: {
+         std::shared_ptr<_C2BlockPoolData> blockPoolData =
+                 _C2BlockFactory::GetGraphicBlockPoolData(block);
++        if (!blockPoolData ||
++            blockPoolData->getType() == _C2BlockPoolData::TYPE_BUFFERPOOL2 ||
++            blockPoolData->getType() == _C2BlockPoolData::TYPE_AHWBUFFER) {
++            auto dmabufId = android::getDmabufId(block.handle()->data[0]);
++            if (!dmabufId) {
++                ALOGE("Failed to get dmabuf ID for AIDL bufferpool2/AHWB graphic block.");
++                return std::nullopt;
++            }
++            return dmabufId.value();
++        }
+         if (blockPoolData->getType() != _C2BlockPoolData::TYPE_BUFFERPOOL) {
+             ALOGE("Obtained C2GraphicBlock is not bufferpool-backed.");
+             return std::nullopt;
+-- 
+2.54.0

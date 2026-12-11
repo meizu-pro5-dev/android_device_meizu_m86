@@ -20,6 +20,7 @@
 /vendor/bin/hw/android\.hardware\.gatekeeper-service\.m86              u:object_r:hal_gatekeeper_default_exec:s0
 /vendor/bin/hw/android\.hardware\.security\.keymint-service\.m86        u:object_r:hal_keymint_default_exec:s0
 /vendor/bin/hw/android\.hardware\.biometrics\.fingerprint-service\.m86  u:object_r:hal_fingerprint_default_exec:s0
+/vendor/bin/hw/android\.hardware\.media\.c2-service\.m86                u:object_r:mediacodec_exec:s0
 
 # Vendor firmware (ES705, Wi-Fi, BT, MFC); /vendor/app/mcRegistry stays vendor_app_file
 # so system_server package-parsing scans /vendor/app cleanly without AVCs.

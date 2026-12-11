@@ -1,0 +1,58 @@
+From 656aa2099f013e1c270c381f7cf2f6c365c61c11 Mon Sep 17 00:00:00 2001
+From: FAROVITUS <farovitus@gmail.com>
+Date: Thu, 19 Nov 2026 13:59:58 +0200
+Subject: [PATCH 2/3] v4l2_codec2: let the encoder map surface input on the CPU
+
+A surface producer (a virtual display, a GL app) renders RGBA into the
+encoder's input buffers. The HAL converts those to NV12 with libyuv, which
+needs gralloc lock(), and minigbm refuses to lock a buffer allocated without
+a CPU usage: screenrecord failed on its first frame with 'Failed to get input
+block's layout'.
+
+Ask for C2MemoryUsage::CPU_READ alongside VIDEO_ENCODER. The parameter is in
+Codec2 units: the gralloc CPU_READ_OFTEN value (0x3) reads there as
+CPU_READ | READ_PROTECTED and made every input buffer PROTECTED, which minigbm
+then refused to allocate.
+
+Signed-off-by: FAROVITUS <farovitus@gmail.com>
+---
+ components/EncodeInterface.cpp                             | 7 ++++++-
+ .../include/v4l2_codec2/components/EncodeInterface.h       | 2 +-
+ 2 files changed, 7 insertions(+), 2 deletions(-)
+
+diff --git a/components/EncodeInterface.cpp b/components/EncodeInterface.cpp
+index 2d79ac0..09a1b4a 100644
+--- a/components/EncodeInterface.cpp
++++ b/components/EncodeInterface.cpp
+@@ -362,9 +362,14 @@ void EncodeInterface::Initialize(const C2String& name, const SupportedCapabiliti
+                     .withConstValue(new C2StreamBufferTypeSetting::input(0u, C2BufferData::GRAPHIC))
+                     .build());
+ 
++    // CPU read as well: a surface producer (a virtual display, a GL app) renders RGBA, which
++    // the FormatConverter maps on the CPU to convert to the encoder's NV12. Gralloc (minigbm)
++    // refuses to lock a buffer that was allocated without a CPU usage. The value is a
++    // C2MemoryUsage: C2 bits below 4, gralloc bits passed through above them.
+     addParameter(DefineParam(mInputMemoryUsage, C2_PARAMKEY_INPUT_STREAM_USAGE)
+                          .withConstValue(new C2StreamUsageTuning::input(
+-                                 0u, static_cast<uint64_t>(BufferUsage::VIDEO_ENCODER)))
++                                 0u, static_cast<uint64_t>(BufferUsage::VIDEO_ENCODER) |
++                                             C2MemoryUsage::CPU_READ))
+                          .build());
+ 
+     addParameter(
+diff --git a/components/include/v4l2_codec2/components/EncodeInterface.h b/components/include/v4l2_codec2/components/EncodeInterface.h
+index acfbca8..a891564 100644
+--- a/components/include/v4l2_codec2/components/EncodeInterface.h
++++ b/components/include/v4l2_codec2/components/EncodeInterface.h
+@@ -87,7 +87,7 @@ protected:
+     std::shared_ptr<C2ComponentKindSetting> mKind;
+     // The input format kind; should be C2FormatVideo.
+     std::shared_ptr<C2StreamBufferTypeSetting::input> mInputFormat;
+-    // The memory usage flag of input buffer; should be BufferUsage::VIDEO_ENCODER.
++    // The memory usage flag of input buffer; BufferUsage::VIDEO_ENCODER | C2 CPU_READ.
+     std::shared_ptr<C2StreamUsageTuning::input> mInputMemoryUsage;
+     // The output format kind; should be C2FormatCompressed.
+     std::shared_ptr<C2StreamBufferTypeSetting::output> mOutputFormat;
+-- 
+2.54.0 (Apple Git-157)
+

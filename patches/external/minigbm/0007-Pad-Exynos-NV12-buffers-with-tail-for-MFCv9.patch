@@ -1,0 +1,42 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Meizu PRO 5 Mainline Project <m86@localhost>
+Date: Sat, 12 Dec 2026 04:55:00 +0800
+Subject: [PATCH] Pad Exynos NV12/NV21 buffers with 256-byte tail for MFCv9
+
+Exynos 7420 MFCv9 requires +64 bytes of trailing DMA padding after the
+chroma plane (S5P_FIMV_D_ALIGN_PLANE_SIZE_V8). For resolutions whose
+linear NV12 size lands on an exact 4 KiB page boundary (such as
+1920x1088 = 3,133,440 = 0x2FD000, 1280x736 = 0x159000, and 3840x2160 =
+0xBD6000), exynos_bo_create() leaves zero mapped slack past the chroma
+plane, causing an Exynos SysMMU [WRITE] PAGE FAULT at base+0x2FD000
+during HEVC/H.264 hardware decoding.
+
+Add 256 bytes of trailing plane-1 padding for Exynos NV12/NV21 buffers.
+Y stride and UV plane offset remain completely unchanged, and 1080p
+encoder/camera buffers (1920x1080) do not grow by any extra pages.
+
+Signed-off-by: Meizu PRO 5 Mainline Project <m86@localhost>
+---
+ dumb_driver.c | 8 ++++++++
+ 1 file changed, 8 insertions(+)
+
+diff --git a/dumb_driver.c b/dumb_driver.c
+--- a/dumb_driver.c
++++ b/dumb_driver.c
+@@ -95,6 +95,14 @@
+ 		 */
+ 		stride = ALIGN(width, 16);
+ 		padding[0] = ALIGN(stride * height, 64) - stride * height;
++		/*
++		 * Exynos 7420 MFCv9 requires +64 bytes of trailing DMA padding
++		 * after the chroma plane (S5P_FIMV_D_ALIGN_PLANE_SIZE_V8).
++		 * Exact-page NV12 sizes (e.g. 1920x1088 = 0x2FD000) otherwise
++		 * leave zero mapped slack past the chroma plane and trigger an
++		 * Exynos SysMMU [WRITE] PAGE FAULT on HEVC/H.264 decode.
++		 */
++		padding[1] = 256;
+ 		break;
+ 	case DRM_FORMAT_YVU420_ANDROID:
+ 		/* YV12 chroma strides are half the luma stride, 16-byte aligned. */
+-- 
+2.43.0

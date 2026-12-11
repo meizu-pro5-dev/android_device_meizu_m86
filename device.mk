@@ -27,6 +27,7 @@ $(call inherit-product-if-exists, vendor/meizu/m86/mesa/mesa.mk)
 # Soong namespaces
 PRODUCT_SOONG_NAMESPACES += \
     $(LOCAL_PATH) \
+    external/v4l2_codec2 \
     hardware/google/interfaces \
     hardware/google/pixel \
     hardware/google/pixel/pixelstats \
@@ -183,12 +184,19 @@ PRODUCT_COPY_FILES += \
     frameworks/av/services/audiopolicy/config/usb_audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/usb_audio_policy_configuration.xml \
     frameworks/av/services/audiopolicy/config/bluetooth_audio_policy_configuration_7_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/bluetooth_audio_policy_configuration_7_0.xml
 
-# Media / Codec2 (pure AIDL software codecs + minimal vendor media_codecs.xml)
+# Media / Codec2 (Exynos 7420 s5p-mfc v9 pure-AIDL V4L2 Codec2 + software fallback)
+PRODUCT_PACKAGES += \
+    android.hardware.media.c2-service.m86 \
+    libc2plugin_store \
+    m86_c2_test
+
 PRODUCT_VENDOR_PROPERTIES += \
     media.c2.hal.selection=aidl
 
 PRODUCT_COPY_FILES += \
-    $(LOCAL_PATH)/configs/media/media_codecs.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs.xml
+    $(LOCAL_PATH)/configs/media/media_codecs.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs.xml \
+    $(LOCAL_PATH)/configs/media/media_codecs_c2.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_c2.xml \
+    $(LOCAL_PATH)/configs/seccomp/android.hardware.media.c2-extended-seccomp_policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/android.hardware.media.c2-extended-seccomp_policy
 
 # DRM (ClearKey AIDL)
 PRODUCT_PACKAGES += \

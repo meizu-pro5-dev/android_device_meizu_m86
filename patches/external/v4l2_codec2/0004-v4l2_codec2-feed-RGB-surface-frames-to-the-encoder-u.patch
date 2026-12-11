@@ -1,0 +1,170 @@
+From f077517f484cb83af07ee494cbaafe348d94e076 Mon Sep 17 00:00:00 2001
+From: FAROVITUS <farovitus@gmail.com>
+Date: Thu, 19 Nov 2026 21:53:26 +0200
+Subject: [PATCH] v4l2_codec2: feed RGB surface frames to the encoder
+ unconverted
+
+A surface that GLES renders into hands the encoder RGBA or RGBX
+frames. The encoder always configured its V4L2 input as NV12, so every
+frame went through FormatConverter on the CPU. The MFC v9 kernel driver
+now takes packed RGB itself.
+
+On the first frame, take the RGB byte order from the gralloc format
+(RGBX_8888 -> XBGR, BGRA_8888 -> ARGB, RGBA_8888 and
+IMPLEMENTATION_DEFINED -> ABGR) and ask the encoder to switch its input
+to it. V4L2Encoder does that while nothing is queued yet: TRY_FMT, then
+reallocate the input queue with the frame's row pitch. When the driver
+refuses, the input stays NV12 and the converter runs as before.
+
+For one-plane input, queue the driver's sizeimage when it is larger
+than the visible frame: the MFC reads whole macroblock rows.
+
+PCMark VE export on the phone (1280x720 XBGR): encode thread CPU 7.31
+-> 1.15 s, A57 busy 1.01 -> 0.65 cores, export time unchanged at
+16.25 s.
+
+Signed-off-by: FAROVITUS <farovitus@gmail.com>
+---
+ components/EncodeComponent.cpp                | 29 ++++++++++++-
+ .../v4l2_codec2/components/VideoEncoder.h     |  4 ++
+ v4l2/V4L2Encoder.cpp                          | 42 +++++++++++++++++++
+ v4l2/include/v4l2_codec2/v4l2/V4L2Encoder.h   |  1 +
+ 4 files changed, 75 insertions(+), 1 deletion(-)
+
+diff --git a/components/EncodeComponent.cpp b/components/EncodeComponent.cpp
+index 91d7022..f70f4d0 100644
+--- a/components/EncodeComponent.cpp
++++ b/components/EncodeComponent.cpp
+@@ -127,7 +127,25 @@ std::optional<std::vector<VideoFramePlane>> getVideoFrameLayout(const C2ConstGra
+         offsets[C2PlanarLayout::PLANE_R] = layout.planes[C2PlanarLayout::PLANE_R].offset;
+         strides[C2PlanarLayout::PLANE_R] =
+                 static_cast<uint32_t>(layout.planes[C2PlanarLayout::PLANE_R].rowInc);
+-        *format = VideoPixelFormat::ARGB;
++        // The byte order comes from the gralloc format. VideoPixelFormat names the 32-bit word,
++        // so bytes R, G, B, A are ABGR. An IMPLEMENTATION_DEFINED buffer backed by RGB reads as
++        // RGBA, like the FormatConverter assumes.
++        uint32_t width, height, halFormat, stride, generation, igbpSlot;
++        uint64_t usage, igbpId;
++        _UnwrapNativeCodec2GrallocMetadata(block.handle(), &width, &height, &halFormat, &usage,
++                                           &stride, &generation, &igbpId, &igbpSlot);
++        using ::android::hardware::graphics::common::V1_0::PixelFormat;
++        switch (static_cast<PixelFormat>(halFormat)) {
++        case PixelFormat::RGBX_8888:
++            *format = VideoPixelFormat::XBGR;
++            break;
++        case PixelFormat::BGRA_8888:
++            *format = VideoPixelFormat::ARGB;
++            break;
++        default:
++            *format = VideoPixelFormat::ABGR;
++            break;
++        }
+         break;
+     }
+     default:
+@@ -469,6 +487,15 @@ void EncodeComponent::queueTask(std::unique_ptr<C2Work> work) {
+             reportError(C2_CORRUPTED);
+             return;
+         }
++        // An encoder that reads packed RGB itself (MFC v9) takes surface frames as they are,
++        // without the CPU conversion below.
++        if (mEncoder->inputFormat() != format &&
++            (format == VideoPixelFormat::ABGR || format == VideoPixelFormat::XBGR ||
++             format == VideoPixelFormat::ARGB)) {
++            std::optional<std::vector<VideoFramePlane>> planes = getVideoFrameLayout(
++                    work->input.buffers.front()->data().graphicBlocks().front(), &format);
++            if (planes && !planes->empty()) mEncoder->setInputFormat(format, (*planes)[0].mStride);
++        }
+         if (mEncoder->inputFormat() != format) {
+             ALOG_ASSERT(!mInputFormatConverter);
+             ALOGV("Creating input format convertor (%s)",
+diff --git a/components/include/v4l2_codec2/components/VideoEncoder.h b/components/include/v4l2_codec2/components/VideoEncoder.h
+index eeb63c2..dd3fee3 100644
+--- a/components/include/v4l2_codec2/components/VideoEncoder.h
++++ b/components/include/v4l2_codec2/components/VideoEncoder.h
+@@ -83,6 +83,10 @@ public:
+     // Request the next frame encoded to be a key frame, will affect the next non-processed frame.
+     virtual void requestKeyframe() = 0;
+ 
++    // Switch the input to |format| with rows |stride| bytes apart, so frames in that format need
++    // no conversion. Only possible before the first frame is encoded; returns false when the
++    // encoder can't take the format, leaving the current input format in place.
++    virtual bool setInputFormat(VideoPixelFormat /*format*/, uint32_t /*stride*/) { return false; }
+     virtual VideoPixelFormat inputFormat() const = 0;
+     virtual const ui::Size& visibleSize() const = 0;
+     virtual const ui::Size& codedSize() const = 0;
+diff --git a/v4l2/V4L2Encoder.cpp b/v4l2/V4L2Encoder.cpp
+index 7babf23..ef969f0 100644
+--- a/v4l2/V4L2Encoder.cpp
++++ b/v4l2/V4L2Encoder.cpp
+@@ -207,6 +207,45 @@ VideoPixelFormat V4L2Encoder::inputFormat() const {
+     return mInputLayout ? mInputLayout.value().mFormat : VideoPixelFormat::UNKNOWN;
+ }
+ 
++bool V4L2Encoder::setInputFormat(VideoPixelFormat format, uint32_t stride) {
++    ALOGV("%s(%s, %u)", __func__, videoPixelFormatToString(format).c_str(), stride);
++    ALOG_ASSERT(mTaskRunner->RunsTasksInCurrentSequence());
++
++    if (inputFormat() == format) return true;
++    // The input buffers hold no memory until a frame is queued, so they can still be
++    // reallocated for another format.
++    if (mState != State::WAITING_FOR_INPUT_FRAME || mInputQueue->isStreaming()) return false;
++    auto fourcc = Fourcc::fromVideoPixelFormat(format, true);
++    if (!fourcc || !mInputQueue->tryFormat(fourcc->toV4L2PixFmt(), mVisibleSize, 0)) return false;
++
++    if (!mInputQueue->deallocateBuffers()) {
++        ALOGE("Failed to release the input buffers");
++        return false;
++    }
++    mInputBuffers.clear();
++    std::optional<struct v4l2_format> v4l2Format =
++            mInputQueue->setFormat(fourcc->toV4L2PixFmt(), mVisibleSize, 0, stride);
++    std::optional<VideoFrameLayout> layout;
++    if (v4l2Format) layout = V4L2Device::v4L2FormatToVideoFrameLayout(*v4l2Format);
++    if (!layout || layout->mFormat != format ||
++        !contains(Rect(layout->mCodedSize.width, layout->mCodedSize.height),
++                  Rect(mVisibleSize.width, mVisibleSize.height))) {
++        ALOGE("Failed to switch the input to %s", videoPixelFormatToString(format).c_str());
++        onError();
++        return false;
++    }
++    mInputLayout = layout.value();
++    mInputCodedSize = V4L2Device::allocatedSizeFromV4L2Format(*v4l2Format);
++
++    if (!createInputBuffers()) {
++        onError();
++        return false;
++    }
++    ALOGI("Encoder input is %s (stride %u), no conversion", videoPixelFormatToString(format).c_str(),
++          layout->mPlanes[0].mStride);
++    return true;
++}
++
+ bool V4L2Encoder::initialize(C2Config::profile_t outputProfile, std::optional<uint8_t> level,
+                              const ui::Size& visibleSize, uint32_t stride, uint32_t keyFramePeriod,
+                              C2Config::bitrate_mode_t bitrateMode, uint32_t bitrate,
+@@ -849,6 +888,9 @@ bool V4L2Encoder::enqueueInputBuffer(std::unique_ptr<InputFrame> frame) {
+         // If the input format is single-planar, then we only submit one buffer which contains
+         // all the color planes.
+         size_t bytesUsed = allocationSize(format, mInputLayout->mCodedSize);
++        // The driver's plane size wins when it is larger: an encoder that reads whole macroblock
++        // rows (MFC packed RGB) rejects a plane cut at the visible height.
++        bytesUsed = std::max(bytesUsed, static_cast<size_t>(mInputLayout->mPlanes[0].mSize));
+ 
+         // TODO(crbug.com/901264): The way to pass an offset within a DMA-buf is not defined
+         // in V4L2 specification, so we abuse data_offset for now. Fix it when we have the
+diff --git a/v4l2/include/v4l2_codec2/v4l2/V4L2Encoder.h b/v4l2/include/v4l2_codec2/v4l2/V4L2Encoder.h
+index bd588f0..227480c 100644
+--- a/v4l2/include/v4l2_codec2/v4l2/V4L2Encoder.h
++++ b/v4l2/include/v4l2_codec2/v4l2/V4L2Encoder.h
+@@ -45,6 +45,7 @@ public:
+     bool setFramerate(uint32_t framerate) override;
+     void requestKeyframe() override;
+ 
++    bool setInputFormat(VideoPixelFormat format, uint32_t stride) override;
+     VideoPixelFormat inputFormat() const override;
+     const ui::Size& visibleSize() const override { return mVisibleSize; }
+     const ui::Size& codedSize() const override { return mInputCodedSize; }
+-- 
+2.54.0 (Apple Git-157)
+

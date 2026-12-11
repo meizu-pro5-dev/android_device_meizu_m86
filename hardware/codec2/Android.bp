@@ -1,0 +1,60 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+cc_binary {
+    name: "android.hardware.media.c2-service.m86",
+    vendor: true,
+    relative_install_path: "hw",
+    compile_multilib: "64",
+
+    defaults: [
+        "libcodec2-aidl-defaults",
+    ],
+
+    srcs: [
+        "service.cpp",
+    ],
+
+    shared_libs: [
+        "libavservices_minijail",
+        "libbase",
+        "libbinder_ndk",
+        "libcutils",
+        "liblog",
+        "libutils",
+        "libv4l2_codec2_components",
+        "libv4l2_codec2_v4l2",
+    ],
+
+    init_rc: ["android.hardware.media.c2-service.m86.rc"],
+    vintf_fragments: ["android.hardware.media.c2-service.m86.xml"],
+    required: ["android.hardware.media.c2-default-seccomp_policy"],
+
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+}
+
+cc_binary {
+    name: "m86_c2_test",
+    system_ext_specific: true,
+    compile_multilib: "64",
+
+    srcs: [
+        "m86_c2_test.cpp",
+    ],
+
+    shared_libs: [
+        "libbinder_ndk",
+        "liblog",
+        "libmediandk",
+    ],
+
+    cflags: [
+        "-Wall",
+        "-Werror",
+    ],
+}

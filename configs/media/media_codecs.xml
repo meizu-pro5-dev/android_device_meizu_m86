@@ -3,4 +3,6 @@
   Copyright (C) 2026 Meizu PRO 5 Mainline Project
   SPDX-License-Identifier: Apache-2.0
 -->
-<MediaCodecs/>
+<MediaCodecs>
+    <Include href="media_codecs_c2.xml" />
+</MediaCodecs>
