@@ -59,10 +59,15 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 /sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0                         mback_input_enable 0660   system     system
 /sys/devices/platform/soc@0/14d70000.spi/spi_master/spi4/spi4.0                         mback_nav_enable   0664   system     system
 
-# V4L2 (s5p-mfc v9 & FIMC-BNS camera)
+# V4L2 (s5p-mfc v9 & FIMC-BNS camera) and TI LM3644 dual-tone camera flash/torch
 /dev/video*                                                   0660   mediacodec camera
 /dev/media*                                                   0660   camera     camera
 /dev/v4l-subdev*                                              0660   camera     camera
+/sys/devices/platform/i2c-lm3644/i2c-*/*-0063/leds/torch*     brightness       0664   cameraserver camera
+/sys/devices/platform/i2c-lm3644/i2c-*/*-0063/leds/flash*     brightness       0664   cameraserver camera
+/sys/devices/platform/i2c-lm3644/i2c-*/*-0063/leds/flash*     flash_brightness 0664   cameraserver camera
+/sys/devices/platform/i2c-lm3644/i2c-*/*-0063/leds/flash*     flash_timeout    0664   cameraserver camera
+/sys/devices/platform/i2c-lm3644/i2c-*/*-0063/leds/flash*     flash_strobe     0664   cameraserver camera
 
 # Panel backlight (/sys/class/backlight/m86-panel, max=300: 0..255 normal, 256..300 HBM)
 /sys/class/backlight/m86-panel           brightness           0664   system     system

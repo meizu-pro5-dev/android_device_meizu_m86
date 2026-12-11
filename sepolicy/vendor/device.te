@@ -6,5 +6,6 @@
 type m86_fp_secbuf_device, dev_type;
 type m86_private_block_device, dev_type;
 type m86_rfkill_device, dev_type;
+type m86_v4l_subdev_device, dev_type;
 type pm_qos_device, dev_type;
 type thermal_link_device, dev_type;

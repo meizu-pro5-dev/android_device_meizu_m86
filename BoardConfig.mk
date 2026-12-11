@@ -49,9 +49,10 @@ TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/Image
 BOARD_KERNEL_IMAGE_NAME := Image
 BOARD_VENDOR_KERNEL_MODULES := $(wildcard $(DEVICE_PATH)/prebuilt/modules/*.ko)
 # Explicit topological load list for K18 modular TEE (mcDrvModule), audio/BT,
-# Wi-Fi, and Phase 3A s5p-mfc v9 video codec (matches init.m86.rc vendor_modprobe).
-# Excludes modem_*, camera V4L2/sensor modules, wireguard, snd-seq*, and
-# dns_resolver until their phases.
+# Wi-Fi, Phase 3A s5p-mfc v9 video codec, and Phase 3B camera stack (matches
+# init.m86.rc vendor_modprobe; imx230 MUST precede ov5670 so gpv6-2 XBOOTLDO
+# powers on before ov5670 probes).
+# Excludes modem_*, wireguard, snd-seq*, and dns_resolver until their phases.
 BOARD_VENDOR_KERNEL_MODULES_LOAD := \
     mcDrvModule.ko \
     m86-fp-secbuf.ko \
@@ -61,7 +62,15 @@ BOARD_VENDOR_KERNEL_MODULES_LOAD := \
     videobuf2-memops.ko \
     videobuf2-dma-contig.ko \
     videobuf2-v4l2.ko \
+    v4l2-async.ko \
+    v4l2-cci.ko \
+    v4l2-fwnode.ko \
+    v4l2-dv-timings.ko \
     s5p-mfc.ko \
+    imx-mipi-csis.ko \
+    fimc-bns.ko \
+    imx230.ko \
+    ov5670.ko \
     arizona.ko \
     arizona-ldo1.ko \
     arizona-micsupp.ko \

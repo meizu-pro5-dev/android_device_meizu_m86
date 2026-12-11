@@ -20,6 +20,7 @@
 /vendor/bin/hw/android\.hardware\.gatekeeper-service\.m86              u:object_r:hal_gatekeeper_default_exec:s0
 /vendor/bin/hw/android\.hardware\.security\.keymint-service\.m86        u:object_r:hal_keymint_default_exec:s0
 /vendor/bin/hw/android\.hardware\.biometrics\.fingerprint-service\.m86  u:object_r:hal_fingerprint_default_exec:s0
+/vendor/bin/hw/android\.hardware\.camera\.provider-service\.m86         u:object_r:hal_camera_default_exec:s0
 /vendor/bin/hw/android\.hardware\.media\.c2-service\.m86                u:object_r:mediacodec_exec:s0
 
 # Vendor firmware (ES705, Wi-Fi, BT, MFC); /vendor/app/mcRegistry stays vendor_app_file
@@ -48,6 +49,7 @@
 /dev/rfkill                                                    u:object_r:m86_rfkill_device:s0
 /dev/s5p-smem                                                  u:object_r:m86_fp_secbuf_device:s0
 /dev/thermal(/.*)?                                             u:object_r:thermal_link_device:s0
+/dev/v4l-subdev[0-9]+                                          u:object_r:m86_v4l_subdev_device:s0
 
 # Vendor persistent data (/data/vendor/gatekeeper is already labeled in AOSP vendor_file_contexts)
 /data/vendor/mobicore(/.*)?                                    u:object_r:mobicore_data_file:s0

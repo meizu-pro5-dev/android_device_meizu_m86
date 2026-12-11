@@ -1,0 +1,30 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Meizu PRO 5 pure-AIDL Camera Provider HAL (IMX230 + OV5670 + LM3644).
+#
+
+# V4L2 video capture (/dev/video*) and subdev (/dev/v4l-subdev*) nodes
+allow hal_camera_default video_device:chr_file rw_file_perms;
+allow hal_camera_default m86_v4l_subdev_device:chr_file rw_file_perms;
+
+# Sysfs discovery (/sys/class/video4linux/*/name) & LM3644 dual-tone torch/flash LEDs
+allow hal_camera_default sysfs_m86_camera:dir r_dir_perms;
+allow hal_camera_default sysfs_m86_camera:file r_file_perms;
+allow hal_camera_default sysfs_m86_camera:lnk_file read;
+allow hal_camera_default sysfs_leds:dir r_dir_perms;
+allow hal_camera_default sysfs_leds:lnk_file read;
+allow hal_camera_default sysfs_m86_flash:dir r_dir_perms;
+allow hal_camera_default sysfs_m86_flash:file rw_file_perms;
+allow hal_camera_default sysfs_m86_flash:lnk_file read;
+
+# Minigbm Mapper 5 & DRM render/dumb buffer import for GraphicBufferMapper
+allow hal_camera_default gpu_device:dir r_dir_perms;
+allow hal_camera_default gpu_device:chr_file rw_file_perms;
+allow hal_camera_default hal_graphics_mapper_service:service_manager find;
+allow hal_camera_default dmabuf_system_heap_device:chr_file r_file_perms;
+hal_client_domain(hal_camera_default, hal_graphics_allocator)
+
+# RT scheduling priority (ioprio / SYS_NICE)
+allow hal_camera_default self:capability sys_nice;

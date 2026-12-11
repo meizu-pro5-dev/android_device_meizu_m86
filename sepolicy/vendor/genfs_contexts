@@ -55,6 +55,17 @@ genfscon sysfs /devices/platform/soc@0/13690000.i2c                             
 genfscon sysfs /devices/platform/soc@0/13690000.i2c/i2c-10/10-001e/wakeup                    u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/i2c-vl6180/i2c-12/12-0029                                   u:object_r:sysfs_m86_iio:s0
 
+# Camera V4L2 discovery (FIMC-BNS, MIPI-CSIS, IMX230, OV5670) & TI LM3644 dual-tone flash/torch
+genfscon sysfs /class/video4linux                                                            u:object_r:sysfs_m86_camera:s0
+genfscon sysfs /devices/platform/soc@0/14000000.csis                                         u:object_r:sysfs_m86_camera:s0
+genfscon sysfs /devices/platform/soc@0/14010000.csis                                         u:object_r:sysfs_m86_camera:s0
+genfscon sysfs /devices/platform/soc@0/14020000.fimc-bns                                     u:object_r:sysfs_m86_camera:s0
+genfscon sysfs /devices/platform/soc@0/14030000.fimc-bns                                     u:object_r:sysfs_m86_camera:s0
+genfscon sysfs /devices/platform/soc@0/152e0000.video-codec/video4linux                      u:object_r:sysfs_m86_camera:s0
+genfscon sysfs /devices/platform/i2c-bcam                                                    u:object_r:sysfs_m86_camera:s0
+genfscon sysfs /devices/platform/i2c-vl6180/i2c-12/12-0036                                   u:object_r:sysfs_m86_camera:s0
+genfscon sysfs /devices/platform/i2c-lm3644                                                  u:object_r:sysfs_m86_flash:s0
+
 # Thermal zones & cooling devices (Pixel Thermal AIDL HAL)
 genfscon sysfs /devices/virtual/thermal                                                      u:object_r:sysfs_thermal:s0
 

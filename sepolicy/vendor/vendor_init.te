@@ -20,8 +20,9 @@ allow vendor_init proc_sched:file w_file_perms;
 # /dev/thermal directory creation in pixel-thermal-symlinks.rc
 allow vendor_init thermal_link_device:dir create_dir_perms;
 
-# ChargingControl, USB Type-C & /data/vendor/{nfc,mobicore,gatekeeper} creation
+# ChargingControl, USB Type-C, LM3644 flash & /data/vendor/{nfc,mobicore,gatekeeper} creation
 allow vendor_init sysfs_batteryinfo:file setattr;
+allow vendor_init sysfs_m86_flash:file setattr;
 allow vendor_init sysfs_typec:file setattr;
 allow vendor_init nfc_vendor_data_file:dir create_dir_perms;
 allow vendor_init mobicore_data_file:dir create_dir_perms;

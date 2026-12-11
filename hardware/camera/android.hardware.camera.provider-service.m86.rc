@@ -1,0 +1,8 @@
+service vendor.camera-provider-m86 /vendor/bin/hw/android.hardware.camera.provider-service.m86
+    interface aidl android.hardware.camera.provider.ICameraProvider/internal/0
+    class hal
+    user cameraserver
+    group audio camera input drmrpc graphics
+    ioprio rt 4
+    capabilities SYS_NICE
+    task_profiles CameraServiceCapacity MaxPerformance

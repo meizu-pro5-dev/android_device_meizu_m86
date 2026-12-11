@@ -1,0 +1,71 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+cc_binary {
+    name: "android.hardware.camera.provider-service.m86",
+    vendor: true,
+    relative_install_path: "hw",
+    compile_multilib: "first",
+    init_rc: ["android.hardware.camera.provider-service.m86.rc"],
+    vintf_fragments: ["android.hardware.camera.provider-service.m86.xml"],
+    srcs: [
+        "FlashController.cpp",
+        "M86CameraDevice.cpp",
+        "M86CameraDeviceSession.cpp",
+        "M86CameraProvider.cpp",
+        "MetadataHelper.cpp",
+        "SoftIsp.cpp",
+        "V4L2Camera.cpp",
+        "service.cpp",
+    ],
+    header_libs: [
+        "libhardware_headers",
+    ],
+    shared_libs: [
+        "android.hardware.camera.common-V1-ndk",
+        "android.hardware.camera.device-V1-ndk",
+        "android.hardware.camera.metadata-V1-ndk",
+        "android.hardware.camera.provider-V1-ndk",
+        "android.hardware.common-V2-ndk",
+        "android.hardware.common.fmq-V1-ndk",
+        "android.hardware.graphics.common-V7-ndk",
+        "libbase",
+        "libbinder_ndk",
+        "libcamera_metadata",
+        "libcutils",
+        "libfmq",
+        "libjpeg",
+        "liblog",
+        "libsync",
+        "libui",
+        "libutils",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+        "-O3",
+    ],
+}
+
+cc_binary {
+    name: "m86_cam_test",
+    system_ext_specific: true,
+    srcs: ["m86_cam_test.cpp"],
+    shared_libs: [
+        "libbinder",
+        "libbinder_ndk",
+        "libcamera2ndk",
+        "liblog",
+        "libmediandk",
+        "libnativewindow",
+        "libutils",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}
