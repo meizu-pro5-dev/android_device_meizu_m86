@@ -1,0 +1,13 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# TrustZone TEE Gatekeeper AIDL HAL (android.hardware.gatekeeper-service.m86).
+# AOSP system/sepolicy/vendor/hal_gatekeeper_default.te already grants
+# hal_gatekeeper create_dir_perms/create_file_perms on gatekeeper_vendor_data_file
+# (/data/vendor/gatekeeper) and rw_file_perms on tee_device (/dev/mobicore-user).
+#
+
+# Communicate with Trustonic MobiCore TEE daemon (#mcdaemon) and /dev/mobicore-user
+allow hal_gatekeeper_default tee_device:chr_file rw_file_perms;
+allow hal_gatekeeper_default tee:unix_stream_socket connectto;

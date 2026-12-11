@@ -2,7 +2,13 @@
 # Copyright (C) 2026 Meizu PRO 5 Mainline Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# KeyMint AIDL HAL reads ro.serialno for device attestation IDs.
+# Hybrid KeyMint AIDL HAL (android.hardware.security.keymint-service.m86):
+# reads ro.serialno for device attestation IDs and connects to Trustonic
+# MobiCore (07061000.tlbin) to verify TrustZone "keymaster1" HAT HMACs.
 #
 
 get_prop(hal_keymint_default, serialno_prop)
+
+# Communicate with Trustonic MobiCore TEE daemon (#mcdaemon) and /dev/mobicore-user
+allow hal_keymint_default tee_device:chr_file rw_file_perms;
+allow hal_keymint_default tee:unix_stream_socket connectto;

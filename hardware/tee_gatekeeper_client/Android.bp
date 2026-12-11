@@ -1,0 +1,22 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+cc_library_static {
+    name: "libm86_tee_gatekeeper_client",
+    vendor: true,
+    compile_multilib: "64",
+    export_include_dirs: ["include"],
+    srcs: [
+        "gatekeeper_ta_client.cpp",
+    ],
+    shared_libs: [
+        "liblog",
+    ],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+}

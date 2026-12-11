@@ -142,10 +142,10 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     vendor.lineage.touch-service.m86
 
-# KeyMint & Gatekeeper (Phase 1 software / non-TEE, pure AIDL)
+# KeyMint (Hybrid pure-AIDL V4 + TrustZone HAT verifier) & TEE Gatekeeper (07061000.tlbin)
 PRODUCT_PACKAGES += \
-    android.hardware.security.keymint-service.nonsecure \
-    com.android.hardware.gatekeeper.nonsecure
+    android.hardware.security.keymint-service.m86 \
+    android.hardware.gatekeeper-service.m86
 
 # Audio (Meizu PRO 5 ALSA + ES9018K2M Hi-Fi 2.0 AIDL HAL & Settings UI)
 PRODUCT_PACKAGES += \
@@ -246,11 +246,12 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.software.picture_in_picture.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.picture_in_picture.xml \
     frameworks/native/data/etc/android.software.midi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.midi.xml
 
-# Phase 2D Stage 1 TEE diagnostic probe & hung-task detector on debug builds
+# Phase 2D Stage 1/2 TEE & Gatekeeper/KeyMint diagnostic probes & hung-task detector on debug builds
 # (reboots on 120s I/O deadlock instead of silent hang)
 ifneq ($(TARGET_BUILD_VARIANT),user)
 PRODUCT_PACKAGES += \
-    m86_tee_probe
+    m86_tee_probe \
+    m86_gk_km_test
 
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.khungtask.enable=true \

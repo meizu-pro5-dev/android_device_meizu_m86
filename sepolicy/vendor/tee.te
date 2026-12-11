@@ -8,9 +8,8 @@
 # AOSP domain.te already provides self:unix_stream_socket (abstract #mcdaemon).
 #
 
-# Traverse /vendor/app and read/mmap signed Trustlets & Secure Drivers in /vendor/app/mcRegistry/
-allow tee vendor_app_file:dir search;
-r_dir_file(tee, mobicore_vendor_file)
+# Read/mmap signed Trustlets & Secure Drivers in /vendor/app/mcRegistry/ (vendor_app_file)
+r_dir_file(tee, vendor_app_file)
 
 # Persistent MobiCore registry and TbStorage in /data/vendor/mobicore/
 allow tee mobicore_data_file:dir create_dir_perms;
