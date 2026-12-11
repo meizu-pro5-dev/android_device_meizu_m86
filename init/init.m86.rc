@@ -13,9 +13,16 @@ on early-init
     symlink /dev/block/platform/soc@0/15570000.ufs /dev/block/platform/15570000.ufs
     symlink /dev/block/platform/soc@0/15570000.ufs/by-name /dev/block/by-name
 
+    # Load K18 modular Audio (Arizona/WM8998 + arizona-jack HPDET + ES705/TFA989x/ES9018K2M)
+    # and Bluetooth (BCM43455 hci_uart/btbcm + SMP crypto) before ueventd coldboot,
+    # audioserver, and android.hardware.bluetooth-service. /vendor is already mounted
+    # via first_stage_mount and firmware_class.path=/vendor/firmware is on cmdline.
+    # s5p-mfc, modem_*, camera V4L2/sensor, wireguard, snd-seq*, dns_resolver are
+    # intentionally NOT auto-loaded here.
+    exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules arizona arizona-ldo1 arizona-micsupp arizona-i2c snd-soc-arizona snd-soc-wm8998 snd-soc-es705 snd-soc-tfa989x snd-soc-es9018k2m snd-soc-m86-wm8998 ecc ecdh_generic cmac bluetooth btbcm hci_uart rfcomm bnep hidp
+
     # ZRAM VM tuning
     write /proc/sys/vm/page-cluster 0
-    write /proc/sys/vm/swappiness 100
 
 on init
     # Prevent RT wakeups from forcing schedutil to max OPP on Cortex-A57
@@ -26,7 +33,6 @@ on init
 
     # Support legacy storage symlinks
     symlink /sdcard /storage/sdcard0
-    symlink /storage/usbdisk /mnt/usbdisk
 
 on fs
     wait /dev/block/platform/soc@0/15570000.ufs/by-name/userdata 5
@@ -54,13 +60,10 @@ on post-fs-data
     setprop vold.post_fs_data_done 1
 
 on boot
-    # Load Wi-Fi (BCM43455 PCIe brcmfmac) kernel modules in dependency order
-    insmod /vendor/lib/modules/cfg80211.ko
-    insmod /vendor/lib/modules/brcmutil.ko
-    insmod /vendor/lib/modules/brcmfmac.ko
-    insmod /vendor/lib/modules/brcmfmac-wcc.ko
-    insmod /vendor/lib/modules/brcmfmac-cyw.ko
-    insmod /vendor/lib/modules/brcmfmac-bca.ko
+    # Load Wi-Fi (BCM43455 PCIe brcmfmac) kernel modules via vendor_modprobe
+    # (after ueventd is running so optional clm_blob/txcap_blob sysfs fallback
+    # resolves immediately without waiting for the firmware timeout)
+    exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules cfg80211 brcmutil brcmfmac brcmfmac-wcc brcmfmac-cyw brcmfmac-bca
     start m86_identity_wifi
 
     # Panel backlight (/sys/class/backlight/m86-panel, max_brightness=300: 0..255 normal, 256..300 HBM)
@@ -98,16 +101,6 @@ on boot
     chown bluetooth bluetooth /sys/class/rfkill/rfkill2/type
     chmod 0660 /sys/class/rfkill/rfkill2/state
     start m86_identity_bt
-
-    # DRM / KMS (DECON7) & Mali-T760 (Panfrost)
-    chown system graphics /dev/dri/card0
-    chown system graphics /dev/dri/card1
-    chown system graphics /dev/dri/renderD128
-    chown system graphics /dev/dri/renderD129
-    chmod 0666 /dev/dri/card0
-    chmod 0666 /dev/dri/card1
-    chmod 0666 /dev/dri/renderD128
-    chmod 0666 /dev/dri/renderD129
 
     # Battery fuel gauge (TI BQ27532) & Dual BQ25892 ChargingControl
     chown system system /sys/class/power_supply/m86-bq27532/capacity

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<permissions>
+    <!-- handheld_core_hardware.xml advertises android.hardware.camera by default.
+         Suppress it until Phase 3B brings up the V4L2/libcamera Camera HAL so
+         apps do not probe a non-existent camera service. -->
+    <unavailable-feature name="android.hardware.camera" />
+</permissions>

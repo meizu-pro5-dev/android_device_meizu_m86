@@ -48,6 +48,35 @@ TARGET_FORCE_PREBUILT_KERNEL := true
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/Image
 BOARD_KERNEL_IMAGE_NAME := Image
 BOARD_VENDOR_KERNEL_MODULES := $(wildcard $(DEVICE_PATH)/prebuilt/modules/*.ko)
+# Explicit topological load list for K18 modular audio/BT + Wi-Fi (matches
+# init.m86.rc vendor_modprobe invocations). Excludes s5p-mfc, modem_*, camera
+# V4L2/sensor modules, wireguard, snd-seq*, and dns_resolver until their phases.
+BOARD_VENDOR_KERNEL_MODULES_LOAD := \
+    arizona.ko \
+    arizona-ldo1.ko \
+    arizona-micsupp.ko \
+    arizona-i2c.ko \
+    snd-soc-arizona.ko \
+    snd-soc-wm8998.ko \
+    snd-soc-es705.ko \
+    snd-soc-tfa989x.ko \
+    snd-soc-es9018k2m.ko \
+    snd-soc-m86-wm8998.ko \
+    ecc.ko \
+    ecdh_generic.ko \
+    cmac.ko \
+    bluetooth.ko \
+    btbcm.ko \
+    hci_uart.ko \
+    rfcomm.ko \
+    bnep.ko \
+    hidp.ko \
+    cfg80211.ko \
+    brcmutil.ko \
+    brcmfmac.ko \
+    brcmfmac-wcc.ko \
+    brcmfmac-cyw.ko \
+    brcmfmac-bca.ko
 
 # S-Boot v0 boot.img contract (verified against live /dev/sda26 backup-sda26-bootimg.img:
 # kernel_addr=0x40080000, ramdisk_addr=0x42000000, tags_addr=0x40000100, page_size=4096).
@@ -63,11 +92,12 @@ BOARD_MKBOOTIMG_ARGS := \
     --tags_offset $(BOARD_KERNEL_TAGS_OFFSET)
 BOARD_RAMDISK_USE_XZ := true
 
-# Kernel cmdline (merged with builtin exynos7420-m86.dts /chosen/bootargs by PRO5-INITRD-r3;
-# note serial0 = &serial_2 in DTS maps physical UART2 0x14c30000 to ttySAC0).
+# Kernel cmdline (merged with builtin exynos7420-m86.dts /chosen/bootargs by PRO5-INITRD-r3).
+# Physical UART2 (0x14c30000 / ttySAC0) is unwired on PRO 5 and disabled in DTS;
+# omit console=ttySAC0 and earlycon so Android does not show a persistent serial
+# console warning. Kernel crash/boot logs remain available via ramoops@f9480000
+# (/sys/fs/pstore/console-ramoops-0).
 BOARD_KERNEL_CMDLINE := \
-    console=ttySAC0,115200n8 \
-    earlycon=exynos4210,0x14c30000 \
     log_buf_len=4M \
     androidboot.hardware=m86 \
     androidboot.boot_devices=soc@0/15570000.ufs \
@@ -118,13 +148,20 @@ HWUI_COMPILE_FOR_PERF := true
 TARGET_USES_HWC2 := true
 NUM_FRAMEBUFFER_SURFACE_BUFFERS := 3
 
-# Wi-Fi (BCM43455 PCIe via mainline brcmfmac over standard nl80211; uses stub driver-cmd lib
-# and device-local libwifi-hal-m86 loaded via /vendor/etc/wifi/vendor_hals/m86.xml)
+# Wi-Fi (BCM43455 PCIe via mainline brcmfmac over standard nl80211; uses stock
+# ANDROID_LIB_STUB in wpa_supplicant — leaving BOARD_WPA_SUPPLICANT_PRIVATE_LIB
+# unset avoids cross-namespace/AOSP-header coupling while kernel K8
+# brcmf_cfg80211_suspend handles suspend RX filtering automatically — and
+# device-local libwifi-hal-m86 loaded via /vendor/etc/wifi/vendor_hals/m86.xml).
+# WIFI_HAL_INTERFACE_COMBINATIONS selects chip mode kV3 so WifiChip's dynamic
+# reload via m86_wifi_get_supported_iface_concurrency_matrix() stays aligned
+# with current_mode_id_ (kV3).
 BOARD_WLAN_DEVICE := wlan0
 BOARD_WPA_SUPPLICANT_DRIVER := NL80211
 BOARD_HOSTAPD_DRIVER := NL80211
 WPA_SUPPLICANT_VERSION := VER_0_8_X
 WIFI_HIDL_UNIFIED_SUPPLICANT_SERVICE_RC_ENTRY := true
+WIFI_HAL_INTERFACE_COMBINATIONS := {{{STA}, 1}, {{P2P}, 1}}, {{{AP}, 1}}
 
 # Bluetooth (BCM43455 UART4 serdev hci_bcm -> AOSP btlinux AIDL HAL)
 BOARD_HAVE_BLUETOOTH := true
@@ -160,10 +197,10 @@ $(call soong_config_set_bool,lineage_health,charging_control_supports_bypass,tru
 $(call soong_config_set_bool,lineage_health,charging_control_supports_toggle,true)
 $(call soong_config_set_bool,lineage_health,charging_control_supports_deadline,false)
 
-# VINTF (Android 17 FCM 202604, pure AIDL)
+# VINTF (Android 17 FCM 202604, pure AIDL; PRODUCT_ENFORCE_VINTF_MANIFEST is
+# always true in AOSP and PRODUCT_ENFORCE_VINTF_MANIFEST_OVERRIDE is obsolete)
 DEVICE_MANIFEST_FILE += $(DEVICE_PATH)/manifests/manifest.xml
 DEVICE_FRAMEWORK_COMPATIBILITY_MATRIX_FILE += $(DEVICE_PATH)/manifests/framework_compatibility_matrix.xml
-PRODUCT_ENFORCE_VINTF_MANIFEST_OVERRIDE := true
 
 # Vendor security patch level
 VENDOR_SECURITY_PATCH := 2026-04-05

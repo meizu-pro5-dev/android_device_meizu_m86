@@ -9,8 +9,10 @@
 firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 
 # DRM / KMS (DECON7 exynos-drm) & Mali-T760 GPU (Panfrost)
-# Both card* and renderD* must be 0666 system graphics for minigbm + Panfrost.
-/dev/dri/card*                                                0666   system     graphics
+# card* is KMS master (HWC3/allocator in system:graphics -> 0660); renderD* must
+# stay 0666 so untrusted Panfrost GLES apps and mediaswcodec can open the GPU
+# render node (matches AOSP system/core/rootdir/ueventd.rc).
+/dev/dri/card*                                                0660   system     graphics
 /dev/dri/renderD*                                             0666   system     graphics
 
 # Bluetooth RFKILL (btlinux AIDL HAL unblocks Bluetooth via /dev/rfkill)
@@ -37,6 +39,9 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 # Devfreq floors for Pixel Power HAL (Mali-T760 GPU & LPDDR4 bus-mif)
 /sys/devices/platform/soc@0/14ac0000.gpu/devfreq/14ac0000.gpu min_freq  0664   system     system
 /sys/devices/platform/bus-mif/devfreq/bus-mif                 min_freq  0664   system     system
+
+# Thermal cooling device cur_state for Pixel Thermal HAL BindedCdevInfo throttling
+/sys/devices/virtual/thermal/cooling_device*                  cur_state 0664   system     system
 
 # V4L2 (s5p-mfc v9 & FIMC-BNS camera)
 /dev/video*                                                   0660   mediacodec camera

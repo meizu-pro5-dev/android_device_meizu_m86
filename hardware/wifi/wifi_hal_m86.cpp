@@ -42,6 +42,7 @@
 #include <cstdio>
 #include <cstring>
 #include <functional>
+#include <initializer_list>
 #include <map>
 #include <memory>
 #include <mutex>
@@ -1050,6 +1051,65 @@ wifi_error m86_wifi_enable_sta_channel_for_peer_network(wifi_handle handle,
     return handle ? WIFI_SUCCESS : WIFI_ERROR_INVALID_ARGS;
 }
 
+// IWifiStaIface::setDtimMultiplier() (framework screen-off path).
+// Intentional no-op ack: the kernel already does DTIM skipping and RX filtering
+// itself. Brcmfmac's brcmf_cfg80211_suspend() (kernel K8, 926eb6985 + cea5a5c15)
+// programs bcn_li_dtim and the unicast-only RX packet filter on every system
+// suspend (s2idle today, S2R later) and restores them on resume. The only knobs
+// are the brcmfmac module params suspend_rx_filter and suspend_listen_interval.
+// There is no nl80211/vendor command for a per-call DTIM multiplier, so
+// re-implementing it here would only race the kernel suspend path.
+wifi_error m86_wifi_set_dtim_config(wifi_interface_handle handle, u32 /*multiplier*/) {
+    return handle ? WIFI_SUCCESS : WIFI_ERROR_INVALID_ARGS;
+}
+
+// STA+AP is legal for brcmfmac only as single-channel concurrency (SCC).
+// Live `iw list` on BCM43455 fw 7.45.71 shows the combination
+// "#{managed}<=1, #{AP}<=1, #{P2P-client}<=1, #{P2P-device}<=1, #channels<=1".
+// Advertising it makes the framework keep STA up while starting a hotspot on
+// wlan1. When the configured SoftAP band/channel differs from the STA channel,
+// that AP start can fail where today the framework tears STA down first.
+// Keep it off until a live STA+hotspot SCC test passes, then flip to true.
+constexpr bool kAdvertiseStaApConcurrency = false;
+
+// IWifiChip dynamic iface combinations (WifiChip::retrieveDynamicIfaceCombination).
+// These mirror the brcmfmac wiphy combinations from brcmf_setup_ifmodes(),
+// which builds two combos for p2p && !rsdb chips:
+//   combo0: STA<=2 (mchan), P2P-device<=1, P2P-client/GO<=1, #channels<=2
+//   combo1: STA<=1, AP<=1, P2P-client<=1, P2P-device<=1,     #channels<=1
+// Android's P2P concurrency type is the p2p-dev iface (wpa_supplicant then
+// creates the GO/GC group iface itself), so combo0 maps to STA<=1 + P2P<=1.
+// Dual-STA is not advertised: no framework use case, and it would push the
+// AP index to wlan2. The AP-only entry keeps today's single-AP hotspot behavior.
+wifi_error m86_wifi_get_supported_iface_concurrency_matrix(
+        wifi_handle handle, wifi_iface_concurrency_matrix* matrix) {
+    if (!handle || !matrix) return WIFI_ERROR_INVALID_ARGS;
+    *matrix = {};
+
+    auto add_combo = [matrix](u32 max_ifaces,
+                              std::initializer_list<wifi_iface_limit> limits) {
+        if (matrix->num_iface_combinations >= MAX_IFACE_COMBINATIONS) return;
+        wifi_iface_combination& comb = matrix->iface_combinations[matrix->num_iface_combinations];
+        comb.max_ifaces = max_ifaces;
+        for (const wifi_iface_limit& limit : limits) {
+            if (comb.num_iface_limits >= MAX_IFACE_LIMITS) break;
+            comb.iface_limits[comb.num_iface_limits++] = limit;
+        }
+        matrix->num_iface_combinations++;
+    };
+
+    // STA + P2P (Wi-Fi Direct while connected)
+    add_combo(2, {{1, BIT(WIFI_INTERFACE_TYPE_STA)}, {1, BIT(WIFI_INTERFACE_TYPE_P2P)}});
+    if (kAdvertiseStaApConcurrency) {
+        // STA + AP (single channel)
+        add_combo(2, {{1, BIT(WIFI_INTERFACE_TYPE_STA)}, {1, BIT(WIFI_INTERFACE_TYPE_AP)}});
+    } else {
+        // AP alone (SoftAP / tethering)
+        add_combo(1, {{1, BIT(WIFI_INTERFACE_TYPE_AP)}});
+    }
+    return WIFI_SUCCESS;
+}
+
 }  // namespace
 
 extern "C" wifi_error init_wifi_vendor_hal_func_table(wifi_hal_fn* fn) {
@@ -1087,6 +1147,9 @@ extern "C" wifi_error init_wifi_vendor_hal_func_table(wifi_hal_fn* fn) {
     fn->wifi_set_radio_mode_change_handler = m86_wifi_set_radio_mode_change_handler;
     fn->wifi_enable_sta_channel_for_peer_network =
             m86_wifi_enable_sta_channel_for_peer_network;
+    fn->wifi_set_dtim_config = m86_wifi_set_dtim_config;
+    fn->wifi_get_supported_iface_concurrency_matrix =
+            m86_wifi_get_supported_iface_concurrency_matrix;
 
     return WIFI_SUCCESS;
 }

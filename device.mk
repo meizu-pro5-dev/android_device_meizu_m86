@@ -16,7 +16,7 @@ PRODUCT_SHIPPING_API_LEVEL := 22
 # Dalvik / ART heap configuration for 4 GiB RAM (without this ART defaults to 16 MiB growth limit -> SystemUI OOM)
 $(call inherit-product, frameworks/native/build/phone-xhdpi-4096-dalvik-heap.mk)
 
-# Mainline 6.6.144-m86-a17 kernel (GCC-built, non-GKI); keep full FCM 202604 HAL VINTF
+# Mainline 6.6.144-m86-a17 kernel (Clang 18 + LLD RELR, non-GKI); keep full FCM 202604 HAL VINTF
 # enforcement while skipping kernel-config matrix check (FCM 202604 expects 6.18 GKI).
 PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := false
 
@@ -219,6 +219,7 @@ PRODUCT_COPY_FILES += \
 # Hardware feature permissions
 PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/handheld_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/handheld_core_hardware.xml \
+    $(LOCAL_PATH)/configs/permissions/m86_unavailable_features.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/m86_unavailable_features.xml \
     frameworks/native/data/etc/android.hardware.touchscreen.multitouch.jazzhand.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.touchscreen.multitouch.jazzhand.xml \
     frameworks/native/data/etc/android.hardware.usb.accessory.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.usb.accessory.xml \
     frameworks/native/data/etc/android.hardware.usb.host.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.usb.host.xml \

@@ -6,7 +6,6 @@
 #
 
 # SoC identification
-ro.chipname=exynos7420
 ro.soc.manufacturer=Samsung
 ro.soc.model=Exynos 7420
 
@@ -36,7 +35,7 @@ bluetooth.profile.opp.enabled?=true
 bluetooth.profile.pan.nap.enabled?=true
 bluetooth.profile.pan.panu.enabled?=true
 bluetooth.profile.pbap.server.enabled?=true
-bluetooth.profile.sap.server.enabled?=true
+bluetooth.profile.sap.server.enabled?=false
 
 # Wi-Fi (BCM43455 PCIe via brcmfmac)
 wifi.interface=wlan0
