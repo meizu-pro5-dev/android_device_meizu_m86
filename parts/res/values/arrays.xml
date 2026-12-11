@@ -25,4 +25,17 @@
         <item>slow</item>
         <item>min_phase</item>
     </string-array>
+
+    <string-array name="mback_haptic_entries">
+        <item>@string/mback_haptic_off</item>
+        <item>@string/mback_haptic_light</item>
+        <item>@string/mback_haptic_medium</item>
+        <item>@string/mback_haptic_strong</item>
+    </string-array>
+    <string-array name="mback_haptic_values" translatable="false">
+        <item>0</item>
+        <item>1</item>
+        <item>2</item>
+        <item>3</item>
+    </string-array>
 </resources>

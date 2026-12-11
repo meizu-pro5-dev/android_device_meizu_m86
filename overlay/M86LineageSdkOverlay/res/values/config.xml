@@ -15,6 +15,23 @@
     <!-- Hardware wake keys: Home (1) -->
     <integer name="config_deviceHardwareWakeKeys">1</integer>
 
+    <!-- Default long-press Home action in pure mBack mode: 2 = Recent apps
+         (matches Meizu M6 Note m1721; user-customizable in Settings -> System -> Buttons) -->
+    <integer name="config_longPressOnHomeBehavior">2</integer>
+
+    <!-- Device key handlers: retain LineageParts gesture handler and register
+         M86Parts mBack KeyHandler (haptics, touch sound, post-Home anti-mistouch guard,
+         and interactive physical Home suppression when FORCE_SHOW_NAVBAR is enabled) -->
+    <string-array name="config_deviceKeyHandlerLibs" translatable="false">
+        <item>/system_ext/priv-app/LineageParts/LineageParts.apk</item>
+        <item>/system_ext/priv-app/M86Parts/M86Parts.apk</item>
+    </string-array>
+
+    <string-array name="config_deviceKeyHandlerClasses" translatable="false">
+        <item>org.lineageos.lineageparts.gestures.KeyHandler</item>
+        <item>org.lineageos.m86parts.mback.KeyHandler</item>
+    </string-array>
+
     <!-- Advanced reboot actions (Meizu PRO 5 uses fastboot/reboot-mode, not Download Mode) -->
     <string-array name="config_restartActionsList" translatable="false">
         <item>restart</item>

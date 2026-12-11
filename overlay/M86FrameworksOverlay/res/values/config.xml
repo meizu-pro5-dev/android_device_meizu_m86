@@ -6,9 +6,12 @@
      Framework resource overlay for Meizu PRO 5 (m86 / Exynos 7420, 5.7" 1080x1920 AMOLED).
 -->
 <resources>
-    <!-- Enable on-screen navigation bar so Gesture Navigation (edge back, swipe up)
-         and 3-button Navigation Mode switching work in SystemUI & Settings. -->
-    <bool name="config_showNavigationBar">true</bool>
+    <!-- Meizu PRO 5 ships with physical/capacitive mBack hardware navigation.
+         Keep default on-screen navigation bar disabled so LineageOS's
+         "Enable on-screen nav bar" (FORCE_SHOW_NAVBAR + IKeyDisabler) cleanly
+         switches between pure mBack hardware navigation (OFF) and on-screen
+         3-button / Gesture navigation (ON). -->
+    <bool name="config_showNavigationBar">false</bool>
 
     <!-- Mainline m86_wm8998 reports 3.5mm jack insert/remove via /dev/input/event*
          (SW_HEADPHONE_INSERT / SW_MICROPHONE_INSERT), not legacy /sys/class/switch/h2w. -->

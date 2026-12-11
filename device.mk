@@ -82,6 +82,7 @@ PRODUCT_COPY_FILES += \
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/keylayout/gpio-keys.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/gpio-keys.kl \
     $(LOCAL_PATH)/configs/keylayout/fpc1155-mback.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/fpc1155-mback.kl \
+    $(LOCAL_PATH)/configs/keylayout/uinput-fpc.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/uinput-fpc.kl \
     $(LOCAL_PATH)/configs/idc/Meizu_PRO_5_ST_FTS.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Meizu_PRO_5_ST_FTS.idc
 
 # Graphics: minigbm (AIDL IAllocator V3 + native mapper@5.0) + drm_hwcomposer (AIDL HWC3 V5)
@@ -142,10 +143,12 @@ PRODUCT_PACKAGES += \
 PRODUCT_PACKAGES += \
     vendor.lineage.touch-service.m86
 
-# KeyMint (Hybrid pure-AIDL V4 + TrustZone HAT verifier) & TEE Gatekeeper (07061000.tlbin)
+# KeyMint (Hybrid pure-AIDL V4 + TrustZone HAT verifier), TEE Gatekeeper (07061000.tlbin),
+# and Class 3 STRONG Fingerprint HAL (FPC1150B 0401.tlbin + 0702.tlbin Secure SPI4 + mBack)
 PRODUCT_PACKAGES += \
     android.hardware.security.keymint-service.m86 \
-    android.hardware.gatekeeper-service.m86
+    android.hardware.gatekeeper-service.m86 \
+    android.hardware.biometrics.fingerprint-service.m86
 
 # Audio (Meizu PRO 5 ALSA + ES9018K2M Hi-Fi 2.0 AIDL HAL & Settings UI)
 PRODUCT_PACKAGES += \
@@ -165,7 +168,8 @@ PRODUCT_PACKAGES += \
     aidl_audio_set_scenarios_bfbs \
     aidl_default_audio_set_scenarios_json \
     hfp_codec_capabilities_xml \
-    M86Parts
+    M86Parts \
+    privapp-permissions-m86parts.xml
 
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.audio.ihaladaptervendorextension_enabled=true
@@ -226,6 +230,7 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/handheld_core_hardware.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/handheld_core_hardware.xml \
     $(LOCAL_PATH)/configs/permissions/m86_unavailable_features.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/m86_unavailable_features.xml \
     frameworks/native/data/etc/android.hardware.touchscreen.multitouch.jazzhand.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.touchscreen.multitouch.jazzhand.xml \
+    frameworks/native/data/etc/android.hardware.fingerprint.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.fingerprint.xml \
     frameworks/native/data/etc/android.hardware.usb.accessory.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.usb.accessory.xml \
     frameworks/native/data/etc/android.hardware.usb.host.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.usb.host.xml \
     frameworks/native/data/etc/android.hardware.wifi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.xml \
@@ -246,12 +251,13 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.software.picture_in_picture.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.picture_in_picture.xml \
     frameworks/native/data/etc/android.software.midi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.midi.xml
 
-# Phase 2D Stage 1/2 TEE & Gatekeeper/KeyMint diagnostic probes & hung-task detector on debug builds
+# Phase 2D Stage 1/2/3 TEE, Gatekeeper/KeyMint & Fingerprint probes + hung-task detector on debug builds
 # (reboots on 120s I/O deadlock instead of silent hang)
 ifneq ($(TARGET_BUILD_VARIANT),user)
 PRODUCT_PACKAGES += \
     m86_tee_probe \
-    m86_gk_km_test
+    m86_gk_km_test \
+    m86_fp_test
 
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.khungtask.enable=true \

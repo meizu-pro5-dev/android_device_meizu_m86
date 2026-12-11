@@ -8,15 +8,26 @@ android_app {
     manifest: "AndroidManifest.xml",
     certificate: "platform",
     platform_apis: true,
+    privileged: true,
+    required: ["privapp-permissions-m86parts.xml"],
     system_ext_specific: true,
 
     static_libs: [
         "androidx.appcompat_appcompat",
         "androidx.preference_preference",
         "com.google.android.material_material",
+        "org.lineageos.platform.internal",
     ],
 
     optimize: {
         proguard_flags_files: ["proguard.flags"],
     },
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-m86parts.xml",
+    system_ext_specific: true,
+    sub_dir: "permissions",
+    src: "privapp-permissions-m86parts.xml",
+    filename_from_src: true,
 }

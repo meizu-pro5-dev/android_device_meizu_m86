@@ -1,0 +1,57 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Copyright (C) 2026 Meizu PRO 5 Mainline Project
+  SPDX-License-Identifier: Apache-2.0
+-->
+<PreferenceScreen xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:app="http://schemas.android.com/apk/res-auto"
+    android:title="@string/mback_settings_title">
+
+    <Preference
+        android:key="mback_mode_status"
+        android:title="@string/mback_mode_status_title"
+        android:summary="@string/mback_mode_hardware_summary"
+        app:iconSpaceReserved="false" />
+
+    <PreferenceCategory
+        android:key="mback_feedback_category"
+        android:title="@string/mback_feedback_category"
+        app:iconSpaceReserved="false">
+
+        <ListPreference
+            android:key="mback_haptic_strength"
+            android:title="@string/mback_haptic_title"
+            android:entries="@array/mback_haptic_entries"
+            android:entryValues="@array/mback_haptic_values"
+            android:defaultValue="2"
+            app:useSimpleSummaryProvider="true"
+            app:iconSpaceReserved="false" />
+
+        <SwitchPreferenceCompat
+            android:key="mback_touch_sound"
+            android:title="@string/mback_touch_sound_title"
+            android:summary="@string/mback_touch_sound_summary"
+            android:defaultValue="false"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+    <PreferenceCategory
+        android:key="mback_navbar_category"
+        android:title="@string/mback_navbar_category"
+        app:iconSpaceReserved="false">
+
+        <SwitchPreferenceCompat
+            android:key="mback_keep_home_with_navbar"
+            android:title="@string/mback_keep_home_title"
+            android:summary="@string/mback_keep_home_summary"
+            android:defaultValue="false"
+            app:iconSpaceReserved="false" />
+
+        <Preference
+            android:key="mback_open_button_settings"
+            android:title="@string/mback_open_buttons_title"
+            android:summary="@string/mback_open_buttons_summary"
+            app:iconSpaceReserved="false" />
+    </PreferenceCategory>
+
+</PreferenceScreen>

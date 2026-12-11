@@ -1,0 +1,232 @@
+From 3137ee4b3fd4265a903ab62e6bf918ac7d0212f4 Mon Sep 17 00:00:00 2001
+From: m86-patch <m86@localhost>
+Date: Fri, 11 Dec 2026 17:58:09 +0000
+Subject: [PATCH] fw/b: Add support for runtime toggle of navbar
+
+Forward-port LineageOS 23.0 FORCE_SHOW_NAVBAR runtime navbar toggle
+(commit f876555162) to Android 17 / LineageOS 24.0 DisplayPolicy and
+wire live toggle in SystemUI NavigationBarControllerImpl (updating both
+classic NavigationBar and Android 17 phone TaskbarDelegate plus
+LauncherProxyService SYSUI_STATE_NAVIGATION_BAR_DISABLED) so hardware-key
+devices such as Meizu PRO 5 mBack switch seamlessly between pure hardware
+navigation and on-screen 3-button / Gesture navigation without rebooting.
+
+Change-Id: I29cf93d2911d5ffe900e1cff160b140291887ee1
+---
+ .../NavigationBarControllerImpl.java          | 46 +++++++++++++++++++
+ .../com/android/server/wm/DisplayPolicy.java  | 46 ++++++++++++++++++-
+ 2 files changed, 90 insertions(+), 2 deletions(-)
+
+diff --git a/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarControllerImpl.java b/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarControllerImpl.java
+index 3cb8771cf..61ae11f50 100644
+--- a/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarControllerImpl.java
++++ b/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarControllerImpl.java
+@@ -23,11 +23,16 @@ import static com.android.wm.shell.Flags.enableTaskbarOnPhones;
+ import android.content.Context;
+ import android.content.pm.ActivityInfo;
+ import android.content.res.Configuration;
++import android.database.ContentObserver;
+ import android.hardware.devicestate.DeviceStateManager;
+ import android.hardware.display.DisplayManager;
+ import android.os.Bundle;
++import android.os.Handler;
++import android.os.Looper;
+ import android.os.RemoteException;
++import android.os.SystemProperties;
+ import android.os.Trace;
++import android.os.UserHandle;
+ import android.util.Log;
+ import android.util.SparseArray;
+ import android.util.SparseBooleanArray;
+@@ -71,6 +76,8 @@ import dalvik.annotation.optimization.NeverCompile;
+ 
+ import kotlinx.coroutines.CoroutineDispatcher;
+ 
++import lineageos.providers.LineageSettings;
++
+ import java.io.PrintWriter;
+ import java.util.Optional;
+ import java.util.concurrent.Executor;
+@@ -91,6 +98,7 @@ public class NavigationBarControllerImpl implements
+     private final SecureSettings mSecureSettings;
+     private final DisplayTracker mDisplayTracker;
+     private final DisplayManager mDisplayManager;
++    private final LauncherProxyService mLauncherProxyService;
+     private final TaskbarDelegate mTaskbarDelegate;
+     private final NavBarHelper mNavBarHelper;
+     private int mNavMode;
+@@ -153,6 +161,7 @@ public class NavigationBarControllerImpl implements
+         configurationController.addCallback(this);
+         mConfigChanges.applyNewConfig(mContext.getResources());
+         mNavMode = navigationModeController.addListener(this);
++        mLauncherProxyService = launcherProxyService;
+         mNavBarHelper = navBarHelper;
+         mTaskbarDelegate = taskbarDelegate;
+         mTaskbarDelegate.setDependencies(commandQueue, launcherProxyService,
+@@ -163,9 +172,46 @@ public class NavigationBarControllerImpl implements
+                 mainCoroutineDispatcher);
+         mIsLargeScreen = isLargeScreen(mContext);
+         mIsPhone = determineIfPhone(mContext, deviceStateManager);
++        if (mContext.getContentResolver() != null) {
++            mContext.getContentResolver().registerContentObserver(
++                    LineageSettings.System.getUriFor(LineageSettings.System.FORCE_SHOW_NAVBAR),
++                    false,
++                    new ContentObserver(new Handler(Looper.getMainLooper())) {
++                        @Override
++                        public void onChange(boolean selfChange) {
++                            mExecutor.execute(
++                                    NavigationBarControllerImpl.this::onForceShowNavbarChanged);
++                        }
++                    },
++                    UserHandle.USER_ALL);
++        }
+         dumpManager.registerDumpable(this);
+     }
+ 
++    private void onForceShowNavbarChanged() {
++        final int displayId = mDisplayTracker.getDefaultDisplayId();
++        final boolean forceShow = LineageSettings.System.getIntForUser(
++                mContext.getContentResolver(),
++                LineageSettings.System.FORCE_SHOW_NAVBAR, 0,
++                UserHandle.USER_CURRENT) == 1;
++        boolean baseHasNavBar = mContext.getResources().getBoolean(R.bool.config_showNavigationBar);
++        final String navBarOverride = SystemProperties.get("qemu.hw.mainkeys");
++        if ("1".equals(navBarOverride)) {
++            baseHasNavBar = false;
++        } else if ("0".equals(navBarOverride)) {
++            baseHasNavBar = true;
++        }
++        final boolean hasNavBar = baseHasNavBar || forceShow;
++        mHasNavBarOrTaskbar.put(displayId, hasNavBar);
++        if (hasNavBar) {
++            updateNavbarForTaskbar();
++        } else {
++            mTaskbarDelegate.destroy();
++            removeNavigationBar(displayId);
++        }
++        mLauncherProxyService.updateSystemUiStateFlags();
++    }
++
+     private boolean determineIfPhone(Context context, DeviceStateManager deviceStateManager) {
+         if (android.hardware.devicestate.feature.flags.Flags.deviceStatePropertyMigration()) {
+             return !Utils.isDeviceFoldable(context.getResources(), deviceStateManager);
+diff --git a/services/core/java/com/android/server/wm/DisplayPolicy.java b/services/core/java/com/android/server/wm/DisplayPolicy.java
+index bd981c8d9..79c6c780c 100644
+--- a/services/core/java/com/android/server/wm/DisplayPolicy.java
++++ b/services/core/java/com/android/server/wm/DisplayPolicy.java
+@@ -107,10 +107,12 @@ import android.app.ActivityThread;
+ import android.app.LoadedApk;
+ import android.app.ResourcesManager;
+ import android.app.WindowConfiguration;
++import android.content.ContentResolver;
+ import android.content.Context;
+ import android.content.Intent;
+ import android.content.res.Configuration;
+ import android.content.res.Resources;
++import android.database.ContentObserver;
+ import android.graphics.Insets;
+ import android.graphics.PixelFormat;
+ import android.graphics.Rect;
+@@ -171,6 +173,8 @@ import com.android.server.statusbar.StatusBarManagerInternal;
+ import com.android.server.wallpaper.WallpaperManagerInternal;
+ import com.android.wm.shell.Flags;
+ 
++import lineageos.providers.LineageSettings;
++
+ import java.io.PrintWriter;
+ import java.util.ArrayList;
+ import java.util.Arrays;
+@@ -274,6 +278,7 @@ public class DisplayPolicy {
+ 
+     private volatile boolean mHasStatusBar;
+     private volatile boolean mHasNavigationBar;
++    private volatile boolean mForceNavbar;
+     // Can the navigation bar ever move to the side?
+     private volatile boolean mNavigationBarCanMove;
+     private volatile boolean mNavigationBarAlwaysShowOnSideGesture;
+@@ -434,6 +439,8 @@ public class DisplayPolicy {
+     private final ForceShowNavBarSettingsObserver mForceShowNavBarSettingsObserver;
+     private boolean mForceShowNavigationBarEnabled;
+ 
++    private SettingsObserver mSettingsObserver;
++
+     private class PolicyHandler extends Handler {
+ 
+         PolicyHandler(Looper looper) {
+@@ -706,6 +713,9 @@ public class DisplayPolicy {
+             } else if ("0".equals(navBarOverride)) {
+                 mHasNavigationBar = true;
+             }
++
++            // Register content observer only for main display
++            mSettingsObserver = new SettingsObserver(mHandler);
+         } else {
+             mHasStatusBar = false;
+             mHasNavigationBar = mDisplayContent.isSystemDecorationsSupported();
+@@ -746,6 +756,35 @@ public class DisplayPolicy {
+         }
+     }
+ 
++    private class SettingsObserver extends ContentObserver {
++        SettingsObserver(Handler handler) {
++            super(handler);
++            ContentResolver resolver = mContext.getContentResolver();
++            resolver.registerContentObserver(LineageSettings.System.getUriFor(
++                    LineageSettings.System.FORCE_SHOW_NAVBAR), false, this,
++                    UserHandle.USER_ALL);
++            updateSettings(false /* notify */);
++        }
++
++        @Override
++        public void onChange(boolean selfChange) {
++            updateSettings(true /* notify */);
++        }
++    }
++
++    public void updateSettings(boolean notify) {
++        ContentResolver resolver = mContext.getContentResolver();
++        mForceNavbar = LineageSettings.System.getIntForUser(resolver,
++                LineageSettings.System.FORCE_SHOW_NAVBAR, 0,
++                UserHandle.USER_CURRENT) == 1;
++        if (notify) {
++            synchronized (mLock) {
++                onConfigurationChanged();
++                mDisplayContent.updateSystemGestureExclusion();
++            }
++        }
++    }
++
+     void systemReady() {
+         if (!com.android.window.flags.Flags.enableTransientGestureInSystemUi()) {
+             mSystemGestures.systemReady();
+@@ -803,7 +842,7 @@ public class DisplayPolicy {
+     }
+ 
+     public boolean hasNavigationBar() {
+-        return mHasNavigationBar;
++        return mHasNavigationBar || mForceNavbar;
+     }
+ 
+     void updateHasNavigationBarIfNeeded() {
+@@ -823,7 +862,7 @@ public class DisplayPolicy {
+     }
+ 
+     boolean hasSideGestures() {
+-        return mHasNavigationBar && (mLeftGestureInset > 0 || mRightGestureInset > 0);
++        return hasNavigationBar() && (mLeftGestureInset > 0 || mRightGestureInset > 0);
+     }
+ 
+     public boolean navigationBarCanMove() {
+@@ -3424,6 +3463,9 @@ public class DisplayPolicy {
+         mDisplayContent.mTransitionController.unregisterLegacyListener(mAppTransitionListener);
+         mHandler.post(mGestureNavigationSettingsObserver::unregister);
+         mHandler.post(mForceShowNavBarSettingsObserver::unregister);
++        if (mSettingsObserver != null) {
++            mContext.getContentResolver().unregisterContentObserver(mSettingsObserver);
++        }
+         if (mService.mPointerLocationEnabled) {
+             setPointerLocationEnabled(false);
+         }
+-- 
+2.43.0
+

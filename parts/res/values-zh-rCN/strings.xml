@@ -55,4 +55,28 @@
     <string name="hifi_tile_subtitle_active_high">已激活 · 高增益</string>
     <string name="hifi_tile_subtitle_active_clamped">已激活 · 低增益（限幅）</string>
     <string name="hifi_tile_subtitle_active_lineout">已激活 · 线路输出</string>
+
+    <!-- mBack 按键设置 -->
+    <string name="mback_settings_title">mBack 按键</string>
+    <string name="mback_settings_summary">轻触返回反馈与屏幕导航栏联动策略</string>
+
+    <string name="mback_mode_status_title">当前导航模式</string>
+    <string name="mback_mode_hardware_summary">纯 mBack 实体导航（已隐藏屏幕导航栏）\n轻触返回 · 按下回到桌面 · 长按最近任务</string>
+    <string name="mback_mode_navbar_summary">屏幕导航栏 / 手势导航已启用\n轻触返回已禁用；息屏亮屏与指纹解锁始终保持可用</string>
+
+    <string name="mback_feedback_category">轻触返回反馈</string>
+    <string name="mback_haptic_title">轻触震动强度</string>
+    <string name="mback_haptic_off">关闭</string>
+    <string name="mback_haptic_light">轻微</string>
+    <string name="mback_haptic_medium">标准</string>
+    <string name="mback_haptic_strong">强烈</string>
+
+    <string name="mback_touch_sound_title">轻触提示音</string>
+    <string name="mback_touch_sound_summary">非静音模式下，轻触返回时播放清脆按键音</string>
+
+    <string name="mback_navbar_category">导航栏联动</string>
+    <string name="mback_keep_home_title">开启屏幕导航栏时保留按下 Home</string>
+    <string name="mback_keep_home_summary">关闭时，启用屏幕导航栏会同步禁用轻触返回与亮屏按下 Home（不影响息屏按 Home 亮屏和指纹解锁）</string>
+    <string name="mback_open_buttons_title">按键与导航栏设置</string>
+    <string name="mback_open_buttons_summary">切换「启用屏幕上的导航栏」，或自定义 Home 长按与双击动作</string>
 </resources>

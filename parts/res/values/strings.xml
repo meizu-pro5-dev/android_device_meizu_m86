@@ -55,4 +55,28 @@
     <string name="hifi_tile_subtitle_active_high">Active · High</string>
     <string name="hifi_tile_subtitle_active_clamped">Active · Low (Clamped)</string>
     <string name="hifi_tile_subtitle_active_lineout">Active · Line Out</string>
+
+    <!-- mBack button settings -->
+    <string name="mback_settings_title">mBack button</string>
+    <string name="mback_settings_summary">Light-touch feedback &amp; on-screen navigation bar behavior</string>
+
+    <string name="mback_mode_status_title">Current navigation mode</string>
+    <string name="mback_mode_hardware_summary">Pure mBack hardware navigation (on-screen nav bar hidden)\nLight touch: Back · Press: Home · Long-press: Recents</string>
+    <string name="mback_mode_navbar_summary">On-screen navigation bar / Gesture mode active\nLight-touch Back is disabled; screen-off wake &amp; fingerprint unlock remain active</string>
+
+    <string name="mback_feedback_category">Light-touch feedback</string>
+    <string name="mback_haptic_title">Vibration strength</string>
+    <string name="mback_haptic_off">Off</string>
+    <string name="mback_haptic_light">Light</string>
+    <string name="mback_haptic_medium">Medium</string>
+    <string name="mback_haptic_strong">Strong</string>
+
+    <string name="mback_touch_sound_title">Touch sound</string>
+    <string name="mback_touch_sound_summary">Play a subtle click on light-touch Back when ringer is normal</string>
+
+    <string name="mback_navbar_category">Navigation bar integration</string>
+    <string name="mback_keep_home_title">Keep physical Home press with nav bar</string>
+    <string name="mback_keep_home_summary">Off: disable both light-touch Back and interactive Home press when on-screen nav bar is enabled. Screen-off wake and fingerprint unlock are unaffected.</string>
+    <string name="mback_open_buttons_title">Buttons &amp; navigation bar</string>
+    <string name="mback_open_buttons_summary">Toggle on-screen nav bar and customize Home long-press / double-tap actions</string>
 </resources>
