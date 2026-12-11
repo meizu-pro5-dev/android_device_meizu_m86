@@ -14,25 +14,20 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 - **Kernel release:** `6.6.144-m86-a17+`
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `32,712` B (`31.9 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / base commit:** `android17-m86` @ `18ac8960f` + uncommitted Phase 2.5B tree:
-  - `drivers/input/touchscreen/st_fts.c` + `exynos7420-m86.dts`: drop `regulator-always-on` on `m86_touch_3v3` (LDO21) and `m86_touch_1v8` (LDO23); switch to explicit balanced regulator control, clean power-off on display blank/suspend and stay off over system resume when `dt2w_enable=0`, ESD power-cycle recovery (100 ms discharge) on warm-reboot probe timeout, gesture sleep-out timeout, `0x0f/0x0a` error event, or consecutive FIFO I2C faults; preserve `dt2w_enable=1` rails + wake IRQ in gesture mode (`0xad`) across blank and suspend.
-  - `arch/arm64/boot/dts/exynos/exynos7.dtsi` + `m86-android17.fragment` + `check-android17-kconfig.py`: add single `pmu-a53` (SPI 32–35, `cpu_apollo0..3`) and `pmu-a57` (SPI 56–59, `cpu_atlas0..3`) nodes and enable `CONFIG_ARM_PMU=y` (`CONFIG_HW_PERF_EVENTS=y`, `CONFIG_ARM_PMUV3=y`).
-  - `drivers/media/platform/nxp/imx-mipi-csis.c`: poll `MIPI_CSIS_CMN_CTRL_RESET` clear (`read_poll_timeout_atomic`, 10 us / 100 us) on Exynos 7420 CSIS v3.4 and propagate timeout errors through `mipi_csis_start_stream()` / `mipi_csis_s_stream()`.
-  - `drivers/char/hw_random/exynos-trng.c`: align SMC retry count (`1000`) and transient `HWRNG_RET_TEST_ERROR` (`-EAGAIN` / single startup re-run) with vendor `exyswd-rng` (live `prng_seeder` race closed in `init.m86.rc` `early-init`).
-  - `drivers/power/supply/bq27532_battery.c`: retry transient `-ENXIO`/`-EAGAIN`/`-ETIMEDOUT` I2C NACKs up to 3 attempts (10–15 ms spacing, never retrying `-ESHUTDOWN` or suspended state).
-  - `drivers/iio/imu/cwmcu.c`: demote benign post-reset STM32 FW 3.0 absent-BOM I2C probe NACKs (`buf[0] == 0xf1` within 1 s post-reset window) to `dev_dbg`, preserving `dev_warn_ratelimited` for all runtime and non-BOM MCU errors.
-  - `arch/arm64/boot/dts/exynos/exynos7420-m86.dts` (`audio_codec_wm8998`): add `wlf,gpio-defaults` (5× `ARIZONA_GP_DEFAULT`, preserving chip defaults while eliminating `Failed to parse GPIO defaults: -22`), drop deprecated duplicate `wlf,reset`, and rename `wlf,ldoena` → `wlf,ldoena-gpios`.
-- **Image & TWRP headroom:** `Image` `16,568,328` B (`15.80 MiB`, `+71,680` B vs Phase 2.5A for `ARM_PMU`/`ARM_PMUV3` + `st_fts` ESD); BOOT headroom `8,593,400` B (`8.20 MiB`); TWRP 12.1 estimate (`12.35 MiB` LZMA ramdisk budget) `29,518,241` B (`28.15 MiB`) → `4,036,191` B (`3.85 MiB`) before `32 MiB`.
-- **Vermagic (all 56 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
+- **Kernel branch / base commit:** `android17-m86` @ `63e649f04` + uncommitted Phase 2D Stage 1 tree:
+  - `drivers/gud/` + `drivers/{Kconfig,Makefile}` + `m86-android17.fragment` + `check-android17-kconfig.py`: port Trustonic MobiCore (`t-base-EXYNOS64-Android-302A-V015-681_681`, `MCDRVMODULEAPI 1.1`) normal-world driver as loadable module `CONFIG_TRUSTONIC_MOBICORE=m` (`mcDrvModule.ko`, `depends=` empty, exposes `/dev/mobicore` and `/dev/mobicore-user`, netlink protocol 17 stub, CPU0 MPIDR `0x100` fastcall kthread worker, `arm_smccc_smc()` for AArch64 SMC calls, 0 PMU `0x105c0818` access, 0 Clang 18 warnings).
+  - `arch/arm64/boot/dts/exynos/exynos7420-m86.dts`: add root `mobicore` DT node (`compatible = "trustonic,mobicore"; interrupts = <GIC_SPI 214 IRQ_TYPE_EDGE_RISING>;`).
+- **Image & TWRP headroom:** `Image` `16,568,328` B (`15.80 MiB`, `+0` B vs Phase 2.5B because `mcDrvModule.ko` is modular `=m`); BOOT headroom `8,593,400` B (`8.20 MiB`); TWRP 12.1 estimate (`12.35 MiB` LZMA ramdisk budget) `29,518,241` B (`28.15 MiB`) → `4,036,191` B (`3.85 MiB`) before `32 MiB`.
+- **Vermagic (all 57 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `16,568,328` | `f1f42a78ebfe020ca091a9a0af8bc8aceca1ba6cb693c482a47128b19377771e` |
-| `exynos7420-m86.dtb` | `76,448` | `c7425369586b5c4c81d7075ff04894fcc1e863aa6896f7451209c5171179499d` |
+| `Image` | `16,568,328` | `090d189e4b5d21aecc676964a0fe4d9a9ac19d717851da9f0ebdeb8c8f4f21f4` |
+| `exynos7420-m86.dtb` | `76,524` | `1ec99bfef26d3eb3f87f50ab78e8464bc64f70fa89a91746fb0be13992e09c49` |
 
-- **Modules (`modules/*.ko`):** `56` active modules from `out-kernel/modules.order` (`6,151,120` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `98c1947f8e7438b0b9aa7786be444ff156db666c0c4c8347957234f85e4c40cd`
+- **Modules (`modules/*.ko`):** `57` active modules from `out-kernel/modules.order` (`6,224,112` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `a5bbba6471e29f13b7d2d57b763fff574c00968c521cf5dbac9e57038616e8cf`
 
 ### Staged Module Checksums (sorted)
 
@@ -67,6 +62,7 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `libcurve25519-generic.ko` | `33,760` | `01c73ff7833c8dd413d6c2c06185db45404440f502b8a270791238a8a4a89745` |
 | `libcurve25519.ko` | `4,832` | `6327c2c0f155af8142d2eb3b890eb2a3dbe2c5748df79bf1fc6ece16e2596ded` |
 | `mc.ko` | `64,936` | `710e435264158946208bab845f8a444112a8b4c3c01614af33e753ab367585e5` |
+| `mcDrvModule.ko` | `72,992` | `787d94b2b5f56b1bfbe9916f4358969c8247e0079f0fd861070db693cc3fe574` |
 | `mipi-lli.ko` | `53,856` | `dd501d58a62862a9a2185e0f3f98acfd012ee8559a0678b35c5060eb9746b9cc` |
 | `modem_if.ko` | `180,648` | `0e220c40a2e458e5e0d08a8699ee57d8ee622206c1ce6d9bbf5b06f162d656e0` |
 | `modem_spi_boot.ko` | `14,840` | `5cd541c4ad99e1968b280d98aeab17a2e7b5145342cf0a770383b217424b25cf` |

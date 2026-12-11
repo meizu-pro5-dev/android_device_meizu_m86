@@ -326,6 +326,13 @@ CONFIG_BT_HIDP=m
 CONFIG_BT_HCIUART=m
 CONFIG_BT_BCM=m
 
+# ------------------------------------------------------------------------------
+# 11. Phase 2D: Trustonic MobiCore (t-base 302A) TEE driver (=m, 0 B boot bloat)
+# ------------------------------------------------------------------------------
+# Provides /dev/mobicore and /dev/mobicore-user for Flyme 8 mcDriverDaemon
+# (loaded from /vendor/lib/modules/mcDrvModule.ko via vendor_modprobe).
+CONFIG_TRUSTONIC_MOBICORE=m
+
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
 # uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.
 CONFIG_DEBUG_INFO_NONE=y
