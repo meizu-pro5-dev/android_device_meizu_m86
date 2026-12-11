@@ -1,0 +1,23 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Trustonic MobiCore (t-base 302A) TEE daemon & persistent storage setup
+# for Meizu PRO 5 (m86 / Exynos 7420).
+#
+
+on post-fs-data
+    # FBE-ready persistent storage for MobiCore registry & TEE Gatekeeper records.
+    # encryption=Attempt works both unencrypted today and under FBE v2 (Phase 4-Sec).
+    mkdir /data/vendor/mobicore 0700 system system encryption=Attempt
+    mkdir /data/vendor/mobicore/TbStorage 0700 system system encryption=Attempt
+    mkdir /data/vendor/gatekeeper 0700 system system encryption=Attempt
+    start mobicore
+
+service mobicore /vendor/bin/mcDriverDaemon -r /vendor/app/mcRegistry/020a0000000000000000000000000000.drbin -r /vendor/app/mcRegistry/04020000000000000000000000000000.tlbin -r /vendor/app/mcRegistry/07020000000000000000000000000000.tlbin
+    class core
+    user system
+    group system
+    seclabel u:r:tee:s0
+    setenv MC_AUTH_TOKEN_PATH /data/vendor/mobicore
+    disabled

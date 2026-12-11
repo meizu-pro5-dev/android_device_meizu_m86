@@ -21,6 +21,10 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 # NFC (NXP PN547/PN65T raw NCI char device -> android.hardware.nfc-service.nxp)
 /dev/pn544                                                    0660   nfc        nfc
 
+# Trustonic MobiCore TEE (mcDrvModule -> mcDriverDaemon, Gatekeeper, KeyMint, Fingerprint HALs)
+/dev/mobicore                                                 0600   system     system
+/dev/mobicore-user                                            0660   system     system
+
 # IIO sensor char devices (m86-cwmcu kfifo, pa12203001 threshold event fd)
 /dev/iio:device*                                              0660   system     system
 

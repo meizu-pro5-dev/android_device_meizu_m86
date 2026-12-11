@@ -66,6 +66,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/init/init.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.rc \
     $(LOCAL_PATH)/init/init.m86.power.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.power.rc \
     $(LOCAL_PATH)/init/init.m86.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.usb.rc \
+    $(LOCAL_PATH)/init/init.m86.tee.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.m86.tee.rc \
     $(LOCAL_PATH)/init/ueventd.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc
 
 # Unified native vendor identity tool (reads private slots 0/1/2 for serial, Wi-Fi MAC, BT BDADDR)
@@ -245,8 +246,12 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.software.picture_in_picture.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.picture_in_picture.xml \
     frameworks/native/data/etc/android.software.midi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.midi.xml
 
-# Hung-task detector on debug builds (reboots on 120s I/O deadlock instead of silent hang)
+# Phase 2D Stage 1 TEE diagnostic probe & hung-task detector on debug builds
+# (reboots on 120s I/O deadlock instead of silent hang)
 ifneq ($(TARGET_BUILD_VARIANT),user)
+PRODUCT_PACKAGES += \
+    m86_tee_probe
+
 PRODUCT_SYSTEM_PROPERTIES += \
     ro.khungtask.enable=true \
     ro.khungtask.timeout=120

@@ -1,0 +1,25 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Phase 2D Stage 1 Trustonic MobiCore TEE verification tool (m86_tee_probe).
+// Dynamically loads /vendor/lib64/libMcClient.so and exercises:
+//   1. mcOpenDevice(0) + mcGetMobiCoreVersion(0, &ver)
+//   2. 07061000...tlbin (tlTeeGatekeeper) cmd 1 (GetMillisecondsSinceBoot),
+//      cmd 5 (GetAuthTokenKey, 124 B mcSo), and cmd 4 (salt=0 direct
+//      TrustZone HMAC-SHA256 determinism & sensitivity check).
+//
+
+cc_binary {
+    name: "m86_tee_probe",
+    vendor: true,
+    compile_multilib: "64",
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    srcs: [
+        "m86_tee_probe.cpp",
+    ],
+}

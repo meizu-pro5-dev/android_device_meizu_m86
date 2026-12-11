@@ -48,10 +48,12 @@ TARGET_FORCE_PREBUILT_KERNEL := true
 TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/Image
 BOARD_KERNEL_IMAGE_NAME := Image
 BOARD_VENDOR_KERNEL_MODULES := $(wildcard $(DEVICE_PATH)/prebuilt/modules/*.ko)
-# Explicit topological load list for K18 modular audio/BT + Wi-Fi (matches
-# init.m86.rc vendor_modprobe invocations). Excludes s5p-mfc, modem_*, camera
-# V4L2/sensor modules, wireguard, snd-seq*, and dns_resolver until their phases.
+# Explicit topological load list for K18 modular TEE (mcDrvModule), audio/BT,
+# and Wi-Fi (matches init.m86.rc vendor_modprobe invocations). Excludes s5p-mfc,
+# modem_*, camera V4L2/sensor modules, wireguard, snd-seq*, and dns_resolver
+# until their phases.
 BOARD_VENDOR_KERNEL_MODULES_LOAD := \
+    mcDrvModule.ko \
     arizona.ko \
     arizona-ldo1.ko \
     arizona-micsupp.ko \

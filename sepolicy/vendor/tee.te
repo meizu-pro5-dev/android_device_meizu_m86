@@ -1,0 +1,17 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Trustonic MobiCore TEE daemon (/vendor/bin/mcDriverDaemon -> u:r:tee:s0).
+# AOSP vendor/tee.te already provides init_daemon_domain(tee), rw_file_perms on
+# tee_device:chr_file (/dev/mobicore, /dev/mobicore-user), and self:netlink_socket;
+# AOSP domain.te already provides self:unix_stream_socket (abstract #mcdaemon).
+#
+
+# Traverse /vendor/app and read/mmap signed Trustlets & Secure Drivers in /vendor/app/mcRegistry/
+allow tee vendor_app_file:dir search;
+r_dir_file(tee, mobicore_vendor_file)
+
+# Persistent MobiCore registry and TbStorage in /data/vendor/mobicore/
+allow tee mobicore_data_file:dir create_dir_perms;
+allow tee mobicore_data_file:file create_file_perms;

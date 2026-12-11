@@ -21,6 +21,10 @@ on early-init
     # intentionally NOT auto-loaded here.
     exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules arizona arizona-ldo1 arizona-micsupp arizona-i2c snd-soc-arizona snd-soc-wm8998 snd-soc-es705 snd-soc-tfa989x snd-soc-es9018k2m snd-soc-m86-wm8998 ecc ecdh_generic cmac bluetooth btbcm hci_uart rfcomm bnep hidp
 
+    # Load Trustonic MobiCore TEE kernel driver (t-base 302A, GIC SPI 214) before
+    # ueventd coldboot populates /dev/mobicore and /dev/mobicore-user.
+    exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules mcDrvModule
+
     # ZRAM VM tuning
     write /proc/sys/vm/page-cluster 0
 
