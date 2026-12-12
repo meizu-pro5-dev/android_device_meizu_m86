@@ -17,6 +17,7 @@
 #include <vector>
 
 #include <android/binder_process.h>
+#include <media/NdkImageReader.h>
 #include <media/NdkMediaCodec.h>
 #include <media/NdkMediaExtractor.h>
 #include <media/NdkMediaFormat.h>
@@ -95,6 +96,11 @@ static void fillSyntheticNV12(uint8_t* dst, int w, int h, int frameIdx) {
         }
     }
 }
+
+static bool testSurfaceDecode(const char* label, const char* mime,
+                              const char* decName, int width, int height,
+                              const std::vector<EncodedChunk>& chunks,
+                              int expectedFrames);
 
 static bool testEncodeAndDecode(const char* label, const char* mime,
                                 const char* encName, const char* decName,
@@ -315,10 +321,136 @@ static bool testEncodeAndDecode(const char* label, const char* mime,
     printf("[OK]   %s decoded %d/%d non-zero frames (eos=1) in %.1f ms (%.1f fps)\n",
            decName, decodedFrames, numFrames, decMs,
            decodedFrames * 1000.0 / (decMs > 0.1 ? decMs : 0.1));
+
+    // Also verify real Surface (IGBA / C2IgbaBlockPool) output via legacy OMX alias
+    const char* omxAlias = (strcmp(mime, "video/hevc") == 0)
+                                   ? "OMX.Exynos.HEVC.Decoder"
+                                   : "OMX.Exynos.AVC.Decoder";
+    if (!testSurfaceDecode(label, mime, omxAlias, width, height, chunks, numFrames)) {
+        return false;
+    }
     return true;
 }
 
-static bool testDecodeFile(const char* path, const char* decName) {
+static bool testSurfaceDecode(const char* label, const char* mime,
+                              const char* decName, int width, int height,
+                              const std::vector<EncodedChunk>& chunks,
+                              int expectedFrames) {
+    printf("=== Testing %s Surface Decode via %s (%dx%d) ===\n",
+           label, decName, width, height);
+
+    AImageReader* reader = nullptr;
+    media_status_t mst = AImageReader_new(width, height, AIMAGE_FORMAT_PRIVATE, 12, &reader);
+    if (mst != AMEDIA_OK || !reader) {
+        printf("[FAIL] AImageReader_new failed: %d\n", mst);
+        return false;
+    }
+    ANativeWindow* window = nullptr;
+    mst = AImageReader_getWindow(reader, &window);
+    if (mst != AMEDIA_OK || !window) {
+        printf("[FAIL] AImageReader_getWindow failed: %d\n", mst);
+        AImageReader_delete(reader);
+        return false;
+    }
+
+    AMediaCodec* dec = AMediaCodec_createCodecByName(decName);
+    if (!dec) {
+        printf("[FAIL] Could not create surface decoder %s\n", decName);
+        AImageReader_delete(reader);
+        return false;
+    }
+
+    AMediaFormat* decFmt = AMediaFormat_new();
+    AMediaFormat_setString(decFmt, AMEDIAFORMAT_KEY_MIME, mime);
+    AMediaFormat_setInt32(decFmt, AMEDIAFORMAT_KEY_WIDTH, width);
+    AMediaFormat_setInt32(decFmt, AMEDIAFORMAT_KEY_HEIGHT, height);
+    mst = AMediaCodec_configure(dec, decFmt, window, nullptr, 0);
+    AMediaFormat_delete(decFmt);
+    if (mst != AMEDIA_OK || AMediaCodec_start(dec) != AMEDIA_OK) {
+        printf("[FAIL] %s surface configure/start failed: %d\n", decName, mst);
+        AMediaCodec_delete(dec);
+        AImageReader_delete(reader);
+        return false;
+    }
+
+    size_t sendIdx = 0;
+    bool inEos = false;
+    bool outEos = false;
+    int renderedFrames = 0;
+    int acquiredImages = 0;
+    auto t0 = std::chrono::steady_clock::now();
+
+    for (int iter = 0; iter < 600 && !outEos; ++iter) {
+        if (!inEos) {
+            ssize_t inIdx = AMediaCodec_dequeueInputBuffer(dec, 5000);
+            if (inIdx >= 0) {
+                if (sendIdx < chunks.size()) {
+                    size_t cap = 0;
+                    uint8_t* dst = AMediaCodec_getInputBuffer(dec, inIdx, &cap);
+                    const auto& c = chunks[sendIdx];
+                    if (dst && c.data.size() <= cap) {
+                        memcpy(dst, c.data.data(), c.data.size());
+                        AMediaCodec_queueInputBuffer(dec, inIdx, 0, c.data.size(), c.ptsUs, c.flags);
+                    }
+                    sendIdx++;
+                } else {
+                    AMediaCodec_queueInputBuffer(
+                            dec, inIdx, 0, 0, 0, AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM);
+                    inEos = true;
+                }
+            }
+        }
+        AMediaCodecBufferInfo info{};
+        ssize_t outIdx = AMediaCodec_dequeueOutputBuffer(dec, &info, 15000);
+        if (outIdx == AMEDIACODEC_INFO_OUTPUT_FORMAT_CHANGED) {
+            AMediaFormat* outFmt = AMediaCodec_getOutputFormat(dec);
+            int32_t ow = 0, oh = 0;
+            AMediaFormat_getInt32(outFmt, AMEDIAFORMAT_KEY_WIDTH, &ow);
+            AMediaFormat_getInt32(outFmt, AMEDIAFORMAT_KEY_HEIGHT, &oh);
+            printf("[INFO] %s surface output format changed: %dx%d\n", decName, ow, oh);
+            AMediaFormat_delete(outFmt);
+        } else if (outIdx >= 0) {
+            bool hasFrame = (info.size > 0);
+            if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) outEos = true;
+            AMediaCodec_releaseOutputBuffer(dec, outIdx, hasFrame);
+            if (hasFrame) {
+                renderedFrames++;
+                AImage* img = nullptr;
+                while (AImageReader_acquireNextImage(reader, &img) == AMEDIA_OK && img) {
+                    acquiredImages++;
+                    AImage_delete(img);
+                    img = nullptr;
+                }
+            }
+        }
+    }
+
+    auto t1 = std::chrono::steady_clock::now();
+    double decMs = std::chrono::duration<double, std::milli>(t1 - t0).count();
+
+    AImage* img = nullptr;
+    while (AImageReader_acquireNextImage(reader, &img) == AMEDIA_OK && img) {
+        acquiredImages++;
+        AImage_delete(img);
+        img = nullptr;
+    }
+
+    AMediaCodec_stop(dec);
+    AMediaCodec_delete(dec);
+    AImageReader_delete(reader);
+
+    if (renderedFrames < expectedFrames / 2 || !outEos) {
+        printf("[FAIL] %s surface decode failed: rendered=%d/%d acquired=%d eos=%d\n",
+               decName, renderedFrames, expectedFrames, acquiredImages, outEos);
+        return false;
+    }
+    printf("[OK]   %s surface-decoded %d/%d frames (acquired=%d, eos=1) in %.1f ms (%.1f fps)\n",
+           decName, renderedFrames, expectedFrames, acquiredImages, decMs,
+           renderedFrames * 1000.0 / decMs);
+    return true;
+}
+
+static bool testDecodeFile(const char* path, const char* decName, bool useSurface) {
     printf("=== Testing MP4 file decode (%s via %s) ===\n", path, decName);
     int fd = open(path, O_RDONLY);
     if (fd < 0) {
@@ -365,11 +497,29 @@ static bool testDecodeFile(const char* path, const char* decName) {
         return false;
     }
 
-    st = AMediaCodec_configure(dec, fmt, nullptr, nullptr, 0);
+    AImageReader* reader = nullptr;
+    ANativeWindow* window = nullptr;
+    if (useSurface) {
+        int32_t w = 1920, h = 1080;
+        AMediaFormat_getInt32(fmt, AMEDIAFORMAT_KEY_WIDTH, &w);
+        AMediaFormat_getInt32(fmt, AMEDIAFORMAT_KEY_HEIGHT, &h);
+        if (AImageReader_new(w, h, AIMAGE_FORMAT_PRIVATE, 12, &reader) != AMEDIA_OK ||
+            AImageReader_getWindow(reader, &window) != AMEDIA_OK || !window) {
+            printf("[FAIL] Could not create AImageReader surface (%dx%d)\n", w, h);
+            AMediaCodec_delete(dec);
+            if (reader) AImageReader_delete(reader);
+            AMediaFormat_delete(fmt);
+            AMediaExtractor_delete(ex);
+            return false;
+        }
+    }
+
+    st = AMediaCodec_configure(dec, fmt, window, nullptr, 0);
     AMediaFormat_delete(fmt);
     if (st != AMEDIA_OK || AMediaCodec_start(dec) != AMEDIA_OK) {
         printf("[FAIL] %s configure/start failed: %d\n", decName, st);
         AMediaCodec_delete(dec);
+        if (reader) AImageReader_delete(reader);
         AMediaExtractor_delete(ex);
         return false;
     }
@@ -398,21 +548,38 @@ static bool testDecodeFile(const char* path, const char* decName) {
         AMediaCodecBufferInfo info{};
         ssize_t outIdx = AMediaCodec_dequeueOutputBuffer(dec, &info, 20000);
         if (outIdx >= 0) {
-            if (info.size > 0) decodedFrames++;
+            bool hasFrame = (info.size > 0);
+            if (hasFrame) decodedFrames++;
             if (info.flags & AMEDIACODEC_BUFFER_FLAG_END_OF_STREAM) outEos = true;
-            AMediaCodec_releaseOutputBuffer(dec, outIdx, false);
+            AMediaCodec_releaseOutputBuffer(dec, outIdx, useSurface && hasFrame);
+            if (reader && hasFrame) {
+                AImage* img = nullptr;
+                while (AImageReader_acquireNextImage(reader, &img) == AMEDIA_OK && img) {
+                    AImage_delete(img);
+                    img = nullptr;
+                }
+            }
         }
     }
 
+    if (reader) {
+        AImage* img = nullptr;
+        while (AImageReader_acquireNextImage(reader, &img) == AMEDIA_OK && img) {
+            AImage_delete(img);
+            img = nullptr;
+        }
+    }
     AMediaCodec_stop(dec);
     AMediaCodec_delete(dec);
+    if (reader) AImageReader_delete(reader);
     AMediaExtractor_delete(ex);
 
     if (!outEos || decodedFrames == 0) {
         printf("[FAIL] File decode failed: eos=%d frames=%d\n", outEos, decodedFrames);
         return false;
     }
-    printf("[OK]   Decoded %d frames from %s via %s (eos=1)\n", decodedFrames, path, decName);
+    printf("[OK]   Decoded %d frames from %s via %s (%s, eos=1)\n",
+           decodedFrames, path, decName, useSurface ? "surface" : "bytebuffer");
     return true;
 }
 
@@ -425,7 +592,10 @@ int main(int argc, char** argv) {
     ABinderProcess_startThreadPool();
 
     if (argc == 3 && strcmp(argv[1], "--file") == 0) {
-        return testDecodeFile(argv[2], "c2.v4l2.avc.decoder") ? 0 : 1;
+        return testDecodeFile(argv[2], "c2.v4l2.avc.decoder", false) ? 0 : 1;
+    }
+    if (argc == 3 && strcmp(argv[1], "--surface-file") == 0) {
+        return testDecodeFile(argv[2], "OMX.Exynos.AVC.Decoder", true) ? 0 : 1;
     }
 
     bool ok = true;

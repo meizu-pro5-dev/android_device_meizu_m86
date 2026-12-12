@@ -1,0 +1,38 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Meizu PRO 5 Mainline Project <m86@lineageos.org>
+Date: Sat, 12 Dec 2026 20:08:00 +0800
+Subject: [PATCH] v4l2_codec2: support AIDL IGBA surface allocator in VideoFramePool
+
+When running the Codec2 HAL over AIDL (media.c2.hal.selection=aidl) with
+a rendered output Surface, Android 17 creates a C2IgbaBlockPool using
+C2PlatformAllocatorStore::IGBA (allocator ID 20) instead of the legacy
+HIDL BUFFERQUEUE (ID 18).
+
+VideoFramePool::getBufferIdFromGraphicBlock() rejected allocator ID 20
+with "unknown allocator ID: 20", causing every Surface-backed player
+(Glimpse/ExoPlayer, Bilibili, browsers) to fail on the first frame.
+
+Handle C2PlatformAllocatorStore::IGBA alongside BUFFERQUEUE by deriving
+the buffer ID from the DMA-BUF fd in block.handle()->data[0] (preserved
+at the front of C2HandleAhwb by C2AllocatorGralloc).
+
+Change-Id: I4f8c2a6b9e3d7051a2c8e4b6f1d9a3e7c5b2081a
+---
+ components/VideoFramePool.cpp | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/components/VideoFramePool.cpp b/components/VideoFramePool.cpp
+index e48a103..a73c912 100644
+--- a/components/VideoFramePool.cpp
++++ b/components/VideoFramePool.cpp
+@@ -36,6 +36,8 @@ std::optional<uint32_t> VideoFramePool::getBufferIdFromGraphicBlock(C2BlockPool&
+     switch (blockPool.getAllocatorId()) {
+     case V4L2AllocatorId::SECURE_GRAPHIC:
+         FALLTHROUGH;
++    case C2PlatformAllocatorStore::IGBA:
++        FALLTHROUGH;
+     case C2PlatformAllocatorStore::BUFFERQUEUE: {
+         auto dmabufId = android::getDmabufId(block.handle()->data[0]);
+         if (!dmabufId) {
+-- 
+2.54.0

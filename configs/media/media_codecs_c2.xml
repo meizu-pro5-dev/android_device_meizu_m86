@@ -9,6 +9,7 @@
 <MediaCodecs>
     <Decoders>
         <MediaCodec name="c2.v4l2.avc.decoder" type="video/avc">
+            <Alias name="OMX.Exynos.AVC.Decoder" />
             <Limit name="size" min="32x32" max="3840x3840" />
             <Limit name="alignment" value="2x2" />
             <Limit name="block-size" value="16x16" />
@@ -20,6 +21,7 @@
             <Feature name="adaptive-playback" />
         </MediaCodec>
         <MediaCodec name="c2.v4l2.hevc.decoder" type="video/hevc">
+            <Alias name="OMX.Exynos.HEVC.Decoder" />
             <Limit name="size" min="32x32" max="3840x3840" />
             <Limit name="alignment" value="2x2" />
             <Limit name="block-size" value="16x16" />
@@ -33,6 +35,7 @@
     </Decoders>
     <Encoders>
         <MediaCodec name="c2.v4l2.avc.encoder" type="video/avc">
+            <Alias name="OMX.Exynos.AVC.Encoder" />
             <Limit name="size" min="32x32" max="3840x3840" />
             <Limit name="alignment" value="2x2" />
             <Limit name="block-size" value="16x16" />
@@ -44,6 +47,7 @@
             <Feature name="bitrate-modes" value="VBR,CBR" />
         </MediaCodec>
         <MediaCodec name="c2.v4l2.hevc.encoder" type="video/hevc">
+            <Alias name="OMX.Exynos.HEVC.Encoder" />
             <Limit name="size" min="32x32" max="3840x3840" />
             <Limit name="alignment" value="2x2" />
             <Limit name="block-size" value="16x16" />
