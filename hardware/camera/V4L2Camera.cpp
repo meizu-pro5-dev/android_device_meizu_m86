@@ -10,6 +10,7 @@
 #include <dirent.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <linux/v4l2-controls.h>
 #include <linux/v4l2-subdev.h>
 #include <linux/videodev2.h>
 #include <log/log.h>
@@ -20,6 +21,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdlib>
 #include <cstring>
 #include <fstream>
 
@@ -101,8 +103,8 @@ std::vector<CameraHwInfo> V4L2Camera::discoverCameras() {
         rear.mbusCode = MEDIA_BUS_FMT_SRGGB10_1X10;
         rear.pixFmt = V4L2_PIX_FMT_SRGGB10;
         rear.bayer = BayerOrder::RGGB;
-        rear.nativeWidth = 2672;
-        rear.nativeHeight = 2002;
+        rear.nativeWidth = 5344;
+        rear.nativeHeight = 4016;
         rear.sensorOrientation = 90;
         rear.hasFlash = true;
         rear.hasAf = true;
@@ -171,6 +173,9 @@ bool V4L2Camera::open() {
     }
 
     querySensorControls();
+    if (mInfo.hasAf) {
+        discoverVl6180();
+    }
     return true;
 }
 
@@ -209,12 +214,40 @@ bool V4L2Camera::setSubdevFmt(int fd, uint32_t pad, uint32_t& w, uint32_t& h, ui
     return true;
 }
 
+void V4L2Camera::discoverVl6180() {
+    mVl6180DistPath.clear();
+    DIR* dir = ::opendir("/sys/bus/iio/devices");
+    if (!dir) return;
+    struct dirent* ent;
+    while ((ent = ::readdir(dir)) != nullptr) {
+        if (std::strncmp(ent->d_name, "iio:device", 10) != 0) continue;
+        std::string base = std::string("/sys/bus/iio/devices/") + ent->d_name;
+        if (readTrimmedFile(base + "/name") == "vl6180") {
+            mVl6180DistPath = base + "/in_distance_raw";
+            ALOGI("Cam%d discovered VL6180 Laser ToF: %s", mInfo.cameraId, mVl6180DistPath.c_str());
+            break;
+        }
+    }
+    ::closedir(dir);
+}
+
+int32_t V4L2Camera::readVl6180DistanceMm() {
+    if (mVl6180DistPath.empty()) return -1;
+    std::string val = readTrimmedFile(mVl6180DistPath);
+    if (val.empty()) return -1;
+    char* end = nullptr;
+    long mm = std::strtol(val.c_str(), &end, 10);
+    if (!end || end == val.c_str()) return -1;
+    return static_cast<int32_t>(mm);
+}
+
 void V4L2Camera::querySensorControls() {
     struct v4l2_queryctrl qc {};
     qc.id = V4L2_CID_EXPOSURE;
     if (xioctl(mSensorFd, VIDIOC_QUERYCTRL, &qc) == 0) {
         mExpMin = qc.minimum;
         mExpMax = qc.maximum;
+        mDefaultExpMax = qc.maximum;
         mCurExp = std::clamp(qc.maximum / 2, mExpMin, mExpMax);
     }
 
@@ -224,8 +257,38 @@ void V4L2Camera::querySensorControls() {
         mGainMin = qc.minimum;
         mGainMax = qc.maximum;
     }
-    ALOGI("Cam%d controls: exp=[%d..%d] gain=[%d..%d]", mInfo.cameraId, mExpMin, mExpMax,
-          mGainMin, mGainMax);
+
+    memset(&qc, 0, sizeof(qc));
+    qc.id = V4L2_CID_VBLANK;
+    if (xioctl(mSensorFd, VIDIOC_QUERYCTRL, &qc) == 0) {
+        mVblankMin = qc.minimum;
+        mVblankMax = qc.maximum;
+        mVblankDef = qc.default_value;
+        mCurVblank = mVblankDef;
+        if (mHeight > 0 && mHeight + mVblankDef > 20) {
+            mDefaultExpMax = std::min(mExpMax, static_cast<int32_t>(mHeight) + mVblankDef - 20);
+        }
+    }
+
+    int32_t hb = 0;
+    if (getCtrl(mSensorFd, V4L2_CID_HBLANK, hb)) {
+        mHblank = hb;
+    }
+    int64_t pr = 0;
+    if (getExtCtrl64(mSensorFd, V4L2_CID_PIXEL_RATE, pr) && pr > 0) {
+        mPixelRate = pr;
+    }
+
+    if (mPixelRate > 0 && mWidth + static_cast<uint32_t>(std::max(0, mHblank)) > 0) {
+        mLineTimeNs = static_cast<double>(mWidth + static_cast<uint32_t>(std::max(0, mHblank))) *
+                      1e9 / static_cast<double>(mPixelRate);
+    } else {
+        mLineTimeNs = mInfo.isRear ? 15811.0 : 16667.0;
+    }
+
+    ALOGI("Cam%d controls: %ux%u exp=[%d..%d] vblank=[%d..%d def=%d] lineNs=%.1f gain=[%d..%d]",
+          mInfo.cameraId, mWidth, mHeight, mExpMin, mDefaultExpMax, mVblankMin, mVblankMax,
+          mVblankDef, mLineTimeNs, mGainMin, mGainMax);
 }
 
 bool V4L2Camera::setCtrl(int fd, uint32_t id, int32_t value) {
@@ -239,8 +302,57 @@ bool V4L2Camera::setCtrl(int fd, uint32_t id, int32_t value) {
     return true;
 }
 
+bool V4L2Camera::getCtrl(int fd, uint32_t id, int32_t& value) {
+    if (fd < 0) return false;
+    struct v4l2_control ctrl {};
+    ctrl.id = id;
+    if (xioctl(fd, VIDIOC_G_CTRL, &ctrl) < 0) {
+        return false;
+    }
+    value = ctrl.value;
+    return true;
+}
+
+bool V4L2Camera::getExtCtrl64(int fd, uint32_t id, int64_t& value) {
+    if (fd < 0) return false;
+    struct v4l2_ext_control ec {};
+    ec.id = id;
+    struct v4l2_ext_controls ecs {};
+    ecs.which = V4L2_CTRL_WHICH_CUR_VAL;
+    ecs.count = 1;
+    ecs.controls = &ec;
+    if (xioctl(fd, VIDIOC_G_EXT_CTRLS, &ecs) < 0) {
+        return false;
+    }
+    value = ec.value64;
+    return true;
+}
+
+int64_t V4L2Camera::getCurExposureNs() const {
+    return std::max<int64_t>(50000LL,
+                             static_cast<int64_t>(std::llround(mCurExp * mLineTimeNs)));
+}
+
+int64_t V4L2Camera::getCurFrameDurationNs() const {
+    int64_t totalLines = static_cast<int64_t>(mHeight) + std::max(0, mCurVblank);
+    if (totalLines <= 0) return 33333333LL;
+    return static_cast<int64_t>(std::llround(totalLines * mLineTimeNs));
+}
+
+int32_t V4L2Camera::getCurIso() const {
+    return std::clamp(static_cast<int32_t>(std::lround(mCurGain * 100.0f)), 100, 1600);
+}
+
 void V4L2Camera::setExposureAndGain(int32_t exposureLines, float gainLinear) {
     if (mSensorFd < 0) return;
+
+    // Restore default vblank (30 fps / 24 fps) when auto-AE runs within default frame length
+    if (mVblankMax > mVblankMin && mCurVblank != mVblankDef && exposureLines <= mDefaultExpMax) {
+        if (setCtrl(mSensorFd, V4L2_CID_VBLANK, mVblankDef)) {
+            mCurVblank = mVblankDef;
+            mExpMax = mDefaultExpMax;
+        }
+    }
 
     int32_t exp = std::clamp(exposureLines, mExpMin, mExpMax);
     float gain = std::clamp(gainLinear, 1.0f, 15.5f);
@@ -267,19 +379,53 @@ void V4L2Camera::setExposureAndGain(int32_t exposureLines, float gainLinear) {
     }
 }
 
-void V4L2Camera::setAutoFocus(bool continuousAuto, int32_t manualPos) {
+void V4L2Camera::setExposureNsAndGain(int64_t exposureNs, float gainLinear) {
+    if (mSensorFd < 0) return;
+
+    int64_t clampedNs = std::clamp<int64_t>(exposureNs, 50000LL, 500000000LL);
+    int32_t reqLines = std::max(mExpMin, static_cast<int32_t>(std::llround(
+                                                 static_cast<double>(clampedNs) / mLineTimeNs)));
+
+    // Extend VBLANK dynamically if requested exposure exceeds the default frame length
+    if (mVblankMax > mVblankMin && mHeight > 0) {
+        int32_t neededVblank = std::max(mVblankDef,
+                                        reqLines + 20 - static_cast<int32_t>(mHeight));
+        neededVblank = std::clamp(neededVblank, mVblankMin, mVblankMax);
+        if (neededVblank != mCurVblank) {
+            if (setCtrl(mSensorFd, V4L2_CID_VBLANK, neededVblank)) {
+                mCurVblank = neededVblank;
+                mExpMax = static_cast<int32_t>(mHeight) + mCurVblank - 20;
+            }
+        }
+    }
+
+    setExposureAndGain(reqLines, gainLinear);
+}
+
+void V4L2Camera::setAutoFocus(bool continuousAuto, int32_t manualPos, bool forceWrite) {
     if (!mInfo.hasAf || mSensorFd < 0) return;
-    if (continuousAuto != mLastAfAuto) {
+    if (continuousAuto != mLastAfAuto || forceWrite) {
         setCtrl(mSensorFd, V4L2_CID_FOCUS_AUTO, continuousAuto ? 1 : 0);
         mLastAfAuto = continuousAuto;
     }
-    if (!continuousAuto && manualPos >= 0 && manualPos != mLastAfPos) {
-        setCtrl(mSensorFd, V4L2_CID_FOCUS_ABSOLUTE, std::clamp(manualPos, 0, 1023));
-        mLastAfPos = manualPos;
+    if (!continuousAuto && manualPos >= 0 && (manualPos != mLastAfPos || forceWrite)) {
+        int32_t clamped = std::clamp(manualPos, 0, 1023);
+        setCtrl(mSensorFd, V4L2_CID_FOCUS_ABSOLUTE, clamped);
+        mLastAfPos = clamped;
     }
 }
 
-bool V4L2Camera::startStream(uint32_t reqWidth, uint32_t reqHeight) {
+int32_t V4L2Camera::getFocusPos() {
+    if (!mInfo.hasAf || mSensorFd < 0) return 0;
+    int32_t val = mLastAfPos;
+    if (getCtrl(mSensorFd, V4L2_CID_FOCUS_ABSOLUTE, val)) {
+        mLastAfPos = std::clamp(val, 0, 1023);
+    }
+    return mLastAfPos;
+}
+
+bool V4L2Camera::startStream(uint32_t reqWidth, uint32_t reqHeight, uint32_t numBuffers,
+                             bool keepExposureAndFocus) {
     if (mVideoFd < 0 && !open()) return false;
     if (mStreaming) {
         if (mWidth == reqWidth && mHeight == reqHeight) return true;
@@ -321,20 +467,22 @@ bool V4L2Camera::startStream(uint32_t reqWidth, uint32_t reqHeight) {
     mBytesPerLine = vfmt.fmt.pix.bytesperline;
     mSizeImage = vfmt.fmt.pix.sizeimage;
 
-    // Re-query exposure range after sensor mode switch
+    // Re-query exposure, vblank, hblank, pixel_rate after sensor mode switch
     querySensorControls();
-    // Start with balanced indoor exposure (75% of max lines, 2.5x gain)
     mCurExp = -1;
     mCurGain = -1.0f;
-    setExposureAndGain(std::max(mExpMin, (mExpMax * 3) / 4), 2.5f);
-    if (mInfo.hasAf) {
-        setCtrl(mSensorFd, V4L2_CID_FOCUS_AUTO, 1);
-        mLastAfAuto = true;
+    if (!keepExposureAndFocus) {
+        // Start with balanced indoor exposure (75% of max lines, 2.5x gain)
+        setExposureAndGain(std::max(mExpMin, (mDefaultExpMax * 3) / 4), 2.5f);
+        if (mInfo.hasAf) {
+            setCtrl(mSensorFd, V4L2_CID_FOCUS_AUTO, 1);
+            mLastAfAuto = true;
+        }
     }
 
     // 4. Allocate MMAP buffers
     struct v4l2_requestbuffers req {};
-    req.count = kNumV4L2Buffers;
+    req.count = std::clamp(numBuffers, 3u, kNumV4L2Buffers);
     req.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
     req.memory = V4L2_MEMORY_MMAP;
     if (xioctl(mVideoFd, VIDIOC_REQBUFS, &req) < 0 || req.count < 3) {

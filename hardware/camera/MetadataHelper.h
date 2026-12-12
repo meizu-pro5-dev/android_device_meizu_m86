@@ -57,7 +57,7 @@ class CameraMeta {
     camera_metadata_t* mBuf = nullptr;
 };
 
-constexpr int32_t kJpegMaxSizeBytes = 4 * 1024 * 1024;  // 4 MiB
+constexpr int32_t kJpegMaxSizeBytes = 16 * 1024 * 1024;  // 16 MiB (21.5 MP JPEG headroom)
 
 std::vector<StreamSize> getSupportedStreamSizes(const CameraHwInfo& info);
 bool isStreamFormatAndSizeSupported(const CameraHwInfo& info, int32_t halFormat,

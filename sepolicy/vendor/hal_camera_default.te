@@ -19,6 +19,11 @@ allow hal_camera_default sysfs_m86_flash:dir r_dir_perms;
 allow hal_camera_default sysfs_m86_flash:file rw_file_perms;
 allow hal_camera_default sysfs_m86_flash:lnk_file read;
 
+# VL6180 Laser ToF distance sensor readback (/sys/bus/iio/devices/iio:device*/in_distance_raw)
+allow hal_camera_default sysfs_m86_iio:dir r_dir_perms;
+allow hal_camera_default sysfs_m86_iio:file r_file_perms;
+allow hal_camera_default sysfs_m86_iio:lnk_file read;
+
 # Minigbm Mapper 5 & DRM render/dumb buffer import for GraphicBufferMapper
 allow hal_camera_default gpu_device:dir r_dir_perms;
 allow hal_camera_default gpu_device:chr_file rw_file_perms;

@@ -184,10 +184,16 @@ bool CameraMeta::fromBytes(const uint8_t* data, size_t size) {
 
 std::vector<StreamSize> getSupportedStreamSizes(const CameraHwInfo& info) {
     if (info.isRear) {
-        // IMX230 2x2 binned full-FoV 2672x2002 (30 fps): expose 2672x2000 (16-aligned) max still
-        // and clean 4:3 + 16:9 preview/video/still resolutions.
+        // IMX230: Mode 0 5344x4016 (21.5 MP @ 24 fps) on-demand for >5.3 MP stills,
+        // Mode 2 3856x2170 (4K UHD @ 30 fps) for 4K video, and Mode 3 2672x2002 (30 fps)
+        // for fast full-FoV preview & 1080p video.
         return {
+            {5344, 4016, true},
+            {5328, 3000, true},
+            {4000, 3000, true},
+            {3264, 2448, true},
             {2672, 2000, true},
+            {3840, 2160, false},
             {1920, 1440, false},
             {1920, 1080, false},
             {1440, 1080, false},
@@ -237,8 +243,11 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
     const uint8_t hwLevel = ANDROID_INFO_SUPPORTED_HARDWARE_LEVEL_LIMITED;
     m.update(ANDROID_INFO_SUPPORTED_HARDWARE_LEVEL, &hwLevel, 1);
 
-    const uint8_t caps[] = {ANDROID_REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE};
-    m.update(ANDROID_REQUEST_AVAILABLE_CAPABILITIES, caps, 1);
+    const uint8_t caps[] = {
+        ANDROID_REQUEST_AVAILABLE_CAPABILITIES_BACKWARD_COMPATIBLE,
+        ANDROID_REQUEST_AVAILABLE_CAPABILITIES_MANUAL_SENSOR,
+    };
+    m.update(ANDROID_REQUEST_AVAILABLE_CAPABILITIES, caps, 2);
 
     const uint8_t facing = info.isRear ? ANDROID_LENS_FACING_BACK : ANDROID_LENS_FACING_FRONT;
     m.update(ANDROID_LENS_FACING, &facing, 1);
@@ -246,13 +255,28 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
     const int32_t orientation = info.sensorOrientation;
     m.update(ANDROID_SENSOR_ORIENTATION, &orientation, 1);
 
-    const int32_t activeW = info.isRear ? 2672 : 2592;
-    const int32_t activeH = info.isRear ? 2000 : 1944;
+    const int32_t activeW = info.isRear ? 5344 : 2592;
+    const int32_t activeH = info.isRear ? 4016 : 1944;
     const int32_t activeArr[] = {0, 0, activeW, activeH};
     const int32_t pixelArr[] = {activeW, activeH};
     m.update(ANDROID_SENSOR_INFO_ACTIVE_ARRAY_SIZE, activeArr, 4);
     m.update(ANDROID_SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE, activeArr, 4);
     m.update(ANDROID_SENSOR_INFO_PIXEL_ARRAY_SIZE, pixelArr, 2);
+
+    const int32_t blackLevel[] = {64, 64, 64, 64};
+    m.update(ANDROID_SENSOR_BLACK_LEVEL_PATTERN, blackLevel, 4);
+    const int32_t whiteLevel = 1023;
+    m.update(ANDROID_SENSOR_INFO_WHITE_LEVEL, &whiteLevel, 1);
+    const uint8_t cfa = info.isRear ? ANDROID_SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_RGGB
+                                    : ANDROID_SENSOR_INFO_COLOR_FILTER_ARRANGEMENT_GRBG;
+    m.update(ANDROID_SENSOR_INFO_COLOR_FILTER_ARRANGEMENT, &cfa, 1);
+
+    const int64_t expRangeNs[] = {50000LL, 500000000LL};  // 1/20000 s .. 1/2 s
+    m.update(ANDROID_SENSOR_INFO_EXPOSURE_TIME_RANGE, expRangeNs, 2);
+    const int32_t sensRange[] = {100, 1600};
+    m.update(ANDROID_SENSOR_INFO_SENSITIVITY_RANGE, sensRange, 2);
+    const int32_t maxAnalogSens = 1600;
+    m.update(ANDROID_SENSOR_MAX_ANALOG_SENSITIVITY, &maxAnalogSens, 1);
 
     const float physSize[] = {info.isRear ? 5.99f : 2.90f, info.isRear ? 4.49f : 2.18f};
     m.update(ANDROID_SENSOR_INFO_PHYSICAL_SIZE, physSize, 2);
@@ -261,12 +285,16 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
     m.update(ANDROID_LENS_INFO_AVAILABLE_FOCAL_LENGTHS, focalLen, 1);
     const float aperture[] = {info.isRear ? 2.2f : 2.0f};
     m.update(ANDROID_LENS_INFO_AVAILABLE_APERTURES, aperture, 1);
+    const float filterDensity = 0.0f;
+    m.update(ANDROID_LENS_INFO_AVAILABLE_FILTER_DENSITIES, &filterDensity, 1);
 
     const float minFocusDist = info.hasAf ? 10.0f : 0.0f;
     const float hyperfocalDist = info.hasAf ? 0.5f : 0.0f;
     m.update(ANDROID_LENS_INFO_MINIMUM_FOCUS_DISTANCE, &minFocusDist, 1);
     m.update(ANDROID_LENS_INFO_HYPERFOCAL_DISTANCE, &hyperfocalDist, 1);
-    const uint8_t focusCal = ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED;
+    const uint8_t focusCal = info.hasAf
+                                     ? ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION_APPROXIMATE
+                                     : ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION_UNCALIBRATED;
     m.update(ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION, &focusCal, 1);
     const uint8_t oisMode = ANDROID_LENS_OPTICAL_STABILIZATION_MODE_OFF;
     m.update(ANDROID_LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION, &oisMode, 1);
@@ -323,17 +351,27 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
     m.update(ANDROID_CONTROL_AE_LOCK_AVAILABLE, &lockTrue, 1);
     m.update(ANDROID_CONTROL_AWB_LOCK_AVAILABLE, &awbLockTrue, 1);
 
-    const uint8_t awbModes[] = {ANDROID_CONTROL_AWB_MODE_OFF, ANDROID_CONTROL_AWB_MODE_AUTO};
-    m.update(ANDROID_CONTROL_AWB_AVAILABLE_MODES, awbModes, 2);
+    const uint8_t awbModes[] = {
+        ANDROID_CONTROL_AWB_MODE_OFF,
+        ANDROID_CONTROL_AWB_MODE_AUTO,
+        ANDROID_CONTROL_AWB_MODE_INCANDESCENT,
+        ANDROID_CONTROL_AWB_MODE_FLUORESCENT,
+        ANDROID_CONTROL_AWB_MODE_DAYLIGHT,
+        ANDROID_CONTROL_AWB_MODE_CLOUDY_DAYLIGHT,
+        ANDROID_CONTROL_AWB_MODE_TWILIGHT,
+        ANDROID_CONTROL_AWB_MODE_SHADE,
+    };
+    m.update(ANDROID_CONTROL_AWB_AVAILABLE_MODES, awbModes, 8);
 
     if (info.hasAf) {
         const uint8_t afModes[] = {
             ANDROID_CONTROL_AF_MODE_OFF,
             ANDROID_CONTROL_AF_MODE_AUTO,
+            ANDROID_CONTROL_AF_MODE_MACRO,
             ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO,
             ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE,
         };
-        m.update(ANDROID_CONTROL_AF_AVAILABLE_MODES, afModes, 4);
+        m.update(ANDROID_CONTROL_AF_AVAILABLE_MODES, afModes, 5);
     } else {
         const uint8_t afModes[] = {ANDROID_CONTROL_AF_MODE_OFF};
         m.update(ANDROID_CONTROL_AF_AVAILABLE_MODES, afModes, 1);
@@ -345,7 +383,7 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
     m.update(ANDROID_CONTROL_AVAILABLE_SCENE_MODES, &sceneDisabled, 1);
     const uint8_t vstabOff = ANDROID_CONTROL_VIDEO_STABILIZATION_MODE_OFF;
     m.update(ANDROID_CONTROL_AVAILABLE_VIDEO_STABILIZATION_MODES, &vstabOff, 1);
-    const int32_t maxRegions[] = {0, 0, 0};
+    const int32_t maxRegions[] = {1, 0, info.hasAf ? 1 : 0};
     m.update(ANDROID_CONTROL_MAX_REGIONS, maxRegions, 3);
 
     // Zoom
@@ -353,7 +391,7 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
     const float zoomRange[] = {1.0f, 4.0f};
     m.update(ANDROID_SCALER_AVAILABLE_MAX_DIGITAL_ZOOM, &maxZoom, 1);
     m.update(ANDROID_CONTROL_ZOOM_RATIO_RANGE, zoomRange, 2);
-    const uint8_t cropType = ANDROID_SCALER_CROPPING_TYPE_CENTER_ONLY;
+    const uint8_t cropType = ANDROID_SCALER_CROPPING_TYPE_FREEFORM;
     m.update(ANDROID_SCALER_CROPPING_TYPE, &cropType, 1);
 
     // Stream configurations, min frame durations, stall durations
@@ -375,13 +413,18 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
             streamCfgs.push_back(s.height);
             streamCfgs.push_back(ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS_OUTPUT);
 
-            int64_t frameDurNs = 33333333LL;  // 30 fps
+            const bool isHighResStill = (fmt == HAL_PIXEL_FORMAT_BLOB) &&
+                                        (s.width > 2672 || s.height > 2002);
+            int64_t frameDurNs = isHighResStill ? 41666667LL : 33333333LL;
             minDurs.push_back(fmt);
             minDurs.push_back(s.width);
             minDurs.push_back(s.height);
             minDurs.push_back(frameDurNs);
 
-            int64_t stallNs = (fmt == HAL_PIXEL_FORMAT_BLOB) ? 80000000LL : 0LL;
+            int64_t stallNs = 0LL;
+            if (fmt == HAL_PIXEL_FORMAT_BLOB) {
+                stallNs = isHighResStill ? 600000000LL : 80000000LL;
+            }
             stallDurs.push_back(fmt);
             stallDurs.push_back(s.width);
             stallDurs.push_back(s.height);
@@ -398,7 +441,7 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
     const int32_t jpegMax = kJpegMaxSizeBytes;
     m.update(ANDROID_JPEG_MAX_SIZE, &jpegMax, 1);
 
-    const int64_t maxFrameDur = 100000000LL;
+    const int64_t maxFrameDur = 550000000LL;  // >= max exposure time (500 ms)
     m.update(ANDROID_SENSOR_INFO_MAX_FRAME_DURATION, &maxFrameDur, 1);
     const uint8_t tsSource = ANDROID_SENSOR_INFO_TIMESTAMP_SOURCE_UNKNOWN;
     m.update(ANDROID_SENSOR_INFO_TIMESTAMP_SOURCE, &tsSource, 1);
@@ -430,13 +473,15 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
     const int32_t syncLatency = ANDROID_SYNC_MAX_LATENCY_UNKNOWN;
     m.update(ANDROID_SYNC_MAX_LATENCY, &syncLatency, 1);
 
-    const std::vector<int32_t> reqKeys = {
+    std::vector<int32_t> reqKeys = {
+        ANDROID_BLACK_LEVEL_LOCK,
         ANDROID_COLOR_CORRECTION_ABERRATION_MODE,
         ANDROID_CONTROL_AE_ANTIBANDING_MODE,
         ANDROID_CONTROL_AE_EXPOSURE_COMPENSATION,
         ANDROID_CONTROL_AE_LOCK,
         ANDROID_CONTROL_AE_MODE,
         ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER,
+        ANDROID_CONTROL_AE_REGIONS,
         ANDROID_CONTROL_AE_TARGET_FPS_RANGE,
         ANDROID_CONTROL_AF_MODE,
         ANDROID_CONTROL_AF_TRIGGER,
@@ -453,23 +498,34 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
         ANDROID_JPEG_QUALITY,
         ANDROID_JPEG_THUMBNAIL_QUALITY,
         ANDROID_JPEG_THUMBNAIL_SIZE,
+        ANDROID_LENS_APERTURE,
+        ANDROID_LENS_FILTER_DENSITY,
+        ANDROID_LENS_FOCAL_LENGTH,
         ANDROID_LENS_FOCUS_DISTANCE,
         ANDROID_LENS_OPTICAL_STABILIZATION_MODE,
         ANDROID_NOISE_REDUCTION_MODE,
         ANDROID_SCALER_CROP_REGION,
+        ANDROID_SENSOR_EXPOSURE_TIME,
+        ANDROID_SENSOR_FRAME_DURATION,
+        ANDROID_SENSOR_SENSITIVITY,
         ANDROID_SENSOR_TEST_PATTERN_MODE,
         ANDROID_STATISTICS_FACE_DETECT_MODE,
         ANDROID_STATISTICS_HOT_PIXEL_MAP_MODE,
     };
+    if (info.hasAf) {
+        reqKeys.push_back(ANDROID_CONTROL_AF_REGIONS);
+    }
     m.update(ANDROID_REQUEST_AVAILABLE_REQUEST_KEYS, reqKeys.data(), reqKeys.size());
 
-    const std::vector<int32_t> resKeys = {
+    std::vector<int32_t> resKeys = {
+        ANDROID_BLACK_LEVEL_LOCK,
         ANDROID_COLOR_CORRECTION_ABERRATION_MODE,
         ANDROID_CONTROL_AE_ANTIBANDING_MODE,
         ANDROID_CONTROL_AE_EXPOSURE_COMPENSATION,
         ANDROID_CONTROL_AE_LOCK,
         ANDROID_CONTROL_AE_MODE,
         ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER,
+        ANDROID_CONTROL_AE_REGIONS,
         ANDROID_CONTROL_AE_STATE,
         ANDROID_CONTROL_AE_TARGET_FPS_RANGE,
         ANDROID_CONTROL_AF_MODE,
@@ -490,17 +546,27 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
         ANDROID_JPEG_QUALITY,
         ANDROID_JPEG_THUMBNAIL_QUALITY,
         ANDROID_JPEG_THUMBNAIL_SIZE,
+        ANDROID_LENS_APERTURE,
+        ANDROID_LENS_FILTER_DENSITY,
+        ANDROID_LENS_FOCAL_LENGTH,
         ANDROID_LENS_FOCUS_DISTANCE,
         ANDROID_LENS_OPTICAL_STABILIZATION_MODE,
+        ANDROID_LENS_STATE,
         ANDROID_NOISE_REDUCTION_MODE,
         ANDROID_REQUEST_PIPELINE_DEPTH,
         ANDROID_SCALER_CROP_REGION,
+        ANDROID_SENSOR_EXPOSURE_TIME,
+        ANDROID_SENSOR_FRAME_DURATION,
+        ANDROID_SENSOR_SENSITIVITY,
         ANDROID_SENSOR_TIMESTAMP,
         ANDROID_STATISTICS_FACE_DETECT_MODE,
         ANDROID_STATISTICS_HOT_PIXEL_MAP_MODE,
         ANDROID_STATISTICS_LENS_SHADING_MAP_MODE,
         ANDROID_STATISTICS_SCENE_FLICKER,
     };
+    if (info.hasAf) {
+        resKeys.push_back(ANDROID_CONTROL_AF_REGIONS);
+    }
     m.update(ANDROID_REQUEST_AVAILABLE_RESULT_KEYS, resKeys.data(), resKeys.size());
 
     std::vector<int32_t> charKeys = {
@@ -528,6 +594,7 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
         ANDROID_JPEG_MAX_SIZE,
         ANDROID_LENS_FACING,
         ANDROID_LENS_INFO_AVAILABLE_APERTURES,
+        ANDROID_LENS_INFO_AVAILABLE_FILTER_DENSITIES,
         ANDROID_LENS_INFO_AVAILABLE_FOCAL_LENGTHS,
         ANDROID_LENS_INFO_AVAILABLE_OPTICAL_STABILIZATION,
         ANDROID_LENS_INFO_FOCUS_DISTANCE_CALIBRATION,
@@ -546,12 +613,18 @@ CameraMeta buildStaticCharacteristics(const CameraHwInfo& info, bool flashReady)
         ANDROID_SCALER_AVAILABLE_STREAM_CONFIGURATIONS,
         ANDROID_SCALER_CROPPING_TYPE,
         ANDROID_SENSOR_AVAILABLE_TEST_PATTERN_MODES,
+        ANDROID_SENSOR_BLACK_LEVEL_PATTERN,
         ANDROID_SENSOR_INFO_ACTIVE_ARRAY_SIZE,
+        ANDROID_SENSOR_INFO_COLOR_FILTER_ARRANGEMENT,
+        ANDROID_SENSOR_INFO_EXPOSURE_TIME_RANGE,
         ANDROID_SENSOR_INFO_MAX_FRAME_DURATION,
         ANDROID_SENSOR_INFO_PHYSICAL_SIZE,
         ANDROID_SENSOR_INFO_PIXEL_ARRAY_SIZE,
         ANDROID_SENSOR_INFO_PRE_CORRECTION_ACTIVE_ARRAY_SIZE,
+        ANDROID_SENSOR_INFO_SENSITIVITY_RANGE,
         ANDROID_SENSOR_INFO_TIMESTAMP_SOURCE,
+        ANDROID_SENSOR_INFO_WHITE_LEVEL,
+        ANDROID_SENSOR_MAX_ANALOG_SENSITIVITY,
         ANDROID_SENSOR_ORIENTATION,
         ANDROID_SHADING_AVAILABLE_MODES,
         ANDROID_STATISTICS_INFO_AVAILABLE_FACE_DETECT_MODES,
@@ -617,22 +690,34 @@ CameraMeta buildDefaultRequestSettings(const CameraHwInfo& info, RequestTemplate
     const uint8_t offByte = 0;
     const int32_t zeroI32 = 0;
     const uint8_t antibanding = ANDROID_CONTROL_AE_ANTIBANDING_MODE_AUTO;
-    const uint8_t jpegQual = 90;
-    const int32_t thumbSize[] = {0, 0};
+    const uint8_t jpegQual = 92;
+    const int32_t thumbSize[] = {320, 240};
     const float zoom = 1.0f;
     const float focusDist = 0.0f;
-    const int32_t activeW = info.isRear ? 2672 : 2592;
-    const int32_t activeH = info.isRear ? 2000 : 1944;
+    const float aperture = info.isRear ? 2.2f : 2.0f;
+    const float focalLen = info.isRear ? 4.20f : 2.60f;
+    const float filterDensity = 0.0f;
+    const int64_t defExpNs = 16666667LL;
+    const int64_t defFrameDurNs = 33333333LL;
+    const int32_t defIso = 200;
+    const int32_t activeW = info.isRear ? 5344 : 2592;
+    const int32_t activeH = info.isRear ? 4016 : 1944;
     const int32_t cropRegion[] = {0, 0, activeW, activeH};
+    const int32_t emptyRegion[] = {0, 0, 0, 0, 0};
 
+    m.update(ANDROID_BLACK_LEVEL_LOCK, &offByte, 1);
     m.update(ANDROID_COLOR_CORRECTION_ABERRATION_MODE, &offByte, 1);
     m.update(ANDROID_CONTROL_AE_ANTIBANDING_MODE, &antibanding, 1);
     m.update(ANDROID_CONTROL_AE_EXPOSURE_COMPENSATION, &zeroI32, 1);
     m.update(ANDROID_CONTROL_AE_LOCK, &offByte, 1);
     m.update(ANDROID_CONTROL_AE_MODE, &aeMode, 1);
     m.update(ANDROID_CONTROL_AE_PRECAPTURE_TRIGGER, &offByte, 1);
+    m.update(ANDROID_CONTROL_AE_REGIONS, emptyRegion, 5);
     m.update(ANDROID_CONTROL_AE_TARGET_FPS_RANGE, fpsRange, 2);
     m.update(ANDROID_CONTROL_AF_MODE, &afMode, 1);
+    if (info.hasAf) {
+        m.update(ANDROID_CONTROL_AF_REGIONS, emptyRegion, 5);
+    }
     m.update(ANDROID_CONTROL_AF_TRIGGER, &offByte, 1);
     m.update(ANDROID_CONTROL_AWB_LOCK, &offByte, 1);
     m.update(ANDROID_CONTROL_AWB_MODE, &awbMode, 1);
@@ -647,10 +732,16 @@ CameraMeta buildDefaultRequestSettings(const CameraHwInfo& info, RequestTemplate
     m.update(ANDROID_JPEG_QUALITY, &jpegQual, 1);
     m.update(ANDROID_JPEG_THUMBNAIL_QUALITY, &jpegQual, 1);
     m.update(ANDROID_JPEG_THUMBNAIL_SIZE, thumbSize, 2);
+    m.update(ANDROID_LENS_APERTURE, &aperture, 1);
+    m.update(ANDROID_LENS_FILTER_DENSITY, &filterDensity, 1);
+    m.update(ANDROID_LENS_FOCAL_LENGTH, &focalLen, 1);
     m.update(ANDROID_LENS_FOCUS_DISTANCE, &focusDist, 1);
     m.update(ANDROID_LENS_OPTICAL_STABILIZATION_MODE, &offByte, 1);
     m.update(ANDROID_NOISE_REDUCTION_MODE, &offByte, 1);
     m.update(ANDROID_SCALER_CROP_REGION, cropRegion, 4);
+    m.update(ANDROID_SENSOR_EXPOSURE_TIME, &defExpNs, 1);
+    m.update(ANDROID_SENSOR_FRAME_DURATION, &defFrameDurNs, 1);
+    m.update(ANDROID_SENSOR_SENSITIVITY, &defIso, 1);
     m.update(ANDROID_SENSOR_TEST_PATTERN_MODE, &zeroI32, 1);
     m.update(ANDROID_STATISTICS_FACE_DETECT_MODE, &offByte, 1);
     m.update(ANDROID_STATISTICS_HOT_PIXEL_MAP_MODE, &offByte, 1);

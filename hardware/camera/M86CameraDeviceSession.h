@@ -119,6 +119,13 @@ class M86CameraDeviceSession : public BnCameraDeviceSession {
             int32_t streamId, int64_t bufferId,
             const aidl::android::hardware::common::NativeHandle& aidlHandle);
 
+    enum class AfPhase {
+        IDLE,
+        SWEEPING,
+        REFINING,
+        LOCKED,
+    };
+
     CameraHwInfo mHwInfo;
     std::shared_ptr<FlashController> mFlash;
     std::shared_ptr<ICameraDeviceCallback> mCallback;
@@ -140,7 +147,16 @@ class M86CameraDeviceSession : public BnCameraDeviceSession {
     std::unordered_map<int32_t, std::unordered_map<int64_t, buffer_handle_t>> mBufferCache;
     CameraMeta mLastSettings;
     bool mTorchActiveInSession = false;
-    bool mAfLocked = false;
+
+    // Hybrid VL6180 ToF + CDAF tap-to-focus state machine
+    AfPhase mAfPhase = AfPhase::IDLE;
+    std::vector<int32_t> mAfSweepPositions;
+    size_t mAfSweepIdx = 0;
+    int32_t mAfSettleFrames = 0;
+    int32_t mAfBestPos = 236;
+    double mAfBestScore = -1.0;
+    NormRect mAfActiveRoi;
+    float mLastMeanLuma = 120.0f;
 
     std::mutex mQueueLock;
     std::condition_variable mQueueCv;

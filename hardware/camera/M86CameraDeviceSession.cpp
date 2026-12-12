@@ -55,6 +55,45 @@ using android::Rect;
 namespace {
 
 constexpr size_t kMetadataFmqSize = 1024 * 1024;  // 1 MiB
+constexpr int32_t kVcmInfPos = 153;
+constexpr int32_t kVcmMidPos = 236;
+constexpr int32_t kVcmMacroPos = 637;
+constexpr int32_t kVcmMaxClosePos = 720;
+
+int32_t dioptersToVcm(float diopters) {
+    float d = std::clamp(diopters, 0.0f, 10.0f);
+    return kVcmInfPos + static_cast<int32_t>(std::lround(d * 48.4f));
+}
+
+float vcmToDiopters(int32_t pos) {
+    return std::clamp(static_cast<float>(pos - kVcmInfPos) / 48.4f, 0.0f, 10.0f);
+}
+
+int32_t vl6180MmToVcm(int32_t distMm) {
+    if (distMm < 25 || distMm >= 550) {
+        return (kVcmInfPos + kVcmMidPos) / 2;  // ~194 hyperfocal
+    }
+    int32_t d = std::clamp(distMm, 70, 550);
+    int32_t span = kVcmMacroPos - kVcmMidPos;
+    return std::clamp(kVcmMidPos + (span * 125) / d - span / 4, kVcmInfPos, kVcmMaxClosePos);
+}
+
+NormRect parseMeteringRegion(const camera_metadata_ro_entry_t& e, int32_t activeW, int32_t activeH) {
+    NormRect r;
+    if (e.count < 5 || activeW <= 0 || activeH <= 0) return r;
+    int32_t x0 = e.data.i32[0];
+    int32_t y0 = e.data.i32[1];
+    int32_t x1 = e.data.i32[2];
+    int32_t y1 = e.data.i32[3];
+    int32_t weight = e.data.i32[4];
+    if (weight <= 0 || x1 <= x0 || y1 <= y0) return r;
+    r.x0 = std::clamp(static_cast<float>(x0) / activeW, 0.0f, 1.0f);
+    r.y0 = std::clamp(static_cast<float>(y0) / activeH, 0.0f, 1.0f);
+    r.x1 = std::clamp(static_cast<float>(x1) / activeW, 0.0f, 1.0f);
+    r.y1 = std::clamp(static_cast<float>(y1) / activeH, 0.0f, 1.0f);
+    r.valid = (r.x1 > r.x0 + 0.01f && r.y1 > r.y0 + 0.01f);
+    return r;
+}
 
 inline ndk::ScopedAStatus toAStatus(Status s) {
     return s == Status::OK ? ndk::ScopedAStatus::ok()
@@ -232,22 +271,51 @@ ndk::ScopedAStatus M86CameraDeviceSession::configureStreams(
     }
 
     // Choose optimal native V4L2 sensor resolution for this stream set
-    int32_t maxW = 0, maxH = 0;
+    int32_t maxYuvW = 0, maxYuvH = 0;
+    int32_t maxBlobW = 0, maxBlobH = 0;
     for (const auto& s : in_requestedConfiguration.streams) {
-        maxW = std::max(maxW, s.width);
-        maxH = std::max(maxH, s.height);
+        if (s.format == PixelFormat::BLOB) {
+            maxBlobW = std::max(maxBlobW, s.width);
+            maxBlobH = std::max(maxBlobH, s.height);
+        } else {
+            maxYuvW = std::max(maxYuvW, s.width);
+            maxYuvH = std::max(maxYuvH, s.height);
+        }
     }
 
-    uint32_t sensorW = mHwInfo.nativeWidth;
-    uint32_t sensorH = mHwInfo.nativeHeight;
-    if (!mHwInfo.isRear && maxW <= 1296 && maxH <= 972) {
-        // OV5670 fast 2x2 binned 1296x972 mode when no >1296p stream is configured
-        sensorW = 1296;
-        sensorH = 972;
+    uint32_t sensorW = 2672;
+    uint32_t sensorH = 2002;
+    if (mHwInfo.isRear) {
+        if (maxYuvW > 2672 || maxYuvH > 2002) {
+            // IMX230 Mode 2 (3856x2170 @ 30 fps) for 4K UHD video recording
+            sensorW = 3856;
+            sensorH = 2170;
+        } else {
+            // IMX230 Mode 3 (2672x2002 @ 30 fps) for fast 4:3 preview & 1080p video;
+            // >5.3 MP JPEG stills switch on-demand to Mode 0 (5344x4016 @ 24 fps).
+            sensorW = 2672;
+            sensorH = 2002;
+        }
+    } else {
+        if (maxYuvW <= 1296 && maxYuvH <= 972 && maxBlobW <= 1296 && maxBlobH <= 972) {
+            sensorW = 1296;
+            sensorH = 972;
+        } else {
+            sensorW = 2592;
+            sensorH = 1944;
+        }
     }
 
     mIsp.reset();
-    mAfLocked = false;
+    mAfPhase = AfPhase::IDLE;
+    mAfSweepPositions.clear();
+    mAfSweepIdx = 0;
+    mAfSettleFrames = 0;
+    mAfBestPos = kVcmMidPos;
+    mAfBestScore = -1.0;
+    mAfActiveRoi = NormRect{};
+    mLastMeanLuma = 120.0f;
+
     if (!mV4l2->startStream(sensorW, sensorH)) {
         ALOGE("Cam%d: startStream(%ux%u) failed", mHwInfo.cameraId, sensorW, sensorH);
         return toAStatus(Status::INTERNAL_ERROR);
@@ -309,7 +377,7 @@ ndk::ScopedAStatus M86CameraDeviceSession::flush() {
     mQueueCv.notify_all();
     {
         std::unique_lock<std::mutex> qlk(mQueueLock);
-        mDrainCv.wait_for(qlk, std::chrono::milliseconds(900),
+        mDrainCv.wait_for(qlk, std::chrono::milliseconds(2500),
                           [&] { return mPendingReqs.empty() && !mWorkerBusy; });
     }
     mFlushing.store(false);
@@ -577,7 +645,10 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
         }
     }
 
-    // 2. Extract ISP / 3A / Flash / AF settings from request metadata
+    // 2. Extract ISP / 3A / Manual / Flash / AF settings from request metadata
+    const int32_t activeW = mHwInfo.isRear ? 5344 : 2592;
+    const int32_t activeH = mHwInfo.isRear ? 4016 : 1944;
+
     IspSettings ispCfg;
     uint8_t ctrlMode = ANDROID_CONTROL_MODE_AUTO;
     uint8_t aeMode = ANDROID_CONTROL_AE_MODE_ON;
@@ -590,6 +661,9 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
     uint8_t flashMode = ANDROID_FLASH_MODE_OFF;
     uint8_t captureIntent = ANDROID_CONTROL_CAPTURE_INTENT_PREVIEW;
     float focusDistance = 0.0f;
+    int64_t manualExpNs = 16666667LL;
+    int32_t manualIso = 200;
+    NormRect afRoi;
 
     camera_metadata_ro_entry_t e;
     if (req.settings.find(ANDROID_CONTROL_MODE, &e) && e.count > 0) ctrlMode = e.data.u8[0];
@@ -609,37 +683,124 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
     if (req.settings.find(ANDROID_CONTROL_ZOOM_RATIO, &e) && e.count > 0) {
         ispCfg.zoomRatio = std::clamp(e.data.f[0], 1.0f, 4.0f);
     }
+    if (req.settings.find(ANDROID_SCALER_CROP_REGION, &e) && e.count >= 4) {
+        int32_t cx = e.data.i32[0], cy = e.data.i32[1], cw = e.data.i32[2], ch = e.data.i32[3];
+        if (cw > 0 && ch > 0 && (cw < activeW || ch < activeH)) {
+            ispCfg.cropRoi.x0 = std::clamp(static_cast<float>(cx) / activeW, 0.0f, 0.95f);
+            ispCfg.cropRoi.y0 = std::clamp(static_cast<float>(cy) / activeH, 0.0f, 0.95f);
+            ispCfg.cropRoi.x1 = std::clamp(static_cast<float>(cx + cw) / activeW, 0.05f, 1.0f);
+            ispCfg.cropRoi.y1 = std::clamp(static_cast<float>(cy + ch) / activeH, 0.05f, 1.0f);
+            ispCfg.cropRoi.valid = (ispCfg.cropRoi.x1 > ispCfg.cropRoi.x0 + 0.02f &&
+                                    ispCfg.cropRoi.y1 > ispCfg.cropRoi.y0 + 0.02f);
+        }
+    }
+    if (req.settings.find(ANDROID_CONTROL_AE_REGIONS, &e) && e.count >= 5) {
+        ispCfg.aeRoi = parseMeteringRegion(e, activeW, activeH);
+    }
+    if (req.settings.find(ANDROID_CONTROL_AF_REGIONS, &e) && e.count >= 5) {
+        afRoi = parseMeteringRegion(e, activeW, activeH);
+    }
     if (req.settings.find(ANDROID_JPEG_QUALITY, &e) && e.count > 0) {
         ispCfg.jpegQuality = e.data.u8[0];
     }
     if (req.settings.find(ANDROID_JPEG_ORIENTATION, &e) && e.count > 0) {
         ispCfg.jpegOrientation = e.data.i32[0];
     }
+    if (req.settings.find(ANDROID_JPEG_THUMBNAIL_SIZE, &e) && e.count >= 2) {
+        ispCfg.exif.thumbW = e.data.i32[0];
+        ispCfg.exif.thumbH = e.data.i32[1];
+    }
+    if (req.settings.find(ANDROID_JPEG_THUMBNAIL_QUALITY, &e) && e.count > 0) {
+        ispCfg.exif.thumbQuality = e.data.u8[0];
+    }
     if (req.settings.find(ANDROID_LENS_FOCUS_DISTANCE, &e) && e.count > 0) {
         focusDistance = e.data.f[0];
     }
+    if (req.settings.find(ANDROID_SENSOR_EXPOSURE_TIME, &e) && e.count > 0) {
+        manualExpNs = e.data.i64[0];
+    }
+    if (req.settings.find(ANDROID_SENSOR_SENSITIVITY, &e) && e.count > 0) {
+        manualIso = e.data.i32[0];
+    }
 
-    ispCfg.aeEnabled = (ctrlMode != ANDROID_CONTROL_MODE_OFF) &&
-                       (aeMode != ANDROID_CONTROL_AE_MODE_OFF) &&
-                       (aeLock == ANDROID_CONTROL_AE_LOCK_OFF);
+    const bool manualExposure = (ctrlMode == ANDROID_CONTROL_MODE_OFF) ||
+                                (aeMode == ANDROID_CONTROL_AE_MODE_OFF);
+    ispCfg.aeEnabled = !manualExposure && (aeLock == ANDROID_CONTROL_AE_LOCK_OFF);
+    ispCfg.awbMode = awbMode;
     ispCfg.awbEnabled = (ctrlMode != ANDROID_CONTROL_MODE_OFF) &&
-                        (awbMode != ANDROID_CONTROL_AWB_MODE_OFF) &&
+                        (awbMode == ANDROID_CONTROL_AWB_MODE_AUTO) &&
                         (awbLock == ANDROID_CONTROL_AWB_LOCK_OFF);
 
-    // Apply IMX230 Hall VCM + VL6180 laser ToF AF control
-    if (afTrigger == ANDROID_CONTROL_AF_TRIGGER_START) {
-        mAfLocked = true;
-    } else if (afTrigger == ANDROID_CONTROL_AF_TRIGGER_CANCEL ||
-               afMode == ANDROID_CONTROL_AF_MODE_OFF) {
-        mAfLocked = false;
+    // Apply Manual Exposure & ISO directly when AE_MODE_OFF / CONTROL_MODE_OFF
+    if (manualExposure) {
+        float gainLinear = std::clamp(static_cast<float>(manualIso) / 100.0f, 1.0f, 15.5f);
+        mV4l2->setExposureNsAndGain(manualExpNs, gainLinear);
     }
+
+    // Apply Hybrid VL6180 Laser ToF + CDAF + Manual Focus control (Rear IMX230)
     if (mHwInfo.hasAf) {
         if (afMode == ANDROID_CONTROL_AF_MODE_OFF) {
-            // Map diopters 0.0 (inf) .. 10.0 (macro) -> EEPROM range ~153..637
-            int32_t pos = 153 + static_cast<int32_t>(std::clamp(focusDistance, 0.0f, 10.0f) * 48.4f);
-            mV4l2->setAutoFocus(false, pos);
-        } else {
-            mV4l2->setAutoFocus(true);
+            mAfPhase = AfPhase::IDLE;
+            mV4l2->setAutoFocus(false, dioptersToVcm(focusDistance));
+        } else if (afTrigger == ANDROID_CONTROL_AF_TRIGGER_CANCEL) {
+            mAfPhase = AfPhase::IDLE;
+            if (afMode == ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
+                afMode == ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO) {
+                mV4l2->setAutoFocus(true);
+            }
+        } else if (afTrigger == ANDROID_CONTROL_AF_TRIGGER_START) {
+            // Start Hybrid VL6180 ToF + CDAF live sweep
+            mV4l2->setAutoFocus(false);
+            int32_t tofMm = mV4l2->readVl6180DistanceMm();
+            mAfActiveRoi = afRoi;
+            mAfSweepPositions.clear();
+
+            if (afMode == ANDROID_CONTROL_AF_MODE_MACRO) {
+                mAfSweepPositions = {320, 400, 480, 560, 640, 710};
+            } else if (tofMm >= 50 && tofMm < 550) {
+                int32_t hint = vl6180MmToVcm(tofMm);
+                for (int32_t delta : {-120, -60, 0, 60, 120}) {
+                    int32_t p = std::clamp(hint + delta, kVcmInfPos, kVcmMaxClosePos);
+                    if (mAfSweepPositions.empty() || mAfSweepPositions.back() != p) {
+                        mAfSweepPositions.push_back(p);
+                    }
+                }
+            } else {
+                mAfSweepPositions = {153, 210, 280, 360, 450, 550, 650};
+            }
+
+            mAfPhase = AfPhase::SWEEPING;
+            mAfSweepIdx = 0;
+            mAfBestScore = -1.0;
+            mAfBestPos = mAfSweepPositions[0];
+            mAfSettleFrames = 1;
+            mV4l2->setAutoFocus(false, mAfSweepPositions[0], true);
+            ALOGI("Cam%d AF trigger start (mode=%u tof=%dmm, %zu sweep steps)",
+                  mHwInfo.cameraId, afMode, tofMm, mAfSweepPositions.size());
+        } else if (mAfPhase == AfPhase::IDLE) {
+            if (afMode == ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE ||
+                afMode == ANDROID_CONTROL_AF_MODE_CONTINUOUS_VIDEO) {
+                mV4l2->setAutoFocus(true);
+            }
+        }
+    }
+
+    // Determine whether this request requires an on-demand 21.5 MP (5344x4016) Mode 0 switch
+    bool needHighResSwitch = false;
+    bool hasBlobOutput = false;
+    {
+        std::lock_guard<std::mutex> blk(mBufLock);
+        for (const auto& qb : req.buffers) {
+            auto it = mStreams.find(qb.streamId);
+            if (it == mStreams.end()) continue;
+            if (it->second.effectiveHalFormat == HAL_PIXEL_FORMAT_BLOB) {
+                hasBlobOutput = true;
+                if (mHwInfo.isRear &&
+                    (it->second.stream.width > static_cast<int32_t>(mV4l2->getStreamWidth()) ||
+                     it->second.stream.height > static_cast<int32_t>(mV4l2->getStreamHeight()))) {
+                    needHighResSwitch = true;
+                }
+            }
         }
     }
 
@@ -647,6 +808,7 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
     uint8_t flashState = (mHwInfo.hasFlash && mFlash && mFlash->isAvailable())
                                  ? ANDROID_FLASH_STATE_READY
                                  : ANDROID_FLASH_STATE_UNAVAILABLE;
+    bool wantStrobe = false;
     if (mHwInfo.hasFlash && mFlash && mFlash->isAvailable()) {
         if (flashMode == ANDROID_FLASH_MODE_TORCH) {
             if (!mTorchActiveInSession) {
@@ -659,20 +821,79 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
                 mFlash->setTorchMode(false);
                 mTorchActiveInSession = false;
             }
-            bool wantStrobe = (flashMode == ANDROID_FLASH_MODE_SINGLE) ||
-                              (aeMode == ANDROID_CONTROL_AE_MODE_ON_ALWAYS_FLASH &&
-                               captureIntent == ANDROID_CONTROL_CAPTURE_INTENT_STILL_CAPTURE);
-            if (wantStrobe) {
-                mFlash->triggerFlashStrobe();
-                flashState = ANDROID_FLASH_STATE_FIRED;
-            }
+            const bool isStill = (captureIntent == ANDROID_CONTROL_CAPTURE_INTENT_STILL_CAPTURE) ||
+                                 hasBlobOutput;
+            wantStrobe = (flashMode == ANDROID_FLASH_MODE_SINGLE) ||
+                         (isStill &&
+                          (aeMode == ANDROID_CONTROL_AE_MODE_ON_ALWAYS_FLASH ||
+                           (aeMode == ANDROID_CONTROL_AE_MODE_ON_AUTO_FLASH &&
+                            mLastMeanLuma < 45.0f)));
         }
     }
 
-    // 3. Dequeue fresh RAW10 frame from FIMC-BNS
+    // 3. Acquire RAW10 frame (with optional on-demand Mode 0 5344x4016 switch for 21.5 MP stills)
     RawFrame raw;
-    if (!mV4l2->dequeueFrame(raw, 1500)) {
+    uint32_t prevStreamW = mV4l2->getStreamWidth();
+    uint32_t prevStreamH = mV4l2->getStreamHeight();
+    int64_t savedExpNs = mV4l2->getCurExposureNs();
+    float savedGain = mV4l2->getCurGain();
+    int32_t savedFocusPos = mHwInfo.hasAf ? mV4l2->getFocusPos() : kVcmMidPos;
+    bool savedAfAuto = mV4l2->isAutoFocusContinuous();
+    bool switchedToHighRes = false;
+
+    if (needHighResSwitch) {
+        ALOGI("Cam%d high-res capture: switching %ux%u -> 5344x4016 (exp=%lldns gain=%.2f vcm=%d)",
+              mHwInfo.cameraId, prevStreamW, prevStreamH, static_cast<long long>(savedExpNs),
+              savedGain, savedFocusPos);
+        if (mV4l2->startStream(5344, 4016, 3, /*keepExposureAndFocus=*/true)) {
+            switchedToHighRes = true;
+            if (mHwInfo.hasAf) {
+                mV4l2->setAutoFocus(false, savedFocusPos, true);
+            }
+            mV4l2->setExposureNsAndGain(savedExpNs, savedGain);
+
+            // Warm up 2 frames so Mode 0 exposure settles smoothly (and matches binned preview)
+            for (int w = 0; w < 2; ++w) {
+                RawFrame warm;
+                if (!mV4l2->dequeueFrame(warm, 1500)) break;
+                if (w == 0 && ispCfg.aeEnabled) {
+                    AeAwbResult warmAe = mIsp.updateStatsAndControl(
+                            warm, mHwInfo.bayer, ispCfg, mV4l2->getCurExposure(),
+                            mV4l2->getExposureMin(), mV4l2->getExposureMax(), mV4l2->getCurGain());
+                    mV4l2->setExposureAndGain(warmAe.nextExposureLines, warmAe.nextGainLinear);
+                }
+                mV4l2->requeueFrame(warm.bufferIndex);
+            }
+        } else {
+            ALOGW("Cam%d high-res 5344x4016 startStream failed, falling back to %ux%u",
+                  mHwInfo.cameraId, prevStreamW, prevStreamH);
+            mV4l2->startStream(prevStreamW, prevStreamH, 4, true);
+            if (mHwInfo.hasAf) {
+                mV4l2->setAutoFocus(savedAfAuto, savedAfAuto ? -1 : savedFocusPos, true);
+            }
+            mV4l2->setExposureNsAndGain(savedExpNs, savedGain);
+        }
+    }
+
+    if (wantStrobe) {
+        mFlash->triggerFlashStrobe();
+        flashState = ANDROID_FLASH_STATE_FIRED;
+        // Discard 1 pre-strobe buffered frame so the captured frame is strobe-illuminated
+        RawFrame pre;
+        if (mV4l2->dequeueFrame(pre, 600)) {
+            mV4l2->requeueFrame(pre.bufferIndex);
+        }
+    }
+
+    if (!mV4l2->dequeueFrame(raw, 2000)) {
         ALOGE("Cam%d: dequeueFrame failed on frame %d", mHwInfo.cameraId, req.frameNumber);
+        if (switchedToHighRes) {
+            mV4l2->startStream(prevStreamW, prevStreamH, 4, true);
+            if (mHwInfo.hasAf) {
+                mV4l2->setAutoFocus(savedAfAuto, savedAfAuto ? -1 : savedFocusPos, true);
+            }
+            mV4l2->setExposureNsAndGain(savedExpNs, savedGain);
+        }
         failRequest(req);
         return;
     }
@@ -687,13 +908,73 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
         mCallback->notify(msgs);
     }
 
-    // 5. Update AE/AWB stats & apply new exposure/gain for subsequent frames
-    AeAwbResult aeRes = mIsp.updateStatsAndControl(
-            raw, mHwInfo.bayer, ispCfg, mV4l2->getCurExposure(), mV4l2->getExposureMin(),
-            mV4l2->getExposureMax(), mV4l2->getCurGain());
-    if (ispCfg.aeEnabled) {
-        mV4l2->setExposureAndGain(aeRes.nextExposureLines, aeRes.nextGainLinear);
+    // 5. Update AE/AWB stats + advance Hybrid CDAF sweep state machine (on live stream frames)
+    AeAwbResult aeRes;
+    if (!switchedToHighRes) {
+        aeRes = mIsp.updateStatsAndControl(
+                raw, mHwInfo.bayer, ispCfg, mV4l2->getCurExposure(), mV4l2->getExposureMin(),
+                mV4l2->getExposureMax(), mV4l2->getCurGain());
+        mLastMeanLuma = aeRes.meanLuma;
+        if (ispCfg.aeEnabled) {
+            mV4l2->setExposureAndGain(aeRes.nextExposureLines, aeRes.nextGainLinear);
+        }
+
+        // Advance CDAF focus sweep if active
+        if (mHwInfo.hasAf &&
+            (mAfPhase == AfPhase::SWEEPING || mAfPhase == AfPhase::REFINING)) {
+            if (mAfSettleFrames > 0) {
+                mAfSettleFrames--;
+            } else {
+                double score = mIsp.computeFocusMetric(raw, mHwInfo.bayer, mAfActiveRoi);
+                if (mAfSweepIdx < mAfSweepPositions.size() && score > mAfBestScore) {
+                    mAfBestScore = score;
+                    mAfBestPos = mAfSweepPositions[mAfSweepIdx];
+                }
+                mAfSweepIdx++;
+
+                if (mAfSweepIdx < mAfSweepPositions.size()) {
+                    mV4l2->setAutoFocus(false, mAfSweepPositions[mAfSweepIdx], true);
+                    mAfSettleFrames = 1;
+                } else if (mAfPhase == AfPhase::SWEEPING) {
+                    // 2-point fine bracket around coarse peak (center already scored)
+                    int32_t lo = std::clamp(mAfBestPos - 28, kVcmInfPos, kVcmMaxClosePos);
+                    int32_t hi = std::clamp(mAfBestPos + 28, kVcmInfPos, kVcmMaxClosePos);
+                    mAfSweepPositions.clear();
+                    if (lo != mAfBestPos) mAfSweepPositions.push_back(lo);
+                    if (hi != mAfBestPos) mAfSweepPositions.push_back(hi);
+                    if (!mAfSweepPositions.empty()) {
+                        mAfPhase = AfPhase::REFINING;
+                        mAfSweepIdx = 0;
+                        mAfSettleFrames = 1;
+                        mV4l2->setAutoFocus(false, mAfSweepPositions[0], true);
+                    } else {
+                        mV4l2->setAutoFocus(false, mAfBestPos, true);
+                        mAfPhase = AfPhase::LOCKED;
+                    }
+                } else {
+                    mV4l2->setAutoFocus(false, mAfBestPos, true);
+                    mAfPhase = AfPhase::LOCKED;
+                    ALOGI("Cam%d Hybrid AF locked: VCM=%d (%.2f D, score=%.4f)",
+                          mHwInfo.cameraId, mAfBestPos, vcmToDiopters(mAfBestPos), mAfBestScore);
+                }
+            }
+        }
     }
+
+    // Populate real EXIF telemetry for JPEG encoding
+    const int64_t curExpNs = mV4l2->getCurExposureNs();
+    const int64_t curFrameDurNs = mV4l2->getCurFrameDurationNs();
+    const int32_t curIso = mV4l2->getCurIso();
+    const float aperture = mHwInfo.isRear ? 2.2f : 2.0f;
+    const float focalLen = mHwInfo.isRear ? 4.20f : 2.60f;
+
+    ispCfg.exif.exposureTimeNs = curExpNs;
+    ispCfg.exif.iso = curIso;
+    ispCfg.exif.focalLengthMm = focalLen;
+    ispCfg.exif.focalLength35mm = mHwInfo.isRear ? 25 : 26;
+    ispCfg.exif.fNumber = aperture;
+    ispCfg.exif.flashFired = (flashState == ANDROID_FLASH_STATE_FIRED);
+    ispCfg.exif.awbManual = (awbMode != ANDROID_CONTROL_AWB_MODE_AUTO);
 
     // 6. Render each requested output buffer
     auto& mapper = GraphicBufferMapper::get();
@@ -754,29 +1035,67 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
         }
     }
 
-    // 7. Requeue V4L2 buffer immediately
+    // 7. Requeue V4L2 buffer & restore preview mode after on-demand 21.5 MP capture
     mV4l2->requeueFrame(raw.bufferIndex);
+    if (switchedToHighRes) {
+        if (mV4l2->startStream(prevStreamW, prevStreamH, 4, /*keepExposureAndFocus=*/true)) {
+            if (mHwInfo.hasAf) {
+                mV4l2->setAutoFocus(savedAfAuto, savedAfAuto ? -1 : savedFocusPos, true);
+            }
+            mV4l2->setExposureNsAndGain(savedExpNs, savedGain);
+            RawFrame warm;
+            if (mV4l2->dequeueFrame(warm, 800)) {
+                mV4l2->requeueFrame(warm.bufferIndex);
+            }
+        } else {
+            ALOGE("Cam%d: failed to restore %ux%u stream after 21.5 MP capture",
+                  mHwInfo.cameraId, prevStreamW, prevStreamH);
+        }
+    }
 
     // 8. Build CaptureResult metadata & deliver to CameraService
     CameraMeta resMeta = req.settings;
-    const uint8_t aeState = (aeLock == ANDROID_CONTROL_AE_LOCK_ON)
-                                    ? ANDROID_CONTROL_AE_STATE_LOCKED
-                                    : (aeRes.aeConverged ? ANDROID_CONTROL_AE_STATE_CONVERGED
-                                                         : ANDROID_CONTROL_AE_STATE_SEARCHING);
+    const uint8_t aeState = manualExposure
+                                    ? ANDROID_CONTROL_AE_STATE_INACTIVE
+                                    : ((aeLock == ANDROID_CONTROL_AE_LOCK_ON)
+                                               ? ANDROID_CONTROL_AE_STATE_LOCKED
+                                               : (aeRes.aeConverged
+                                                          ? ANDROID_CONTROL_AE_STATE_CONVERGED
+                                                          : ANDROID_CONTROL_AE_STATE_SEARCHING));
     const uint8_t awbState = (awbLock == ANDROID_CONTROL_AWB_LOCK_ON)
                                      ? ANDROID_CONTROL_AWB_STATE_LOCKED
                                      : (aeRes.awbConverged ? ANDROID_CONTROL_AWB_STATE_CONVERGED
                                                            : ANDROID_CONTROL_AWB_STATE_SEARCHING);
-    const uint8_t afState =
-            !mHwInfo.hasAf || afMode == ANDROID_CONTROL_AF_MODE_OFF
-                    ? ANDROID_CONTROL_AF_STATE_INACTIVE
-                    : ((mAfLocked || afMode == ANDROID_CONTROL_AF_MODE_AUTO)
-                               ? ANDROID_CONTROL_AF_STATE_FOCUSED_LOCKED
-                               : ANDROID_CONTROL_AF_STATE_PASSIVE_FOCUSED);
+    uint8_t afState = ANDROID_CONTROL_AF_STATE_INACTIVE;
+    uint8_t lensState = ANDROID_LENS_STATE_STATIONARY;
+    if (mHwInfo.hasAf && afMode != ANDROID_CONTROL_AF_MODE_OFF) {
+        if (mAfPhase == AfPhase::SWEEPING || mAfPhase == AfPhase::REFINING) {
+            afState = ANDROID_CONTROL_AF_STATE_ACTIVE_SCAN;
+            lensState = ANDROID_LENS_STATE_MOVING;
+        } else if (mAfPhase == AfPhase::LOCKED) {
+            afState = ANDROID_CONTROL_AF_STATE_FOCUSED_LOCKED;
+        } else if (afMode == ANDROID_CONTROL_AF_MODE_AUTO ||
+                   afMode == ANDROID_CONTROL_AF_MODE_MACRO) {
+            afState = ANDROID_CONTROL_AF_STATE_INACTIVE;
+        } else {
+            afState = ANDROID_CONTROL_AF_STATE_PASSIVE_FOCUSED;
+        }
+    }
+    const float curFocusDist = mHwInfo.hasAf ? vcmToDiopters(mV4l2->getFocusPos()) : 0.0f;
+    const float filterDensity = 0.0f;
     const uint8_t pipeDepth = 2;
     const uint8_t offByte = 0;
 
     resMeta.update(ANDROID_SENSOR_TIMESTAMP, &tsNs, 1);
+    resMeta.update(ANDROID_SENSOR_EXPOSURE_TIME, &curExpNs, 1);
+    resMeta.update(ANDROID_SENSOR_FRAME_DURATION, &curFrameDurNs, 1);
+    resMeta.update(ANDROID_SENSOR_SENSITIVITY, &curIso, 1);
+    resMeta.update(ANDROID_LENS_APERTURE, &aperture, 1);
+    resMeta.update(ANDROID_LENS_FILTER_DENSITY, &filterDensity, 1);
+    resMeta.update(ANDROID_LENS_FOCAL_LENGTH, &focalLen, 1);
+    resMeta.update(ANDROID_LENS_FOCUS_DISTANCE, &curFocusDist, 1);
+    resMeta.update(ANDROID_LENS_STATE, &lensState, 1);
+    resMeta.update(ANDROID_BLACK_LEVEL_LOCK, &offByte, 1);
     resMeta.update(ANDROID_CONTROL_AE_STATE, &aeState, 1);
     resMeta.update(ANDROID_CONTROL_AWB_STATE, &awbState, 1);
     resMeta.update(ANDROID_CONTROL_AF_STATE, &afState, 1);

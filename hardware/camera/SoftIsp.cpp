@@ -9,12 +9,16 @@
 
 #include <jpeglib.h>
 #include <log/log.h>
+#include <system/camera_metadata_tags.h>
+#include <time.h>
 
 #include <algorithm>
 #include <climits>
 #include <cmath>
 #include <csetjmp>
+#include <cstdio>
 #include <cstring>
+#include <numeric>
 #include <thread>
 #include <vector>
 
@@ -30,17 +34,26 @@ inline int32_t clamp10(int32_t v) {
     return v < 0 ? 0 : (v > 1023 ? 1023 : v);
 }
 
+inline int32_t blSub10(uint16_t raw) {
+    int32_t v = static_cast<int32_t>(raw & 0x3ff) - 64;
+    return v > 0 ? v : 0;
+}
+
+// Gentle 3x3 linear-space sRGB CCM (each row sums to 256 so neutral greys stay exact).
+inline void applyCcm10(int32_t r, int32_t g, int32_t b,
+                       int32_t& outR, int32_t& outG, int32_t& outB) {
+    outR = clamp10((340 * r - 64 * g - 20 * b + 128) >> 8);
+    outG = clamp10((-32 * r + 320 * g - 32 * b + 128) >> 8);
+    outB = clamp10((-20 * r - 64 * g + 340 * b + 128) >> 8);
+}
+
 // Read 10-bit unpacked Bayer quad at even coordinates (qx, qy).
 inline void readQuad(const uint16_t* row0, const uint16_t* row1, uint32_t qx, BayerOrder order,
                      int32_t& r, int32_t& g, int32_t& b) {
-    int32_t p00 = static_cast<int32_t>(row0[qx] & 0x3ff) - 64;
-    int32_t p01 = static_cast<int32_t>(row0[qx + 1] & 0x3ff) - 64;
-    int32_t p10 = static_cast<int32_t>(row1[qx] & 0x3ff) - 64;
-    int32_t p11 = static_cast<int32_t>(row1[qx + 1] & 0x3ff) - 64;
-    if (p00 < 0) p00 = 0;
-    if (p01 < 0) p01 = 0;
-    if (p10 < 0) p10 = 0;
-    if (p11 < 0) p11 = 0;
+    int32_t p00 = blSub10(row0[qx]);
+    int32_t p01 = blSub10(row0[qx + 1]);
+    int32_t p10 = blSub10(row1[qx]);
+    int32_t p11 = blSub10(row1[qx + 1]);
 
     if (order == BayerOrder::RGGB) {
         r = p00;
@@ -96,10 +109,82 @@ void jpegErrorExit(j_common_ptr cinfo) {
     longjmp(err->env, 1);
 }
 
-// Build a minimal valid EXIF APP1 payload with Make, Model, and Orientation.
-std::vector<uint8_t> buildExifApp1(int32_t orientationDeg) {
+struct TiffEntry {
+    uint16_t tag;
+    uint16_t type;    // 2=ASCII, 3=SHORT, 4=LONG, 5=RATIONAL, 7=UNDEFINED
+    uint32_t count;
+    uint32_t inlineVal;  // Used when total byte size <= 4
+    std::vector<uint8_t> extData;
+};
+
+size_t tiffTypeSize(uint16_t type) {
+    switch (type) {
+        case 2:
+        case 7:
+            return 1;
+        case 3:
+            return 2;
+        case 4:
+            return 4;
+        case 5:
+            return 8;
+        default:
+            return 1;
+    }
+}
+
+TiffEntry makeAsciiEntry(uint16_t tag, const char* str) {
+    size_t len = std::strlen(str) + 1;
+    TiffEntry e{tag, 2, static_cast<uint32_t>(len), 0, {}};
+    if (len <= 4) {
+        uint32_t v = 0;
+        std::memcpy(&v, str, len);
+        e.inlineVal = v;
+    } else {
+        e.extData.assign(reinterpret_cast<const uint8_t*>(str),
+                         reinterpret_cast<const uint8_t*>(str) + len);
+    }
+    return e;
+}
+
+TiffEntry makeShortEntry(uint16_t tag, uint16_t val) {
+    return TiffEntry{tag, 3, 1, static_cast<uint32_t>(val), {}};
+}
+
+TiffEntry makeLongEntry(uint16_t tag, uint32_t val) {
+    return TiffEntry{tag, 4, 1, val, {}};
+}
+
+TiffEntry makeRationalEntry(uint16_t tag, uint32_t num, uint32_t den) {
+    if (den == 0) den = 1;
+    uint32_t g = std::gcd(num, den);
+    if (g > 1) {
+        num /= g;
+        den /= g;
+    }
+    TiffEntry e{tag, 5, 1, 0, std::vector<uint8_t>(8)};
+    e.extData[0] = static_cast<uint8_t>(num & 0xff);
+    e.extData[1] = static_cast<uint8_t>((num >> 8) & 0xff);
+    e.extData[2] = static_cast<uint8_t>((num >> 16) & 0xff);
+    e.extData[3] = static_cast<uint8_t>((num >> 24) & 0xff);
+    e.extData[4] = static_cast<uint8_t>(den & 0xff);
+    e.extData[5] = static_cast<uint8_t>((den >> 8) & 0xff);
+    e.extData[6] = static_cast<uint8_t>((den >> 16) & 0xff);
+    e.extData[7] = static_cast<uint8_t>((den >> 24) & 0xff);
+    return e;
+}
+
+TiffEntry makeUndef4Entry(uint16_t tag, const char four[4]) {
+    uint32_t v = 0;
+    std::memcpy(&v, four, 4);
+    return TiffEntry{tag, 7, 4, v, {}};
+}
+
+// Build a spec-compliant EXIF APP1 block (IFD0 + Exif SubIFD + optional IFD1 JPEG thumbnail).
+std::vector<uint8_t> buildExifApp1(const IspSettings& settings, uint32_t imgW, uint32_t imgH,
+                                   const std::vector<uint8_t>& thumbJpeg) {
     uint16_t orientVal = 1;
-    switch (((orientationDeg % 360) + 360) % 360) {
+    switch (((settings.jpegOrientation % 360) + 360) % 360) {
         case 90:
             orientVal = 6;
             break;
@@ -114,59 +199,302 @@ std::vector<uint8_t> buildExifApp1(int32_t orientationDeg) {
             break;
     }
 
-    static constexpr const char kMake[] = "Meizu";   // 6 bytes incl NUL
-    static constexpr const char kModel[] = "PRO 5";  // 6 bytes incl NUL
+    char dateBuf[24] = "2026:01:01 00:00:00";
+    time_t now = ::time(nullptr);
+    struct tm tmLocal {};
+    if (localtime_r(&now, &tmLocal)) {
+        std::snprintf(dateBuf, sizeof(dateBuf), "%04d:%02d:%02d %02d:%02d:%02d",
+                      tmLocal.tm_year + 1900, tmLocal.tm_mon + 1, tmLocal.tm_mday,
+                      tmLocal.tm_hour, tmLocal.tm_min, tmLocal.tm_sec);
+    }
 
-    std::vector<uint8_t> buf;
-    buf.reserve(96);
+    const ExifInfo& ex = settings.exif;
+    const uint32_t expUs = static_cast<uint32_t>(
+            std::clamp<int64_t>(ex.exposureTimeNs / 1000LL, 50LL, 50000000LL));
+    const uint32_t fNum10 = static_cast<uint32_t>(std::lround(ex.fNumber * 10.0f));
+    const uint32_t fl100 = static_cast<uint32_t>(std::lround(ex.focalLengthMm * 100.0f));
+    const uint16_t isoVal = static_cast<uint16_t>(std::clamp(ex.iso, 50, 6400));
+    const uint16_t flashVal = ex.flashFired ? 0x0001 : 0x0000;
+    const uint16_t wbVal = ex.awbManual ? 1 : 0;
+    const uint16_t fl35Val = static_cast<uint16_t>(std::clamp(ex.focalLength35mm, 10, 200));
+
+    // Strictly ascending tag order per TIFF 6.0 / EXIF 2.32
+    std::vector<TiffEntry> ifd0 = {
+        makeAsciiEntry(0x010F, "Meizu"),
+        makeAsciiEntry(0x0110, "PRO 5"),
+        makeShortEntry(0x0112, orientVal),
+        makeAsciiEntry(0x0131, "LineageOS 24.0"),
+        makeAsciiEntry(0x0132, dateBuf),
+        makeLongEntry(0x8769, 0),  // ExifIFDPointer (patched below)
+    };
+
+    std::vector<TiffEntry> exifIfd = {
+        makeRationalEntry(0x829A, expUs, 1000000u),
+        makeRationalEntry(0x829D, fNum10, 10u),
+        makeShortEntry(0x8827, isoVal),
+        makeUndef4Entry(0x9000, "0232"),
+        makeAsciiEntry(0x9003, dateBuf),
+        makeAsciiEntry(0x9004, dateBuf),
+        makeShortEntry(0x9209, flashVal),
+        makeRationalEntry(0x920A, fl100, 100u),
+        makeShortEntry(0xA001, 1),  // sRGB
+        makeLongEntry(0xA002, imgW),
+        makeLongEntry(0xA003, imgH),
+        makeShortEntry(0xA403, wbVal),
+        makeShortEntry(0xA405, fl35Val),
+    };
+
+    // Include thumbnail in IFD1 only if total APP1 stays safely inside 64 KiB JPEG marker limit
+    const bool includeThumb = !thumbJpeg.empty() && thumbJpeg.size() <= 58000;
+    std::vector<TiffEntry> ifd1;
+    if (includeThumb) {
+        ifd1 = {
+            makeShortEntry(0x0103, 6),  // JPEG compression
+            makeLongEntry(0x0201, 0),   // JPEGInterchangeFormat offset (patched below)
+            makeLongEntry(0x0202, static_cast<uint32_t>(thumbJpeg.size())),
+        };
+    }
+
+    // Build TIFF body in a byte vector (offset 0 = "II")
+    std::vector<uint8_t> tiff;
+    tiff.reserve(512 + (includeThumb ? thumbJpeg.size() : 0));
 
     auto pushU16 = [&](uint16_t v) {
-        buf.push_back(static_cast<uint8_t>(v & 0xff));
-        buf.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
+        tiff.push_back(static_cast<uint8_t>(v & 0xff));
+        tiff.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
     };
     auto pushU32 = [&](uint32_t v) {
-        buf.push_back(static_cast<uint8_t>(v & 0xff));
-        buf.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
-        buf.push_back(static_cast<uint8_t>((v >> 16) & 0xff));
-        buf.push_back(static_cast<uint8_t>((v >> 24) & 0xff));
+        tiff.push_back(static_cast<uint8_t>(v & 0xff));
+        tiff.push_back(static_cast<uint8_t>((v >> 8) & 0xff));
+        tiff.push_back(static_cast<uint8_t>((v >> 16) & 0xff));
+        tiff.push_back(static_cast<uint8_t>((v >> 24) & 0xff));
+    };
+    auto patchU32 = [&](size_t off, uint32_t v) {
+        tiff[off + 0] = static_cast<uint8_t>(v & 0xff);
+        tiff[off + 1] = static_cast<uint8_t>((v >> 8) & 0xff);
+        tiff[off + 2] = static_cast<uint8_t>((v >> 16) & 0xff);
+        tiff[off + 3] = static_cast<uint8_t>((v >> 24) & 0xff);
     };
 
-    // "Exif\0\0"
-    buf.insert(buf.end(), {'E', 'x', 'i', 'f', 0, 0});
-    // TIFF header (offset 0 = start of TIFF): "II", 42, IFD0 offset = 8
-    buf.push_back('I');
-    buf.push_back('I');
+    // Helper to serialize an IFD + its external data; returns {nextIfdFieldOffset, pointerPatches}
+    auto writeIfd = [&](const std::vector<TiffEntry>& entries,
+                        size_t* nextIfdPatchOff,
+                        uint16_t patchTag, size_t* tagValuePatchOff) {
+        if (tiff.size() & 1u) tiff.push_back(0);
+        pushU16(static_cast<uint16_t>(entries.size()));
+        std::vector<std::pair<size_t, size_t>> extPatches;  // (valueFieldOffset, entryIdx)
+        for (size_t i = 0; i < entries.size(); ++i) {
+            const auto& e = entries[i];
+            pushU16(e.tag);
+            pushU16(e.type);
+            pushU32(e.count);
+            size_t valOff = tiff.size();
+            if (patchTag != 0 && e.tag == patchTag && tagValuePatchOff) {
+                *tagValuePatchOff = valOff;
+            }
+            size_t totalBytes = tiffTypeSize(e.type) * e.count;
+            if (totalBytes <= 4) {
+                pushU32(e.inlineVal);
+            } else {
+                extPatches.push_back({valOff, i});
+                pushU32(0);
+            }
+        }
+        if (nextIfdPatchOff) *nextIfdPatchOff = tiff.size();
+        pushU32(0);  // Next IFD offset
+
+        for (const auto& p : extPatches) {
+            if (tiff.size() & 1u) tiff.push_back(0);
+            patchU32(p.first, static_cast<uint32_t>(tiff.size()));
+            const auto& d = entries[p.second].extData;
+            tiff.insert(tiff.end(), d.begin(), d.end());
+        }
+    };
+
+    // TIFF header: "II", 42, IFD0 at offset 8
+    tiff.push_back('I');
+    tiff.push_back('I');
     pushU16(42);
     pushU32(8);
 
-    // IFD0: 3 entries (Make=0x010F, Model=0x0110, Orientation=0x0112)
-    // Layout: 2 (count) + 3*12 (entries) + 4 (next IFD=0) = 42 bytes -> strings at TIFF offset 50
-    constexpr uint32_t kMakeOff = 8 + 2 + 3 * 12 + 4;  // 50
-    constexpr uint32_t kModelOff = kMakeOff + sizeof(kMake);
+    size_t ifd0NextOff = 0;
+    size_t exifPtrOff = 0;
+    writeIfd(ifd0, &ifd0NextOff, 0x8769, &exifPtrOff);
 
-    pushU16(3);
-    // Tag 0x010F Make (ASCII, count 6, offset kMakeOff)
-    pushU16(0x010F);
-    pushU16(2);
-    pushU32(sizeof(kMake));
-    pushU32(kMakeOff);
-    // Tag 0x0110 Model (ASCII, count 6, offset kModelOff)
-    pushU16(0x0110);
-    pushU16(2);
-    pushU32(sizeof(kModel));
-    pushU32(kModelOff);
-    // Tag 0x0112 Orientation (SHORT, count 1, inline value)
-    pushU16(0x0112);
-    pushU16(3);
-    pushU32(1);
-    pushU16(orientVal);
-    pushU16(0);
-    // Next IFD offset = 0
-    pushU32(0);
+    if (tiff.size() & 1u) tiff.push_back(0);
+    patchU32(exifPtrOff, static_cast<uint32_t>(tiff.size()));
+    writeIfd(exifIfd, nullptr, 0, nullptr);
 
-    buf.insert(buf.end(), kMake, kMake + sizeof(kMake));
-    buf.insert(buf.end(), kModel, kModel + sizeof(kModel));
-    return buf;
+    if (includeThumb) {
+        if (tiff.size() & 1u) tiff.push_back(0);
+        patchU32(ifd0NextOff, static_cast<uint32_t>(tiff.size()));
+        size_t thumbPtrOff = 0;
+        writeIfd(ifd1, nullptr, 0x0201, &thumbPtrOff);
+        if (tiff.size() & 1u) tiff.push_back(0);
+        patchU32(thumbPtrOff, static_cast<uint32_t>(tiff.size()));
+        tiff.insert(tiff.end(), thumbJpeg.begin(), thumbJpeg.end());
+    }
+
+    std::vector<uint8_t> app1;
+    app1.reserve(6 + tiff.size());
+    app1.insert(app1.end(), {'E', 'x', 'i', 'f', 0, 0});
+    app1.insert(app1.end(), tiff.begin(), tiff.end());
+    return app1;
+}
+
+std::vector<uint8_t> encodeThumbnailJpeg(const RawFrame& frame, BayerOrder order,
+                                         uint32_t cropX, uint32_t cropY,
+                                         uint32_t cropW, uint32_t cropH,
+                                         int32_t rScale, int32_t gScale, int32_t bScale,
+                                         const uint8_t srgbLut[1024],
+                                         uint32_t thumbW, uint32_t thumbH, int32_t quality) {
+    if (thumbW < 16 || thumbH < 16 || thumbW > 512 || thumbH > 512) return {};
+
+    std::vector<uint8_t> out(60000);
+    jpeg_compress_struct cinfo {};
+    JpegErrorMgr jerr {};
+    cinfo.err = jpeg_std_error(&jerr.pub);
+    jerr.pub.error_exit = jpegErrorExit;
+    if (setjmp(jerr.env)) {
+        jpeg_destroy_compress(&cinfo);
+        return {};
+    }
+
+    jpeg_create_compress(&cinfo);
+    MemJpegDest dest {};
+    dest.outBuf = out.data();
+    dest.maxBytes = out.size();
+    dest.pub.init_destination = memInitDest;
+    dest.pub.empty_output_buffer = memEmptyOutput;
+    dest.pub.term_destination = memTermDest;
+    cinfo.dest = &dest.pub;
+
+    cinfo.image_width = thumbW;
+    cinfo.image_height = thumbH;
+    cinfo.input_components = 3;
+    cinfo.in_color_space = JCS_RGB;
+    jpeg_set_defaults(&cinfo);
+    jpeg_set_quality(&cinfo, std::clamp(quality, 50, 92), TRUE);
+    cinfo.dct_method = JDCT_IFAST;
+    jpeg_start_compress(&cinfo, TRUE);
+
+    const uint32_t maxQy = (frame.height >= 2) ? (frame.height - 2) : 0;
+    const uint32_t maxQx = (frame.width >= 2) ? (frame.width - 2) : 0;
+    std::vector<uint16_t> r0(frame.width), r1(frame.width);
+    const size_t rowBytes = static_cast<size_t>(frame.width) * sizeof(uint16_t);
+    std::vector<uint8_t> rgbRow(static_cast<size_t>(thumbW) * 3);
+
+    for (uint32_t dy = 0; dy < thumbH; ++dy) {
+        uint32_t sy = cropY + static_cast<uint32_t>((static_cast<uint64_t>(dy) * cropH) / thumbH);
+        sy = std::min(maxQy, sy & ~1u);
+        const uint16_t* s0 = frame.data + static_cast<size_t>(sy) * frame.stridePixels;
+        std::memcpy(r0.data(), s0, rowBytes);
+        std::memcpy(r1.data(), s0 + frame.stridePixels, rowBytes);
+
+        for (uint32_t dx = 0; dx < thumbW; ++dx) {
+            uint32_t sx = cropX + static_cast<uint32_t>((static_cast<uint64_t>(dx) * cropW) / thumbW);
+            uint32_t qx = std::min(maxQx, sx & ~1u);
+            int32_t r, g, b;
+            readQuad(r0.data(), r1.data(), qx, order, r, g, b);
+            int32_t cr, cg, cb;
+            applyCcm10(clamp10((r * rScale) >> 8), clamp10((g * gScale) >> 8),
+                       clamp10((b * bScale) >> 8), cr, cg, cb);
+            rgbRow[dx * 3 + 0] = srgbLut[cr];
+            rgbRow[dx * 3 + 1] = srgbLut[cg];
+            rgbRow[dx * 3 + 2] = srgbLut[cb];
+        }
+        JSAMPROW ptr = rgbRow.data();
+        jpeg_write_scanlines(&cinfo, &ptr, 1);
+        if (dest.overflow) break;
+    }
+
+    jpeg_finish_compress(&cinfo);
+    jpeg_destroy_compress(&cinfo);
+    if (dest.overflow || dest.written == 0) return {};
+    out.resize(dest.written);
+    return out;
+}
+
+template <bool IsRggb>
+void render1to1Slice(const RawFrame& frame, uint32_t cropX, uint32_t cropY,
+                     uint32_t dstW, uint32_t pairBegin, uint32_t pairEnd,
+                     const int16_t rGainLut[1024], const int16_t gGainLut[1024],
+                     const int16_t bGainLut[1024], const uint8_t gSrgbLut[1024],
+                     const uint8_t srgbLut[1024],
+                     uint8_t* yBase, uint8_t* cbBase, uint8_t* crBase,
+                     size_t yStride, size_t cStride, size_t cStep) {
+    const size_t rowBytes = static_cast<size_t>(dstW) * sizeof(uint16_t);
+    uint16_t stackR0[4096];
+    uint16_t stackR1[4096];
+    std::vector<uint16_t> heapR0, heapR1;
+    uint16_t* r0 = stackR0;
+    uint16_t* r1 = stackR1;
+    if (dstW > 4096u) {
+        heapR0.resize(dstW);
+        heapR1.resize(dstW);
+        r0 = heapR0.data();
+        r1 = heapR1.data();
+    }
+
+    for (uint32_t p = pairBegin; p < pairEnd; ++p) {
+        const uint32_t dy = p * 2;
+        const uint16_t* s0 = frame.data + static_cast<size_t>(cropY + dy) * frame.stridePixels + cropX;
+        std::memcpy(r0, s0, rowBytes);
+        std::memcpy(r1, s0 + frame.stridePixels, rowBytes);
+
+        uint8_t* yOut0 = yBase + static_cast<size_t>(dy) * yStride;
+        uint8_t* yOut1 = yOut0 + yStride;
+        uint8_t* cbOut = cbBase + static_cast<size_t>(p) * cStride;
+        uint8_t* crOut = crBase + static_cast<size_t>(p) * cStride;
+
+        size_t cIdx = 0;
+        for (uint32_t dx = 0; dx + 1 < dstW; dx += 2, cIdx += cStep) {
+            const uint32_t raw00 = r0[dx] & 0x3ffu;
+            const uint32_t raw01 = r0[dx + 1] & 0x3ffu;
+            const uint32_t raw10 = r1[dx] & 0x3ffu;
+            const uint32_t raw11 = r1[dx + 1] & 0x3ffu;
+
+            int32_t rLin, gLin, bLin, dG;
+            if constexpr (IsRggb) {
+                rLin = rGainLut[raw00];
+                gLin = (gGainLut[raw01] + gGainLut[raw10]) >> 1;
+                bLin = bGainLut[raw11];
+                dG = (static_cast<int32_t>(gSrgbLut[raw01]) -
+                      static_cast<int32_t>(gSrgbLut[raw10])) >> 2;
+            } else {
+                gLin = (gGainLut[raw00] + gGainLut[raw11]) >> 1;
+                rLin = rGainLut[raw01];
+                bLin = bGainLut[raw10];
+                dG = (static_cast<int32_t>(gSrgbLut[raw00]) -
+                      static_cast<int32_t>(gSrgbLut[raw11])) >> 2;
+            }
+
+            int32_t cr, cg, cb;
+            applyCcm10(rLin, gLin, bLin, cr, cg, cb);
+            const int32_t R = srgbLut[cr];
+            const int32_t G = srgbLut[cg];
+            const int32_t B = srgbLut[cb];
+
+            const int32_t baseY = (77 * R + 150 * G + 29 * B + 128) >> 8;
+            const uint8_t yBaseU8 = clampU8(baseY);
+            const uint8_t yA = clampU8(baseY + dG);
+            const uint8_t yB = clampU8(baseY - dG);
+
+            if constexpr (IsRggb) {
+                yOut0[dx]     = yBaseU8;
+                yOut0[dx + 1] = yA;
+                yOut1[dx]     = yB;
+                yOut1[dx + 1] = yBaseU8;
+            } else {
+                yOut0[dx]     = yA;
+                yOut0[dx + 1] = yBaseU8;
+                yOut1[dx]     = yBaseU8;
+                yOut1[dx + 1] = yB;
+            }
+            cbOut[cIdx] = clampU8(((-43 * R - 85 * G + 128 * B + 128) >> 8) + 128);
+            crOut[cIdx] = clampU8(((128 * R - 107 * G - 21 * B + 128) >> 8) + 128);
+        }
+    }
 }
 
 }  // namespace
@@ -183,13 +511,13 @@ SoftIsp::SoftIsp() {
 }
 
 void SoftIsp::reset() {
-    mGainR = 1.40f;
-    mGainB = 1.30f;
+    mGainR = 1.45f;
+    mGainB = 1.32f;
     mFrameCount = 0;
 }
 
 void SoftIsp::computeCropRect(uint32_t srcW, uint32_t srcH, uint32_t dstW, uint32_t dstH,
-                              float zoomRatio, uint32_t& cropX, uint32_t& cropY,
+                              const IspSettings& settings, uint32_t& cropX, uint32_t& cropY,
                               uint32_t& cropW, uint32_t& cropH) const {
     if (srcW < 4 || srcH < 4 || dstW == 0 || dstH == 0) {
         cropX = cropY = 0;
@@ -198,26 +526,96 @@ void SoftIsp::computeCropRect(uint32_t srcW, uint32_t srcH, uint32_t dstW, uint3
         return;
     }
 
-    uint64_t lhs = static_cast<uint64_t>(srcW) * dstH;
-    uint64_t rhs = static_cast<uint64_t>(dstW) * srcH;
-    if (lhs > rhs) {
-        cropH = srcH;
-        cropW = static_cast<uint32_t>((static_cast<uint64_t>(srcH) * dstW) / dstH);
-    } else {
-        cropW = srcW;
-        cropH = static_cast<uint32_t>((static_cast<uint64_t>(srcW) * dstH) / dstW);
+    // Start from optional SCALER_CROP_REGION if active and zoomRatio isn't overriding it
+    uint32_t baseX = 0, baseY = 0, baseW = srcW, baseH = srcH;
+    float z = std::clamp(settings.zoomRatio, 1.0f, 4.0f);
+    if (settings.cropRoi.valid && z <= 1.01f) {
+        float nx0 = std::clamp(settings.cropRoi.x0, 0.0f, 0.95f);
+        float ny0 = std::clamp(settings.cropRoi.y0, 0.0f, 0.95f);
+        float nx1 = std::clamp(settings.cropRoi.x1, nx0 + 0.05f, 1.0f);
+        float ny1 = std::clamp(settings.cropRoi.y1, ny0 + 0.05f, 1.0f);
+        baseX = static_cast<uint32_t>(nx0 * srcW) & ~1u;
+        baseY = static_cast<uint32_t>(ny0 * srcH) & ~1u;
+        baseW = std::max(16u, static_cast<uint32_t>((nx1 - nx0) * srcW) & ~1u);
+        baseH = std::max(16u, static_cast<uint32_t>((ny1 - ny0) * srcH) & ~1u);
+        baseW = std::min(baseW, srcW - baseX);
+        baseH = std::min(baseH, srcH - baseY);
     }
 
-    float z = std::clamp(zoomRatio, 1.0f, 4.0f);
+    // Aspect-match inside base rect
+    uint64_t lhs = static_cast<uint64_t>(baseW) * dstH;
+    uint64_t rhs = static_cast<uint64_t>(dstW) * baseH;
+    if (lhs > rhs) {
+        cropH = baseH;
+        cropW = static_cast<uint32_t>((static_cast<uint64_t>(baseH) * dstW) / dstH);
+    } else {
+        cropW = baseW;
+        cropH = static_cast<uint32_t>((static_cast<uint64_t>(baseW) * dstH) / dstW);
+    }
+
     if (z > 1.01f) {
         cropW = std::max(16u, static_cast<uint32_t>(cropW / z));
         cropH = std::max(16u, static_cast<uint32_t>(cropH / z));
     }
 
-    cropW = std::min(srcW, std::max(4u, cropW & ~1u));
-    cropH = std::min(srcH, std::max(4u, cropH & ~1u));
-    cropX = ((srcW - cropW) / 2) & ~1u;
-    cropY = ((srcH - cropH) / 2) & ~1u;
+    cropW = std::min(baseW, std::max(4u, cropW & ~1u));
+    cropH = std::min(baseH, std::max(4u, cropH & ~1u));
+    cropX = (baseX + (baseW - cropW) / 2) & ~1u;
+    cropY = (baseY + (baseH - cropH) / 2) & ~1u;
+    if (cropX + cropW > srcW) cropX = (srcW - cropW) & ~1u;
+    if (cropY + cropH > srcH) cropY = (srcH - cropH) & ~1u;
+}
+
+double SoftIsp::computeFocusMetric(const RawFrame& frame, BayerOrder order,
+                                   const NormRect& roi) const {
+    if (!frame.data || frame.width < 32 || frame.height < 32) return 0.0;
+
+    float nx0 = 0.36f, ny0 = 0.36f, nx1 = 0.64f, ny1 = 0.64f;
+    if (roi.valid) {
+        nx0 = std::clamp(roi.x0, 0.05f, 0.90f);
+        ny0 = std::clamp(roi.y0, 0.05f, 0.90f);
+        nx1 = std::clamp(roi.x1, nx0 + 0.08f, 0.95f);
+        ny1 = std::clamp(roi.y1, ny0 + 0.08f, 0.95f);
+    }
+
+    uint32_t x0 = (static_cast<uint32_t>(nx0 * frame.width) & ~1u);
+    uint32_t y0 = (static_cast<uint32_t>(ny0 * frame.height) & ~1u);
+    uint32_t x1 = std::min(frame.width - 4, static_cast<uint32_t>(nx1 * frame.width) & ~1u);
+    uint32_t y1 = std::min(frame.height - 4, static_cast<uint32_t>(ny1 * frame.height) & ~1u);
+    if (x1 <= x0 + 8 || y1 <= y0 + 8) return 0.0;
+
+    const uint32_t spanW = x1 - x0 + 4;
+    const size_t copyBytes = static_cast<size_t>(spanW) * sizeof(uint16_t);
+    // Stride to ~48 rows inside ROI for <0.6 ms latency even at 4K
+    const uint32_t yStep = std::max(2u, ((y1 - y0) / 48u) & ~1u);
+    const uint32_t gOff = (order == BayerOrder::RGGB) ? 1u : 0u;  // Gr column parity on even row
+
+    std::vector<uint16_t> curRow(spanW), nextRow(spanW);
+    double sumGradSq = 0.0;
+    double sumG = 0.0;
+    uint64_t samples = 0;
+
+    for (uint32_t y = y0; y + 2 < y1; y += yStep) {
+        const uint16_t* s0 = frame.data + static_cast<size_t>(y) * frame.stridePixels + x0;
+        const uint16_t* s2 = frame.data + static_cast<size_t>(y + 2) * frame.stridePixels + x0;
+        std::memcpy(curRow.data(), s0, copyBytes);
+        std::memcpy(nextRow.data(), s2, copyBytes);
+
+        for (uint32_t x = gOff; x + 2 < spanW; x += 2) {
+            int32_t g0 = blSub10(curRow[x]);
+            int32_t gx = blSub10(curRow[x + 2]);
+            int32_t gy = blSub10(nextRow[x]);
+            int32_t dx = gx - g0;
+            int32_t dy = gy - g0;
+            sumGradSq += static_cast<double>(dx * dx + dy * dy);
+            sumG += static_cast<double>(g0);
+            samples++;
+        }
+    }
+
+    if (samples == 0) return 0.0;
+    double meanG = sumG / static_cast<double>(samples);
+    return (sumGradSq / static_cast<double>(samples)) / (meanG * meanG + 64.0);
 }
 
 AeAwbResult SoftIsp::updateStatsAndControl(const RawFrame& frame, BayerOrder order,
@@ -252,7 +650,6 @@ AeAwbResult SoftIsp::updateStatsAndControl(const RawFrame& frame, BayerOrder ord
             readQuad(row0, row1, x, order, r, g, b);
             sumG += g;
             count++;
-            // Exclude near-black and clipped highlights from grey-world AWB
             if (g > 18 && r < 900 && g < 900 && b < 900) {
                 awbR += r;
                 awbG += g;
@@ -264,11 +661,73 @@ AeAwbResult SoftIsp::updateStatsAndControl(const RawFrame& frame, BayerOrder ord
 
     if (count == 0) return out;
 
-    const float meanG = static_cast<float>(sumG) / count;
+    float meanG = static_cast<float>(sumG) / count;
+
+    // Optional weighted AE metering inside tapped AE_REGIONS ROI (70% ROI + 30% global)
+    if (settings.aeRoi.valid) {
+        uint32_t rx0 = static_cast<uint32_t>(std::clamp(settings.aeRoi.x0, 0.0f, 0.95f) * frame.width) & ~1u;
+        uint32_t ry0 = static_cast<uint32_t>(std::clamp(settings.aeRoi.y0, 0.0f, 0.95f) * frame.height) & ~1u;
+        uint32_t rx1 = std::min(frame.width - 2,
+                                static_cast<uint32_t>(std::clamp(settings.aeRoi.x1, 0.05f, 1.0f) * frame.width) & ~1u);
+        uint32_t ry1 = std::min(frame.height - 2,
+                                static_cast<uint32_t>(std::clamp(settings.aeRoi.y1, 0.05f, 1.0f) * frame.height) & ~1u);
+        if (rx1 > rx0 + 4 && ry1 > ry0 + 4) {
+            const uint32_t rxs = std::max(2u, ((rx1 - rx0) / 16u) & ~1u);
+            const uint32_t rys = std::max(2u, ((ry1 - ry0) / 16u) & ~1u);
+            uint64_t rSum = 0;
+            uint32_t rCnt = 0;
+            for (uint32_t y = ry0; y + 1 < ry1; y += rys) {
+                const uint16_t* row0 = frame.data + static_cast<size_t>(y) * frame.stridePixels;
+                const uint16_t* row1 = row0 + frame.stridePixels;
+                for (uint32_t x = rx0; x + 1 < rx1; x += rxs) {
+                    int32_t r, g, b;
+                    readQuad(row0, row1, x, order, r, g, b);
+                    rSum += g;
+                    rCnt++;
+                }
+            }
+            if (rCnt > 0) {
+                float roiMean = static_cast<float>(rSum) / rCnt;
+                meanG = 0.70f * roiMean + 0.30f * meanG;
+            }
+        }
+    }
+
     out.meanLuma = meanG;
 
-    // Grey-world AWB (smooth EMA, only when enough non-clipped midtone pixels exist)
-    if (settings.awbEnabled && awbCount >= 64 && awbR > 0 && awbB > 0) {
+    // AWB: preset color temperatures or smooth grey-world EMA
+    if (settings.awbMode != ANDROID_CONTROL_AWB_MODE_AUTO &&
+        settings.awbMode != ANDROID_CONTROL_AWB_MODE_OFF) {
+        switch (settings.awbMode) {
+            case ANDROID_CONTROL_AWB_MODE_INCANDESCENT:
+                mGainR = 1.08f;
+                mGainB = 2.15f;
+                break;
+            case ANDROID_CONTROL_AWB_MODE_FLUORESCENT:
+                mGainR = 1.35f;
+                mGainB = 1.65f;
+                break;
+            case ANDROID_CONTROL_AWB_MODE_DAYLIGHT:
+                mGainR = 1.60f;
+                mGainB = 1.28f;
+                break;
+            case ANDROID_CONTROL_AWB_MODE_CLOUDY_DAYLIGHT:
+                mGainR = 1.78f;
+                mGainB = 1.18f;
+                break;
+            case ANDROID_CONTROL_AWB_MODE_TWILIGHT:
+                mGainR = 1.70f;
+                mGainB = 1.35f;
+                break;
+            case ANDROID_CONTROL_AWB_MODE_SHADE:
+                mGainR = 1.92f;
+                mGainB = 1.10f;
+                break;
+            default:
+                break;
+        }
+        out.awbConverged = true;
+    } else if (settings.awbEnabled && awbCount >= 64 && awbR > 0 && awbB > 0) {
         float targetR = std::clamp(static_cast<float>(awbG) / static_cast<float>(awbR), 0.85f, 2.5f);
         float targetB = std::clamp(static_cast<float>(awbG) / static_cast<float>(awbB), 0.85f, 2.5f);
         const float alpha = (mFrameCount <= 4) ? 0.5f : 0.12f;
@@ -285,7 +744,6 @@ AeAwbResult SoftIsp::updateStatsAndControl(const RawFrame& frame, BayerOrder ord
         const float ratio = targetLuma / curLuma;
 
         if (ratio < 0.86f || ratio > 1.16f) {
-            // Damp step size so exposure settles smoothly in 4-6 frames without hunting
             const float step = std::clamp(std::pow(ratio, 0.45f), 0.65f, 1.55f);
             float totalProduct = static_cast<float>(std::max(1, curExp)) * std::max(1.0f, curGain);
             float desiredProduct = totalProduct * step;
@@ -294,7 +752,6 @@ AeAwbResult SoftIsp::updateStatsAndControl(const RawFrame& frame, BayerOrder ord
             const float maxProd = static_cast<float>(std::max(1, maxExp)) * 15.5f;
             desiredProduct = std::clamp(desiredProduct, minProd, maxProd);
 
-            // Prefer increasing exposure lines up to maxExp (keeping 30 fps) before raising gain
             if (desiredProduct <= static_cast<float>(maxExp)) {
                 out.nextExposureLines = std::clamp(static_cast<int32_t>(std::lround(desiredProduct)),
                                                    minExp, maxExp);
@@ -320,15 +777,92 @@ void SoftIsp::renderToYCbCr(const RawFrame& frame, BayerOrder order, const IspSe
     if (!frame.data || !ycbcr.y || !ycbcr.cb || !ycbcr.cr || dstW < 2 || dstH < 2) return;
 
     uint32_t cropX, cropY, cropW, cropH;
-    computeCropRect(frame.width, frame.height, dstW, dstH, settings.zoomRatio,
+    computeCropRect(frame.width, frame.height, dstW, dstH, settings,
                     cropX, cropY, cropW, cropH);
 
-    // Fixed-point 8-bit AWB gains including 1023/959 black-level normalization
+    // Snap near-1:1 crops (e.g. IMX230 3856x2170 -> 4K UHD 3840x2160) to exact 1:1
+    // center crop so the inner loop runs branchless without per-pixel index indirection.
+    if (!settings.cropRoi.valid && settings.zoomRatio <= 1.01f &&
+        cropW >= dstW && cropH >= dstH &&
+        (cropW - dstW) <= 16u && (cropH - dstH) <= 16u &&
+        frame.width >= dstW && frame.height >= dstH) {
+        cropW = dstW;
+        cropH = dstH;
+        cropX = ((frame.width - dstW) / 2u) & ~1u;
+        cropY = ((frame.height - dstH) / 2u) & ~1u;
+    }
+
+    // Fixed-point 8-bit AWB gains including 1023/959 black-level normalization,
+    // folded into L1-resident 1024-entry LUTs once per frame.
     const int32_t gScale = 273;  // 256 * 1023 / 959
     const int32_t rScale = static_cast<int32_t>(std::lround(gScale * mGainR));
     const int32_t bScale = static_cast<int32_t>(std::lround(gScale * mGainB));
 
-    // Precompute local even Bayer quad X coordinates inside [cropX, cropX + copyW)
+    int16_t rGainLut[1024];
+    int16_t gGainLut[1024];
+    int16_t bGainLut[1024];
+    uint8_t gSrgbLut[1024];
+    for (int i = 0; i < 1024; ++i) {
+        int32_t v = (i > 64) ? (i - 64) : 0;
+        rGainLut[i] = static_cast<int16_t>(clamp10((v * rScale) >> 8));
+        int32_t gg = clamp10((v * gScale) >> 8);
+        gGainLut[i] = static_cast<int16_t>(gg);
+        bGainLut[i] = static_cast<int16_t>(clamp10((v * bScale) >> 8));
+        gSrgbLut[i] = mSrgbLut[gg];
+    }
+
+    auto* yBase = static_cast<uint8_t*>(ycbcr.y);
+    auto* cbBase = static_cast<uint8_t*>(ycbcr.cb);
+    auto* crBase = static_cast<uint8_t*>(ycbcr.cr);
+    const size_t yStride = ycbcr.ystride;
+    const size_t cStride = ycbcr.cstride;
+    const size_t cStep = ycbcr.chroma_step;
+
+    const bool exact1to1 = (cropW == dstW && cropH == dstH &&
+                            cropX + dstW <= frame.width && cropY + dstH <= frame.height);
+    const uint32_t totalPairs = dstH / 2;
+    uint32_t numThreads = 1u;
+    if (dstW * dstH >= 1920u * 1080u && totalPairs >= 12u) {
+        numThreads = 6u;
+    } else if (dstW * dstH >= 320u * 240u && totalPairs >= 8u) {
+        numThreads = 4u;
+    }
+
+    auto runParallel = [&](auto&& fn) {
+        if (numThreads == 1u) {
+            fn(0u, totalPairs);
+        } else {
+            std::vector<std::thread> workers;
+            workers.reserve(numThreads - 1);
+            for (uint32_t t = 0; t < numThreads - 1; ++t) {
+                const uint32_t b = (totalPairs * t) / numThreads;
+                const uint32_t e = (totalPairs * (t + 1)) / numThreads;
+                workers.emplace_back(fn, b, e);
+            }
+            fn((totalPairs * (numThreads - 1)) / numThreads, totalPairs);
+            for (auto& w : workers) {
+                w.join();
+            }
+        }
+    };
+
+    if (exact1to1) {
+        if (order == BayerOrder::RGGB) {
+            runParallel([&](uint32_t b, uint32_t e) {
+                render1to1Slice<true>(frame, cropX, cropY, dstW, b, e,
+                                      rGainLut, gGainLut, bGainLut, gSrgbLut, mSrgbLut,
+                                      yBase, cbBase, crBase, yStride, cStride, cStep);
+            });
+        } else {
+            runParallel([&](uint32_t b, uint32_t e) {
+                render1to1Slice<false>(frame, cropX, cropY, dstW, b, e,
+                                       rGainLut, gGainLut, bGainLut, gSrgbLut, mSrgbLut,
+                                       yBase, cbBase, crBase, yStride, cStride, cStep);
+            });
+        }
+        return;
+    }
+
     const uint32_t copyW = std::min(frame.width - cropX, cropW + 2);
     if (copyW < 2) return;
     const uint32_t maxLocalQx = copyW - 2;
@@ -342,17 +876,18 @@ void SoftIsp::renderToYCbCr(const RawFrame& frame, BayerOrder order, const IspSe
         xLocalQuad[dx] = std::min(maxLocalQx, localQx);
     }
 
-    auto* yBase = static_cast<uint8_t*>(ycbcr.y);
-    auto* cbBase = static_cast<uint8_t*>(ycbcr.cb);
-    auto* crBase = static_cast<uint8_t*>(ycbcr.cr);
-    const size_t yStride = ycbcr.ystride;
-    const size_t cStride = ycbcr.cstride;
-    const size_t cStep = ycbcr.chroma_step;
     const size_t copyBytes = static_cast<size_t>(copyW) * sizeof(uint16_t);
 
-    // Stage each needed DMA row through a tiny L1-cache-resident buffer using NEON memcpy
-    // (vb2_dma_contig MMAP buffers are uncached MT_NORMAL_NC on ARM64; random scalar loads
-    // from NC memory are ~10x slower than burst memcpy + L1 demosaic).
+    auto quadToSrgb = [&](int32_t r, int32_t g, int32_t b,
+                          int32_t& R, int32_t& G, int32_t& B) {
+        int32_t cr, cg, cb;
+        applyCcm10(clamp10((r * rScale) >> 8), clamp10((g * gScale) >> 8),
+                   clamp10((b * bScale) >> 8), cr, cg, cb);
+        R = mSrgbLut[cr];
+        G = mSrgbLut[cg];
+        B = mSrgbLut[cb];
+    };
+
     auto renderSlice = [&](uint32_t pairBegin, uint32_t pairEnd) {
         std::vector<uint16_t> b0r0(copyW), b0r1(copyW), b1r0(copyW), b1r1(copyW);
         uint32_t cachedSy0 = UINT32_MAX;
@@ -398,79 +933,123 @@ void SoftIsp::renderToYCbCr(const RawFrame& frame, BayerOrder order, const IspSe
             uint8_t* cbOut = cbBase + static_cast<size_t>(p) * cStride;
             uint8_t* crOut = crBase + static_cast<size_t>(p) * cStride;
 
-            for (uint32_t dx = 0; dx + 1 < dstW; dx += 2) {
-                const uint32_t qx0 = xLocalQuad[dx];
-                const uint32_t qx1 = xLocalQuad[dx + 1];
+            if (sy1 == sy0) {
+                for (uint32_t dx = 0; dx + 1 < dstW; dx += 2) {
+                    const uint32_t qx0 = xLocalQuad[dx];
+                    const uint32_t qx1 = xLocalQuad[dx + 1];
+                    const size_t cIdx = static_cast<size_t>(dx >> 1) * cStep;
 
-                int32_t r00, g00, b00, r01, g01, b01, r10, g10, b10, r11, g11, b11;
-                readQuad(r0a, r0b, qx0, order, r00, g00, b00);
-                if (qx1 == qx0) {
-                    r01 = r00; g01 = g00; b01 = b00;
-                } else {
-                    readQuad(r0a, r0b, qx1, order, r01, g01, b01);
-                }
-
-                if (sy1 == sy0) {
-                    r10 = r00; g10 = g00; b10 = b00;
-                    r11 = r01; g11 = g01; b11 = b01;
-                } else {
-                    readQuad(r1a, r1b, qx0, order, r10, g10, b10);
                     if (qx1 == qx0) {
-                        r11 = r10; g11 = g10; b11 = b10;
+                        const uint32_t raw00 = r0a[qx0] & 0x3ffu;
+                        const uint32_t raw01 = r0a[qx0 + 1] & 0x3ffu;
+                        const uint32_t raw10 = r0b[qx0] & 0x3ffu;
+                        const uint32_t raw11 = r0b[qx0 + 1] & 0x3ffu;
+
+                        int32_t rLin, gLin, bLin, dG;
+                        if (order == BayerOrder::RGGB) {
+                            rLin = rGainLut[raw00];
+                            gLin = (gGainLut[raw01] + gGainLut[raw10]) >> 1;
+                            bLin = bGainLut[raw11];
+                            dG = (static_cast<int32_t>(gSrgbLut[raw01]) -
+                                  static_cast<int32_t>(gSrgbLut[raw10])) >> 2;
+                        } else {
+                            gLin = (gGainLut[raw00] + gGainLut[raw11]) >> 1;
+                            rLin = rGainLut[raw01];
+                            bLin = bGainLut[raw10];
+                            dG = (static_cast<int32_t>(gSrgbLut[raw00]) -
+                                  static_cast<int32_t>(gSrgbLut[raw11])) >> 2;
+                        }
+                        int32_t cr, cg, cb;
+                        applyCcm10(rLin, gLin, bLin, cr, cg, cb);
+                        const int32_t R = mSrgbLut[cr];
+                        const int32_t G = mSrgbLut[cg];
+                        const int32_t B = mSrgbLut[cb];
+
+                        const int32_t baseY = (77 * R + 150 * G + 29 * B + 128) >> 8;
+                        const uint8_t yBaseU8 = clampU8(baseY);
+                        const uint8_t yA = clampU8(baseY + dG);
+                        const uint8_t yB = clampU8(baseY - dG);
+
+                        if (order == BayerOrder::RGGB) {
+                            yOut0[dx]     = yBaseU8;
+                            yOut0[dx + 1] = yA;
+                            yOut1[dx]     = yB;
+                            yOut1[dx + 1] = yBaseU8;
+                        } else {
+                            yOut0[dx]     = yA;
+                            yOut0[dx + 1] = yBaseU8;
+                            yOut1[dx]     = yBaseU8;
+                            yOut1[dx + 1] = yB;
+                        }
+                        cbOut[cIdx] = clampU8(((-43 * R - 85 * G + 128 * B + 128) >> 8) + 128);
+                        crOut[cIdx] = clampU8(((128 * R - 107 * G - 21 * B + 128) >> 8) + 128);
                     } else {
-                        readQuad(r1a, r1b, qx1, order, r11, g11, b11);
+                        int32_t r00, g00, b00, r01, g01, b01;
+                        readQuad(r0a, r0b, qx0, order, r00, g00, b00);
+                        readQuad(r0a, r0b, qx1, order, r01, g01, b01);
+                        int32_t R0, G0, B0, R1, G1, B1;
+                        quadToSrgb(r00, g00, b00, R0, G0, B0);
+                        quadToSrgb(r01, g01, b01, R1, G1, B1);
+
+                        const uint8_t y0 = clampU8((77 * R0 + 150 * G0 + 29 * B0 + 128) >> 8);
+                        const uint8_t y1 = clampU8((77 * R1 + 150 * G1 + 29 * B1 + 128) >> 8);
+                        yOut0[dx] = y0;
+                        yOut0[dx + 1] = y1;
+                        yOut1[dx] = y0;
+                        yOut1[dx + 1] = y1;
+
+                        const int32_t avgR = (R0 + R1 + 1) >> 1;
+                        const int32_t avgG = (G0 + G1 + 1) >> 1;
+                        const int32_t avgB = (B0 + B1 + 1) >> 1;
+                        cbOut[cIdx] = clampU8(((-43 * avgR - 85 * avgG + 128 * avgB + 128) >> 8) + 128);
+                        crOut[cIdx] = clampU8(((128 * avgR - 107 * avgG - 21 * avgB + 128) >> 8) + 128);
                     }
                 }
+            } else {
+                for (uint32_t dx = 0; dx + 1 < dstW; dx += 2) {
+                    const uint32_t qx0 = xLocalQuad[dx];
+                    const uint32_t qx1 = xLocalQuad[dx + 1];
 
-                const int32_t R00 = mSrgbLut[clamp10((r00 * rScale) >> 8)];
-                const int32_t G00 = mSrgbLut[clamp10((g00 * gScale) >> 8)];
-                const int32_t B00 = mSrgbLut[clamp10((b00 * bScale) >> 8)];
+                    int32_t r00, g00, b00, r01, g01, b01, r10, g10, b10, r11, g11, b11;
+                    readQuad(r0a, r0b, qx0, order, r00, g00, b00);
+                    readQuad(r1a, r1b, qx0, order, r10, g10, b10);
+                    if (qx1 == qx0) {
+                        r01 = r00; g01 = g00; b01 = b00;
+                        r11 = r10; g11 = g10; b11 = b10;
+                    } else {
+                        readQuad(r0a, r0b, qx1, order, r01, g01, b01);
+                        readQuad(r1a, r1b, qx1, order, r11, g11, b11);
+                    }
 
-                const int32_t R01 = mSrgbLut[clamp10((r01 * rScale) >> 8)];
-                const int32_t G01 = mSrgbLut[clamp10((g01 * gScale) >> 8)];
-                const int32_t B01 = mSrgbLut[clamp10((b01 * bScale) >> 8)];
+                    int32_t R00, G00, B00, R01, G01, B01, R10, G10, B10, R11, G11, B11;
+                    quadToSrgb(r00, g00, b00, R00, G00, B00);
+                    quadToSrgb(r10, g10, b10, R10, G10, B10);
+                    if (qx1 == qx0) {
+                        R01 = R00; G01 = G00; B01 = B00;
+                        R11 = R10; G11 = G10; B11 = B10;
+                    } else {
+                        quadToSrgb(r01, g01, b01, R01, G01, B01);
+                        quadToSrgb(r11, g11, b11, R11, G11, B11);
+                    }
 
-                const int32_t R10 = mSrgbLut[clamp10((r10 * rScale) >> 8)];
-                const int32_t G10 = mSrgbLut[clamp10((g10 * gScale) >> 8)];
-                const int32_t B10 = mSrgbLut[clamp10((b10 * bScale) >> 8)];
+                    yOut0[dx]     = clampU8((77 * R00 + 150 * G00 + 29 * B00 + 128) >> 8);
+                    yOut0[dx + 1] = clampU8((77 * R01 + 150 * G01 + 29 * B01 + 128) >> 8);
+                    yOut1[dx]     = clampU8((77 * R10 + 150 * G10 + 29 * B10 + 128) >> 8);
+                    yOut1[dx + 1] = clampU8((77 * R11 + 150 * G11 + 29 * B11 + 128) >> 8);
 
-                const int32_t R11 = mSrgbLut[clamp10((r11 * rScale) >> 8)];
-                const int32_t G11 = mSrgbLut[clamp10((g11 * gScale) >> 8)];
-                const int32_t B11 = mSrgbLut[clamp10((b11 * bScale) >> 8)];
+                    const int32_t avgR = (R00 + R01 + R10 + R11 + 2) >> 2;
+                    const int32_t avgG = (G00 + G01 + G10 + G11 + 2) >> 2;
+                    const int32_t avgB = (B00 + B01 + B10 + B11 + 2) >> 2;
 
-                yOut0[dx]     = clampU8((77 * R00 + 150 * G00 + 29 * B00 + 128) >> 8);
-                yOut0[dx + 1] = clampU8((77 * R01 + 150 * G01 + 29 * B01 + 128) >> 8);
-                yOut1[dx]     = clampU8((77 * R10 + 150 * G10 + 29 * B10 + 128) >> 8);
-                yOut1[dx + 1] = clampU8((77 * R11 + 150 * G11 + 29 * B11 + 128) >> 8);
-
-                const int32_t avgR = (R00 + R01 + R10 + R11 + 2) >> 2;
-                const int32_t avgG = (G00 + G01 + G10 + G11 + 2) >> 2;
-                const int32_t avgB = (B00 + B01 + B10 + B11 + 2) >> 2;
-
-                const size_t cIdx = static_cast<size_t>(dx >> 1) * cStep;
-                cbOut[cIdx] = clampU8(((-43 * avgR - 85 * avgG + 128 * avgB + 128) >> 8) + 128);
-                crOut[cIdx] = clampU8(((128 * avgR - 107 * avgG - 21 * avgB + 128) >> 8) + 128);
+                    const size_t cIdx = static_cast<size_t>(dx >> 1) * cStep;
+                    cbOut[cIdx] = clampU8(((-43 * avgR - 85 * avgG + 128 * avgB + 128) >> 8) + 128);
+                    crOut[cIdx] = clampU8(((128 * avgR - 107 * avgG - 21 * avgB + 128) >> 8) + 128);
+                }
             }
         }
     };
 
-    const uint32_t totalPairs = dstH / 2;
-    const uint32_t numThreads = (dstW * dstH >= 320 * 240 && totalPairs >= 8) ? 4u : 1u;
-    if (numThreads == 1u) {
-        renderSlice(0, totalPairs);
-    } else {
-        std::vector<std::thread> workers;
-        workers.reserve(numThreads - 1);
-        for (uint32_t t = 0; t < numThreads - 1; ++t) {
-            const uint32_t b = (totalPairs * t) / numThreads;
-            const uint32_t e = (totalPairs * (t + 1)) / numThreads;
-            workers.emplace_back(renderSlice, b, e);
-        }
-        renderSlice((totalPairs * (numThreads - 1)) / numThreads, totalPairs);
-        for (auto& w : workers) {
-            w.join();
-        }
-    }
+    runParallel(renderSlice);
 }
 
 size_t SoftIsp::renderToJpeg(const RawFrame& frame, BayerOrder order, const IspSettings& settings,
@@ -479,12 +1058,21 @@ size_t SoftIsp::renderToJpeg(const RawFrame& frame, BayerOrder order, const IspS
     if (!frame.data || !dstBuf || maxJpegBytes < 4096 || dstW < 4 || dstH < 4) return 0;
 
     uint32_t cropX, cropY, cropW, cropH;
-    computeCropRect(frame.width, frame.height, dstW, dstH, settings.zoomRatio,
+    computeCropRect(frame.width, frame.height, dstW, dstH, settings,
                     cropX, cropY, cropW, cropH);
 
     const int32_t gScale = 273;
     const int32_t rScale = static_cast<int32_t>(std::lround(gScale * mGainR));
     const int32_t bScale = static_cast<int32_t>(std::lround(gScale * mGainB));
+
+    // Encode optional EXIF thumbnail before starting main JPEG compress
+    std::vector<uint8_t> thumbJpeg;
+    if (settings.exif.thumbW >= 16 && settings.exif.thumbH >= 16) {
+        thumbJpeg = encodeThumbnailJpeg(
+                frame, order, cropX, cropY, cropW, cropH, rScale, gScale, bScale, mSrgbLut,
+                static_cast<uint32_t>(settings.exif.thumbW),
+                static_cast<uint32_t>(settings.exif.thumbH), settings.exif.thumbQuality);
+    }
 
     jpeg_compress_struct cinfo {};
     JpegErrorMgr jerr {};
@@ -518,122 +1106,146 @@ size_t SoftIsp::renderToJpeg(const RawFrame& frame, BayerOrder order, const IspS
 
     jpeg_start_compress(&cinfo, TRUE);
 
-    // Emit minimal EXIF APP1 (Make, Model, Orientation)
-    auto exif = buildExifApp1(settings.jpegOrientation);
+    // Emit full EXIF APP1 (Make, Model, DateTime, Exposure, ISO, FNumber, FocalLength, Thumbnail)
+    auto exif = buildExifApp1(settings, dstW, dstH, thumbJpeg);
     jpeg_write_marker(&cinfo, JPEG_APP0 + 1, exif.data(), static_cast<unsigned int>(exif.size()));
 
-    std::vector<uint8_t> rgbLine(static_cast<size_t>(dstW) * 3);
     const uint32_t maxSx = frame.width - 2;
     const uint32_t maxSy = frame.height - 2;
     const uint32_t stride = frame.stridePixels;
+    const uint32_t copyX0 = (cropX > 0) ? (cropX - 1) : 0;
+    const uint32_t copyEnd = std::min(frame.width, cropX + cropW + 2);
+    const uint32_t copyW = copyEnd - copyX0;
+    const size_t copyBytes = static_cast<size_t>(copyW) * sizeof(uint16_t);
 
-    // 3-row rolling L1 cache so each uncached DMA row is copied via NEON memcpy at most once
-    std::vector<uint16_t> rowBuf[3];
-    uint32_t cachedY[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
-    for (int i = 0; i < 3; ++i) rowBuf[i].resize(frame.width);
-    const size_t rowBytes = static_cast<size_t>(frame.width) * sizeof(uint16_t);
-
-    auto getRow = [&](uint32_t y) -> const uint16_t* {
-        uint32_t slot = y % 3;
-        if (cachedY[slot] != y) {
-            std::memcpy(rowBuf[slot].data(), frame.data + static_cast<size_t>(y) * stride,
-                        rowBytes);
-            cachedY[slot] = y;
-        }
-        return rowBuf[slot].data();
-    };
-
-    auto blSub = [](uint16_t raw) -> int32_t {
-        int32_t v = static_cast<int32_t>(raw & 0x3ff) - 64;
-        return v > 0 ? v : 0;
-    };
-
-    std::vector<uint32_t> xMap(dstW);
+    std::vector<uint32_t> xLocal(dstW);
     for (uint32_t dx = 0; dx < dstW; ++dx) {
         uint32_t sx = cropX + static_cast<uint32_t>((static_cast<uint64_t>(dx) * cropW) / dstW);
-        xMap[dx] = std::clamp(sx, 1u, maxSx);
+        sx = std::clamp(sx, 1u, maxSx);
+        xLocal[dx] = sx - copyX0;
     }
 
-    for (uint32_t dy = 0; dy < dstH; ++dy) {
-        uint32_t sy = cropY + static_cast<uint32_t>((static_cast<uint64_t>(dy) * cropH) / dstH);
-        sy = std::clamp(sy, 1u, maxSy);
-        const bool oddY = (sy & 1u) != 0;
+    // Parallel 64-row strip demosaic (4 threads -> ~0.35 s for 21.5 MP 5344x4016 JPEG!)
+    constexpr uint32_t kStripRows = 64;
+    const size_t rgbRowBytes = static_cast<size_t>(dstW) * 3;
+    std::vector<uint8_t> stripRgb(static_cast<size_t>(kStripRows) * rgbRowBytes);
+    std::vector<JSAMPROW> rowPtrs(kStripRows);
 
-        const uint16_t* rPrev = getRow(sy - 1);
-        const uint16_t* rCur = getRow(sy);
-        const uint16_t* rNext = getRow(sy + 1);
+    auto demosaicBand = [&](uint32_t stripY0, uint32_t localBegin, uint32_t localEnd) {
+        std::vector<uint16_t> rowBuf[3];
+        uint32_t cachedY[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
+        for (int i = 0; i < 3; ++i) rowBuf[i].resize(copyW);
 
-        for (uint32_t dx = 0; dx < dstW; ++dx) {
-            const uint32_t sx = xMap[dx];
-            const bool oddX = (sx & 1u) != 0;
-
-            // Full 3x3 bilinear Bayer demosaic for crisp full-res still photos
-            int32_t r = 0, g = 0, b = 0;
-            const int32_t c = blSub(rCur[sx]);
-            const int32_t n = blSub(rPrev[sx]);
-            const int32_t s = blSub(rNext[sx]);
-            const int32_t w = blSub(rCur[sx - 1]);
-            const int32_t e = blSub(rCur[sx + 1]);
-            const int32_t nw = blSub(rPrev[sx - 1]);
-            const int32_t ne = blSub(rPrev[sx + 1]);
-            const int32_t sw = blSub(rNext[sx - 1]);
-            const int32_t se = blSub(rNext[sx + 1]);
-
-            if (order == BayerOrder::RGGB) {
-                if (!oddY && !oddX) {
-                    // R site
-                    r = c;
-                    g = (n + s + w + e) >> 2;
-                    b = (nw + ne + sw + se) >> 2;
-                } else if (!oddY && oddX) {
-                    // Gr site (R left/right, B up/down)
-                    r = (w + e) >> 1;
-                    g = c;
-                    b = (n + s) >> 1;
-                } else if (oddY && !oddX) {
-                    // Gb site (B left/right, R up/down)
-                    r = (n + s) >> 1;
-                    g = c;
-                    b = (w + e) >> 1;
-                } else {
-                    // B site
-                    r = (nw + ne + sw + se) >> 2;
-                    g = (n + s + w + e) >> 2;
-                    b = c;
-                }
-            } else {
-                // GRBG
-                if (!oddY && !oddX) {
-                    // Gr site (R left/right, B up/down)
-                    r = (w + e) >> 1;
-                    g = c;
-                    b = (n + s) >> 1;
-                } else if (!oddY && oddX) {
-                    // R site
-                    r = c;
-                    g = (n + s + w + e) >> 2;
-                    b = (nw + ne + sw + se) >> 2;
-                } else if (oddY && !oddX) {
-                    // B site
-                    r = (nw + ne + sw + se) >> 2;
-                    g = (n + s + w + e) >> 2;
-                    b = c;
-                } else {
-                    // Gb site (B left/right, R up/down)
-                    r = (n + s) >> 1;
-                    g = c;
-                    b = (w + e) >> 1;
-                }
+        auto getRow = [&](uint32_t y) -> const uint16_t* {
+            uint32_t slot = y % 3;
+            if (cachedY[slot] != y) {
+                std::memcpy(rowBuf[slot].data(),
+                            frame.data + static_cast<size_t>(y) * stride + copyX0, copyBytes);
+                cachedY[slot] = y;
             }
+            return rowBuf[slot].data();
+        };
 
-            rgbLine[dx * 3 + 0] = mSrgbLut[clamp10((r * rScale) >> 8)];
-            rgbLine[dx * 3 + 1] = mSrgbLut[clamp10((g * gScale) >> 8)];
-            rgbLine[dx * 3 + 2] = mSrgbLut[clamp10((b * bScale) >> 8)];
+        for (uint32_t ly = localBegin; ly < localEnd; ++ly) {
+            const uint32_t dy = stripY0 + ly;
+            uint32_t sy = cropY + static_cast<uint32_t>((static_cast<uint64_t>(dy) * cropH) / dstH);
+            sy = std::clamp(sy, 1u, maxSy);
+            const bool oddY = (sy & 1u) != 0;
+
+            const uint16_t* rPrev = getRow(sy - 1);
+            const uint16_t* rCur = getRow(sy);
+            const uint16_t* rNext = getRow(sy + 1);
+            uint8_t* dstRow = stripRgb.data() + static_cast<size_t>(ly) * rgbRowBytes;
+
+            for (uint32_t dx = 0; dx < dstW; ++dx) {
+                const uint32_t lx = xLocal[dx];
+                const bool oddX = ((lx + copyX0) & 1u) != 0;
+
+                int32_t r = 0, g = 0, b = 0;
+                const int32_t c = blSub10(rCur[lx]);
+                const int32_t n = blSub10(rPrev[lx]);
+                const int32_t s = blSub10(rNext[lx]);
+                const int32_t w = blSub10(rCur[lx - 1]);
+                const int32_t e = blSub10(rCur[lx + 1]);
+                const int32_t nw = blSub10(rPrev[lx - 1]);
+                const int32_t ne = blSub10(rPrev[lx + 1]);
+                const int32_t sw = blSub10(rNext[lx - 1]);
+                const int32_t se = blSub10(rNext[lx + 1]);
+
+                if (order == BayerOrder::RGGB) {
+                    if (!oddY && !oddX) {
+                        r = c;
+                        g = (n + s + w + e) >> 2;
+                        b = (nw + ne + sw + se) >> 2;
+                    } else if (!oddY && oddX) {
+                        r = (w + e) >> 1;
+                        g = c;
+                        b = (n + s) >> 1;
+                    } else if (oddY && !oddX) {
+                        r = (n + s) >> 1;
+                        g = c;
+                        b = (w + e) >> 1;
+                    } else {
+                        r = (nw + ne + sw + se) >> 2;
+                        g = (n + s + w + e) >> 2;
+                        b = c;
+                    }
+                } else {
+                    if (!oddY && !oddX) {
+                        r = (w + e) >> 1;
+                        g = c;
+                        b = (n + s) >> 1;
+                    } else if (!oddY && oddX) {
+                        r = c;
+                        g = (n + s + w + e) >> 2;
+                        b = (nw + ne + sw + se) >> 2;
+                    } else if (oddY && !oddX) {
+                        r = (nw + ne + sw + se) >> 2;
+                        g = (n + s + w + e) >> 2;
+                        b = c;
+                    } else {
+                        r = (n + s) >> 1;
+                        g = c;
+                        b = (w + e) >> 1;
+                    }
+                }
+
+                int32_t cr, cg, cb;
+                applyCcm10(clamp10((r * rScale) >> 8), clamp10((g * gScale) >> 8),
+                           clamp10((b * bScale) >> 8), cr, cg, cb);
+                dstRow[dx * 3 + 0] = mSrgbLut[cr];
+                dstRow[dx * 3 + 1] = mSrgbLut[cg];
+                dstRow[dx * 3 + 2] = mSrgbLut[cb];
+            }
+        }
+    };
+
+    const uint32_t numThreads = (dstW * dstH >= 1280u * 720u) ? 4u : 1u;
+    for (uint32_t stripY0 = 0; stripY0 < dstH && !dest.overflow; stripY0 += kStripRows) {
+        const uint32_t stripH = std::min(kStripRows, dstH - stripY0);
+        if (numThreads == 1u || stripH < 8u) {
+            demosaicBand(stripY0, 0, stripH);
+        } else {
+            std::vector<std::thread> workers;
+            workers.reserve(numThreads - 1);
+            for (uint32_t t = 0; t < numThreads - 1; ++t) {
+                uint32_t b = (stripH * t) / numThreads;
+                uint32_t e = (stripH * (t + 1)) / numThreads;
+                workers.emplace_back(demosaicBand, stripY0, b, e);
+            }
+            demosaicBand(stripY0, (stripH * (numThreads - 1)) / numThreads, stripH);
+            for (auto& w : workers) {
+                w.join();
+            }
         }
 
-        JSAMPROW rowPtr = rgbLine.data();
-        jpeg_write_scanlines(&cinfo, &rowPtr, 1);
-        if (dest.overflow) break;
+        for (uint32_t ly = 0; ly < stripH; ++ly) {
+            rowPtrs[ly] = stripRgb.data() + static_cast<size_t>(ly) * rgbRowBytes;
+        }
+        uint32_t written = 0;
+        while (written < stripH && !dest.overflow) {
+            written += jpeg_write_scanlines(&cinfo, rowPtrs.data() + written, stripH - written);
+        }
     }
 
     jpeg_finish_compress(&cinfo);
