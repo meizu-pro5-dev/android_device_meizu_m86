@@ -304,7 +304,9 @@ AeAwbResult SoftIsp::updateStatsAndControl(const RawFrame& frame, BayerOrder ord
                 out.nextGainLinear = std::clamp(desiredProduct / static_cast<float>(maxExp),
                                                 1.0f, 15.5f);
             }
-            out.aeConverged = (ratio > 0.78f && ratio < 1.28f);
+            bool atLimit = (out.nextExposureLines == curExp &&
+                            std::fabs(out.nextGainLinear - curGain) < 0.05f);
+            out.aeConverged = atLimit || (ratio > 0.78f && ratio < 1.28f);
         } else {
             out.aeConverged = true;
         }

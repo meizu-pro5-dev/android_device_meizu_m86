@@ -86,11 +86,12 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/keylayout/uinput-fpc.kl:$(TARGET_COPY_OUT_VENDOR)/usr/keylayout/uinput-fpc.kl \
     $(LOCAL_PATH)/configs/idc/Meizu_PRO_5_ST_FTS.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Meizu_PRO_5_ST_FTS.idc
 
-# Graphics: minigbm (AIDL IAllocator V3 + native mapper@5.0) + drm_hwcomposer (AIDL HWC3 V5)
+# Graphics: minigbm (AIDL IAllocator V3 + native mapper@5.0 + CrOS gralloc0 for Mesa u_gralloc) + drm_hwcomposer (AIDL HWC3 V5)
 # Mesa3D Panfrost EGL/GLES3.1 libraries are pulled in by vendor/meizu/m86/mesa/mesa.mk.
 PRODUCT_PACKAGES += \
     android.hardware.graphics.allocator-service.minigbm \
     mapper.minigbm \
+    gralloc.minigbm \
     android.hardware.composer.hwc3-service.drm \
     libdrm
 

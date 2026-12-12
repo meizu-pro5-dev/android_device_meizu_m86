@@ -247,6 +247,7 @@ ndk::ScopedAStatus M86CameraDeviceSession::configureStreams(
     }
 
     mIsp.reset();
+    mAfLocked = false;
     if (!mV4l2->startStream(sensorW, sensorH)) {
         ALOGE("Cam%d: startStream(%ux%u) failed", mHwInfo.cameraId, sensorW, sensorH);
         return toAStatus(Status::INTERNAL_ERROR);
@@ -269,11 +270,9 @@ ndk::ScopedAStatus M86CameraDeviceSession::configureStreams(
                                 static_cast<int64_t>(BufferUsage::CAMERA_OUTPUT);
             hs.producerUsage = static_cast<BufferUsage>(prodUsage);
 
-            if (reqS.format == PixelFormat::IMPLEMENTATION_DEFINED) {
-                hs.overrideFormat = PixelFormat::YCBCR_420_888;
-            } else {
-                hs.overrideFormat = reqS.format;
-            }
+            // Preserve IMPLEMENTATION_DEFINED so Exynos minigbm resolves it to linear NV12
+            // without BO_USE_SCANOUT (required for SurfaceView / BLAST GPU composition).
+            hs.overrideFormat = reqS.format;
 
             ConfiguredStream cs;
             cs.stream = reqS;
@@ -587,6 +586,7 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
     uint8_t awbLock = ANDROID_CONTROL_AWB_LOCK_OFF;
     uint8_t afMode = mHwInfo.hasAf ? ANDROID_CONTROL_AF_MODE_CONTINUOUS_PICTURE
                                    : ANDROID_CONTROL_AF_MODE_OFF;
+    uint8_t afTrigger = ANDROID_CONTROL_AF_TRIGGER_IDLE;
     uint8_t flashMode = ANDROID_FLASH_MODE_OFF;
     uint8_t captureIntent = ANDROID_CONTROL_CAPTURE_INTENT_PREVIEW;
     float focusDistance = 0.0f;
@@ -598,6 +598,7 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
     if (req.settings.find(ANDROID_CONTROL_AWB_MODE, &e) && e.count > 0) awbMode = e.data.u8[0];
     if (req.settings.find(ANDROID_CONTROL_AWB_LOCK, &e) && e.count > 0) awbLock = e.data.u8[0];
     if (req.settings.find(ANDROID_CONTROL_AF_MODE, &e) && e.count > 0) afMode = e.data.u8[0];
+    if (req.settings.find(ANDROID_CONTROL_AF_TRIGGER, &e) && e.count > 0) afTrigger = e.data.u8[0];
     if (req.settings.find(ANDROID_FLASH_MODE, &e) && e.count > 0) flashMode = e.data.u8[0];
     if (req.settings.find(ANDROID_CONTROL_CAPTURE_INTENT, &e) && e.count > 0) {
         captureIntent = e.data.u8[0];
@@ -626,6 +627,12 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
                         (awbLock == ANDROID_CONTROL_AWB_LOCK_OFF);
 
     // Apply IMX230 Hall VCM + VL6180 laser ToF AF control
+    if (afTrigger == ANDROID_CONTROL_AF_TRIGGER_START) {
+        mAfLocked = true;
+    } else if (afTrigger == ANDROID_CONTROL_AF_TRIGGER_CANCEL ||
+               afMode == ANDROID_CONTROL_AF_MODE_OFF) {
+        mAfLocked = false;
+    }
     if (mHwInfo.hasAf) {
         if (afMode == ANDROID_CONTROL_AF_MODE_OFF) {
             // Map diopters 0.0 (inf) .. 10.0 (macro) -> EEPROM range ~153..637
@@ -763,7 +770,7 @@ void M86CameraDeviceSession::processOneRequest(QueuedRequest& req) {
     const uint8_t afState =
             !mHwInfo.hasAf || afMode == ANDROID_CONTROL_AF_MODE_OFF
                     ? ANDROID_CONTROL_AF_STATE_INACTIVE
-                    : (afMode == ANDROID_CONTROL_AF_MODE_AUTO
+                    : ((mAfLocked || afMode == ANDROID_CONTROL_AF_MODE_AUTO)
                                ? ANDROID_CONTROL_AF_STATE_FOCUSED_LOCKED
                                : ANDROID_CONTROL_AF_STATE_PASSIVE_FOCUSED);
     const uint8_t pipeDepth = 2;

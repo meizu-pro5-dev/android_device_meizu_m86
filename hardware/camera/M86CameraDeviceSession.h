@@ -140,6 +140,7 @@ class M86CameraDeviceSession : public BnCameraDeviceSession {
     std::unordered_map<int32_t, std::unordered_map<int64_t, buffer_handle_t>> mBufferCache;
     CameraMeta mLastSettings;
     bool mTorchActiveInSession = false;
+    bool mAfLocked = false;
 
     std::mutex mQueueLock;
     std::condition_variable mQueueCv;
