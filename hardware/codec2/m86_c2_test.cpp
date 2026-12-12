@@ -32,6 +32,51 @@ struct EncodedChunk {
     uint32_t flags;
 };
 
+static bool validateAnnexBChunk(const EncodedChunk& c, const char* mime, size_t idx,
+                                int& idrCount) {
+    const auto& d = c.data;
+    if (d.size() < 5) {
+        printf("[FAIL] chunk[%zu] too short (%zu bytes)\n", idx, d.size());
+        return false;
+    }
+    bool hasStartCode = (d[0] == 0 && d[1] == 0 && d[2] == 0 && d[3] == 1) ||
+                        (d[0] == 0 && d[1] == 0 && d[2] == 1);
+    if (!hasStartCode) {
+        printf("[FAIL] chunk[%zu] missing Annex-B start code: %02x %02x %02x %02x %02x (len=%zu)\n",
+               idx, d[0], d[1], d[2], d[3], d[4], d.size());
+        return false;
+    }
+    // Detect >=64-byte zero holes (guards against SysMMU / DMA-BUF cache regressions)
+    size_t zrun = 0;
+    for (size_t i = 0; i < d.size(); ++i) {
+        if (d[i] == 0) {
+            if (++zrun >= 64) {
+                printf("[FAIL] chunk[%zu] has >=64-byte zero hole around offset 0x%zx (len=%zu)\n",
+                       idx, i + 1 - zrun, d.size());
+                return false;
+            }
+        } else {
+            zrun = 0;
+        }
+    }
+    // Verify H.264 IDR NAL (type 5) presence on keyframes
+    if (strcmp(mime, "video/avc") == 0) {
+        for (size_t i = 0; i + 4 < d.size(); ++i) {
+            if (d[i] == 0 && d[i + 1] == 0 &&
+                ((d[i + 2] == 0 && d[i + 3] == 1 && i + 4 < d.size()) ||
+                 (d[i + 2] == 1))) {
+                size_t hdr = (d[i + 2] == 1) ? (i + 3) : (i + 4);
+                uint8_t nalType = d[hdr] & 0x1f;
+                if (nalType == 5) {
+                    idrCount++;
+                    break;
+                }
+            }
+        }
+    }
+    return true;
+}
+
 static void fillSyntheticNV12(uint8_t* dst, int w, int h, int frameIdx) {
     // Y plane: moving diagonal gradient
     for (int y = 0; y < h; ++y) {
@@ -53,8 +98,9 @@ static void fillSyntheticNV12(uint8_t* dst, int w, int h, int frameIdx) {
 
 static bool testEncodeAndDecode(const char* label, const char* mime,
                                 const char* encName, const char* decName,
-                                int width, int height, int numFrames) {
-    printf("=== Testing %s %dx%d (%d frames) ===\n", label, width, height, numFrames);
+                                int width, int height, int numFrames, int bitrate) {
+    printf("=== Testing %s %dx%d (%d frames @ %d Mbps) ===\n",
+           label, width, height, numFrames, bitrate / 1000000);
 
     // 1. Hardware Encode
     AMediaCodec* enc = AMediaCodec_createCodecByName(encName);
@@ -68,9 +114,9 @@ static bool testEncodeAndDecode(const char* label, const char* mime,
     AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_WIDTH, width);
     AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_HEIGHT, height);
     AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_COLOR_FORMAT, kColorFormatNV12);
-    AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_BIT_RATE, 4000000);
+    AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_BIT_RATE, bitrate);
     AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_FRAME_RATE, 30);
-    AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, 1);
+    AMediaFormat_setInt32(encFmt, AMEDIAFORMAT_KEY_I_FRAME_INTERVAL, 10);
 
     media_status_t st = AMediaCodec_configure(
             enc, encFmt, nullptr, nullptr, AMEDIACODEC_CONFIGURE_FLAG_ENCODE);
@@ -109,6 +155,13 @@ static bool testEncodeAndDecode(const char* label, const char* mime,
                         AMediaCodec_delete(enc);
                         return false;
                     }
+                    if (sent == numFrames / 2) {
+                        // Explicitly verify V4L2_CID_MPEG_VIDEO_FORCE_KEY_FRAME (e_frame_insertion)
+                        AMediaFormat* syncParam = AMediaFormat_new();
+                        AMediaFormat_setInt32(syncParam, "request-sync", 0);
+                        AMediaCodec_setParameters(enc, syncParam);
+                        AMediaFormat_delete(syncParam);
+                    }
                     fillSyntheticNV12(buf, width, height, sent);
                     int64_t ptsUs = static_cast<int64_t>(sent) * 33333;
                     uint32_t flags = (sent == numFrames - 1)
@@ -144,12 +197,23 @@ static bool testEncodeAndDecode(const char* label, const char* mime,
     AMediaCodec_stop(enc);
     AMediaCodec_delete(enc);
 
-    if (!outputEos || chunks.empty() || totalBytes < 4096) {
-        printf("[FAIL] %s encode incomplete: eos=%d chunks=%zu bytes=%zu\n",
-               encName, outputEos, chunks.size(), totalBytes);
+    if (!outputEos || chunks.empty() || totalBytes < 4096 || keyFrames < 2) {
+        printf("[FAIL] %s encode incomplete: eos=%d chunks=%zu bytes=%zu keyframes=%d (expected >=2)\n",
+               encName, outputEos, chunks.size(), totalBytes, keyFrames);
         return false;
     }
-    printf("[OK]   %s encoded %d frames -> %zu chunks (%zu bytes, %d keyframes) in %.1f ms (%.1f fps)\n",
+    int idrCount = 0;
+    for (size_t i = 0; i < chunks.size(); ++i) {
+        if (!validateAnnexBChunk(chunks[i], mime, i, idrCount)) {
+            return false;
+        }
+    }
+    if (strcmp(mime, "video/avc") == 0 && idrCount < 2) {
+        printf("[FAIL] %s produced only %d IDR NALs (expected >=2; check MFCv9 open_gop)\n",
+               encName, idrCount);
+        return false;
+    }
+    printf("[OK]   %s encoded %d frames -> %zu chunks (%zu bytes, %d keyframes, Annex-B & 0-hole OK) in %.1f ms (%.1f fps)\n",
            encName, numFrames, chunks.size(), totalBytes, keyFrames,
            encMs, numFrames * 1000.0 / (encMs > 0.1 ? encMs : 0.1));
 
@@ -367,12 +431,18 @@ int main(int argc, char** argv) {
     bool ok = true;
     ok &= testEncodeAndDecode("H.264 1080p", "video/avc",
                               "c2.v4l2.avc.encoder", "c2.v4l2.avc.decoder",
-                              1920, 1080, 30);
+                              1920, 1080, 24, 8000000);
     ok &= testEncodeAndDecode("HEVC 1080p", "video/hevc",
                               "c2.v4l2.hevc.encoder", "c2.v4l2.hevc.decoder",
-                              1920, 1080, 30);
+                              1920, 1080, 24, 8000000);
+    ok &= testEncodeAndDecode("H.264 4K UHD", "video/avc",
+                              "c2.v4l2.avc.encoder", "c2.v4l2.avc.decoder",
+                              3840, 2160, 16, 32000000);
+    ok &= testEncodeAndDecode("HEVC 4K UHD", "video/hevc",
+                              "c2.v4l2.hevc.encoder", "c2.v4l2.hevc.decoder",
+                              3840, 2160, 16, 24000000);
     if (ok) {
-        printf("[PASS] m86_c2_test: s5p-mfc v9 hardware H.264 & HEVC Codec2 round-trips passed\n");
+        printf("[PASS] m86_c2_test: s5p-mfc v9 1080p + 4K H.264 & HEVC + forced-keyframe passed\n");
         return 0;
     }
     printf("[FAIL] m86_c2_test: one or more Codec2 tests failed\n");
