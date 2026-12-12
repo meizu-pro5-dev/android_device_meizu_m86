@@ -336,6 +336,13 @@ CONFIG_BT_BCM=m
 CONFIG_TRUSTONIC_MOBICORE=m
 CONFIG_M86_FP_SECBUF=m
 
+# ------------------------------------------------------------------------------
+# 12. Phase 4-Power-A: Exynos 7420 ARMv8 PMU memlat bus-mif PM QoS voter
+# ------------------------------------------------------------------------------
+# Depends on CONFIG_PERF_EVENTS=y, CONFIG_ARM_PMU=y, and
+# CONFIG_ARM_EXYNOS_BUS_DEVFREQ=y (all enabled above).
+CONFIG_EXYNOS7420_MEMLAT=y
+
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
 # uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.
 CONFIG_DEBUG_INFO_NONE=y
