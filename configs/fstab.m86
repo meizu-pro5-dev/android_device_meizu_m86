@@ -21,5 +21,7 @@
 /devices/platform/soc@0/15560000.mmc*                                               auto         auto    defaults                                                   voldmanaged=sdcard1:auto
 /devices/platform/soc@0/*usb@15400000/15400000.usb/xhci-hcd.*.auto/usb*             auto         auto    defaults                                                   voldmanaged=usb:auto
 
-# ZRAM swap (kernel CONFIG_ZRAM=y, zstd default; 50% scales cleanly for 3 GiB & 4 GiB SKUs)
-/dev/block/zram0                                                                    none         swap    defaults,discard                                           zramsize=50%,max_comp_streams=4
+# ZRAM swap is managed by Android 17 mmd / mmd_setup (/system/etc/init/mmd.rc,
+# configured via mmd.zram.* in vendor.prop: 50% RAM, lz4 primary + zstd idle/huge
+# recompression). Omitting zram0 here avoids racing swapon_all against mmd_setup
+# before comp_algorithm and recomp_algorithm can be configured.

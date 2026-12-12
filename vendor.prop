@@ -55,3 +55,31 @@ ro.config.vc_call_vol_steps=7
 vendor.powerhal.disp.idle_support=false
 vendor.powerhal.interaction.min=500
 vendor.powerhal.interaction.offset=0
+
+# ZRAM via Android 17 mmd (Memory Management Daemon): 50% RAM scales across
+# 3 GiB & 4 GiB SKUs; fast LZ4 primary cuts A53/A57 swap-in latency while ZSTD
+# background recompression (CONFIG_ZRAM_MULTI_COMP=y + ACTIME=y) compacts cold
+# and huge pages during idle maintenance. Keep UFS flash writeback disabled to
+# protect storage longevity and battery.
+mmd.zram.enabled=true
+mmd.zram.size=50%
+mmd.zram.comp_algorithm=lz4
+mmd.zram.recompression.enabled=true
+mmd.zram.recompression.algorithm=zstd
+mmd.zram.recompression.huge_idle.enabled=true
+mmd.zram.recompression.idle.enabled=true
+mmd.zram.recompression.huge.enabled=true
+mmd.zram.writeback.enabled=false
+
+# LMKD PSI tuning for 3-4 GiB RAM + LZ4/ZSTD ZRAM + aged battery (62.6% SoH):
+# absorb brief allocation bursts (100 ms partial stall, 15% swap headroom) to
+# avoid premature background kills and costly cold restarts, while killing the
+# single heaviest task cleanly before UI thrash or complete stalls (700 ms).
+ro.lmk.kill_heaviest_task=true
+ro.lmk.kill_timeout_ms=100
+ro.lmk.psi_partial_stall_ms=100
+ro.lmk.psi_complete_stall_ms=700
+ro.lmk.thrashing_limit=100
+ro.lmk.thrashing_limit_decay=25
+ro.lmk.swap_free_low_percentage=15
+ro.lmk.swap_util_max=90

@@ -154,10 +154,11 @@ on boot
     chown system system /sys/class/typec/port0/port_type
     chmod 0664 /sys/class/typec/port0/port_type
 
-on property:sys.boot_completed=1
-    # Activate ZRAM swap
-    swapon_all /vendor/etc/fstab.m86
-    # Reinitialize lmkd after boot completes
+# ZRAM swap setup & periodic LZ4->ZSTD recompression are owned by Android 17
+# mmd_setup / mmd (/system/etc/init/mmd.rc, configured via mmd.zram.* in
+# vendor.prop). Reinitialize lmkd once mmd_setup finishes activating swap so
+# lmkd picks up SwapTotal immediately.
+on property:mmd.setup_complete=true
     setprop lmkd.reinit 1
 
 # Unified native identity helper (reads private slots 0/1/2: serial, Wi-Fi MAC, BT BDADDR)

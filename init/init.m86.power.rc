@@ -38,27 +38,42 @@ on boot
     chown system system /sys/class/devfreq/bus-mif/min_freq
     chmod 0664 /sys/class/devfreq/bus-mif/min_freq
 
-    # big.LITTLE cpusets (cpu0-3 = Cortex-A53, cpu4-7 = Cortex-A57)
+    # big.LITTLE cpusets (cpu0-3 = Cortex-A53 little, cpu4-7 = Cortex-A57 big)
     chown system system /dev/cpuset/top-app/cpus
     chown system system /dev/cpuset/foreground/cpus
+    chown system system /dev/cpuset/foreground_window/cpus
     chown system system /dev/cpuset/background/cpus
     chown system system /dev/cpuset/system-background/cpus
     chown system system /dev/cpuset/restricted/cpus
+    chown system system /dev/cpuset/camera-daemon/cpus
     chmod 0664 /dev/cpuset/top-app/cpus
     chmod 0664 /dev/cpuset/foreground/cpus
+    chmod 0664 /dev/cpuset/foreground_window/cpus
     chmod 0664 /dev/cpuset/background/cpus
     chmod 0664 /dev/cpuset/system-background/cpus
     chmod 0664 /dev/cpuset/restricted/cpus
+    chmod 0664 /dev/cpuset/camera-daemon/cpus
     write /dev/cpuset/top-app/cpus 0-7
     write /dev/cpuset/top-app/mems 0
-    write /dev/cpuset/foreground/cpus 0-2,4-7
+    write /dev/cpuset/camera-daemon/cpus 0-7
+    write /dev/cpuset/camera-daemon/mems 0
+    write /dev/cpuset/foreground/cpus 0-6
     write /dev/cpuset/foreground/mems 0
+    write /dev/cpuset/foreground_window/cpus 0-6
+    write /dev/cpuset/foreground_window/mems 0
     write /dev/cpuset/background/cpus 0-1
     write /dev/cpuset/background/mems 0
-    write /dev/cpuset/system-background/cpus 0-2
+    write /dev/cpuset/system-background/cpus 0-3
     write /dev/cpuset/system-background/mems 0
     write /dev/cpuset/restricted/cpus 0-3
     write /dev/cpuset/restricted/mems 0
+
+    # Multi-Gen LRU (CONFIG_LRU_GEN=y). Request all bits (0x0007); note that on
+    # ARMv8.0 Exynos 7420 (no FEAT_HAFDBS hardware access flag), the kernel
+    # accepts 0x0007 and enables core MGLRU while masking HW PTE/PMD walk bits
+    # in enabled_show (reads back 0x0001). Leave min_ttl_ms=0 so Android lmkd
+    # owns thrashing reclaim instead of the kernel OOM killer.
+    write /sys/kernel/mm/lru_gen/enabled 0x0007
 
 # Release Pixel Power HAL looper, ADPF sessions, and ThermalStateListener once boot completes
 on property:sys.boot_completed=1

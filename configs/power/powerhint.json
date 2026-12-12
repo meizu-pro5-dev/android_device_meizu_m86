@@ -47,29 +47,34 @@
             "Name": "TAUClampBoost",
             "Path": "/dev/cpuctl/top-app/cpu.uclamp.min",
             "Values": [
+                "0",
                 "50",
-                "30",
-                "0"
+                "30"
             ],
+            "DefaultIndex": 0,
             "ResetOnInit": true
         },
         {
             "Name": "GPUMinFreq",
             "Path": "/sys/class/devfreq/14ac0000.gpu/min_freq",
             "Values": [
+                "0",
                 "544000000",
-                "350000000",
-                "0"
+                "350000000"
             ],
+            "DefaultIndex": 0,
             "ResetOnInit": true
         },
         {
             "Name": "DMCMinFreq",
             "Path": "/sys/class/devfreq/bus-mif/min_freq",
             "Values": [
+                "0",
                 "1552000000",
-                "0"
+                "1026000000",
+                "828000000"
             ],
+            "DefaultIndex": 0,
             "ResetOnInit": true
         },
         {
@@ -127,13 +132,13 @@
             "PowerHint": "CPU_LOAD_RESET",
             "Node": "DMCMinFreq",
             "Duration": 100,
-            "Value": "1552000000"
+            "Value": "828000000"
         },
         {
             "PowerHint": "INTERACTION",
             "Node": "DMCMinFreq",
-            "Duration": 33,
-            "Value": "1552000000"
+            "Duration": 100,
+            "Value": "1026000000"
         },
         {
             "PowerHint": "INTERACTION",
@@ -184,6 +189,12 @@
             "Value": "544000000"
         },
         {
+            "PowerHint": "LAUNCH",
+            "Node": "DMCMinFreq",
+            "Duration": 5000,
+            "Value": "1552000000"
+        },
+        {
             "PowerHint": "CAMERA_LAUNCH",
             "Node": "CPUBigClusterMinFreq",
             "Duration": 1000,
@@ -200,6 +211,12 @@
             "Node": "PMQoSCpuDmaLatency",
             "Duration": 1000,
             "Value": "44"
+        },
+        {
+            "PowerHint": "CAMERA_LAUNCH",
+            "Node": "DMCMinFreq",
+            "Duration": 1000,
+            "Value": "1026000000"
         },
         {
             "PowerHint": "CAMERA_STREAMING_MID",
@@ -224,6 +241,12 @@
             "Node": "PMQoSCpuDmaLatency",
             "Duration": 1000,
             "Value": "44"
+        },
+        {
+            "PowerHint": "CAMERA_SHOT",
+            "Node": "DMCMinFreq",
+            "Duration": 1000,
+            "Value": "1026000000"
         },
         {
             "PowerHint": "AUDIO_LAUNCH",
@@ -284,6 +307,48 @@
             "Node": "GPUMinFreq",
             "Duration": 0,
             "Value": "350000000"
+        },
+        {
+            "PowerHint": "EXPENSIVE_RENDERING",
+            "Node": "DMCMinFreq",
+            "Duration": 0,
+            "Value": "1026000000"
+        },
+        {
+            "PowerHint": "DISPLAY_INACTIVE",
+            "Node": "DMCMinFreq",
+            "Duration": 0,
+            "Value": "0"
+        },
+        {
+            "PowerHint": "DISPLAY_INACTIVE",
+            "Node": "GPUMinFreq",
+            "Duration": 0,
+            "Value": "0"
+        },
+        {
+            "PowerHint": "DISPLAY_INACTIVE",
+            "Node": "TAUClampBoost",
+            "Duration": 0,
+            "Value": "0"
+        },
+        {
+            "PowerHint": "DEVICE_IDLE",
+            "Node": "DMCMinFreq",
+            "Duration": 0,
+            "Value": "0"
+        },
+        {
+            "PowerHint": "DEVICE_IDLE",
+            "Node": "GPUMinFreq",
+            "Duration": 0,
+            "Value": "0"
+        },
+        {
+            "PowerHint": "DEVICE_IDLE",
+            "Node": "TAUClampBoost",
+            "Duration": 0,
+            "Value": "0"
         },
         {
             "PowerHint": "LOW_POWER",
