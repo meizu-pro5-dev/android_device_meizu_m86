@@ -732,9 +732,45 @@ TEST(M86DspOverlayMixerTest, SaturationOverflowDirectIsolationAndFallback1x) {
     EXPECT_EQ(mixer.mixActiveOverlaysIntoS16(OutputStreamRole::HIFI_192K, fb16, 1, 48000), 1u);
     EXPECT_EQ(fb16[0], 3500);
     EXPECT_EQ(fb16[1], -3500);
+
+    // PRIMARY 24-bit (PCM_8_24_BIT @ 48 kHz) overlay into HIFI_96K preserves full 24-bit LSBs
+    // and clamps out-of-range Q8.23 guard-bit values cleanly.
+    mixer.clearAll();
+    const int32_t p24[] = {
+            0x00000105, -0x00000105,  // sub-16-bit precision preserved
+            0x01000000, -0x01000000,  // Q8.23 headroom overflow clamped to kS24Max/Min
+    };
+    mixer.pushOverlay(OutputStreamRole::PRIMARY, p24, M86PcmFormat::PCM_8_24_BIT, 2, 2);
+    std::vector<int32_t> h96From24(4 * 2, 0);
+    EXPECT_EQ(mixer.mixActiveOverlaysIntoS24(OutputStreamRole::HIFI_96K, h96From24.data(), 4,
+                                             96000),
+              4u);
+    EXPECT_EQ(h96From24[2], 0x00000105);
+    EXPECT_EQ(h96From24[3], -0x00000105);
+    EXPECT_EQ(h96From24[6], kS24Max);
+    EXPECT_EQ(h96From24[7], kS24Min);
 }
 
 TEST(M86DspFallback48kTest, DecimationRationalResamplingAndPositionScaling) {
+    // 48 kHz PCM_8_24_BIT -> 48 kHz S16_LE 1:1 fast path (PRIMARY on Speaker/Earpiece/WM8998).
+    {
+        M86FallbackResampler48k r48;
+        r48.configure(48000, M86PcmFormat::PCM_8_24_BIT, 2);
+        const int32_t in48[] = {
+                0, 0,
+                10000 * 256, -12000 * 256,
+                0x01000000, -0x01000000,  // Q8.23 headroom overflow -> S16 clamp
+        };
+        int16_t out48[6] = {};
+        EXPECT_EQ(r48.process(in48, 3, out48, 3), 3u);
+        EXPECT_EQ(out48[0], 0);
+        EXPECT_EQ(out48[1], 0);
+        EXPECT_EQ(out48[2], 10000);
+        EXPECT_EQ(out48[3], -12000);
+        EXPECT_EQ(out48[4], kS16Max);
+        EXPECT_EQ(out48[5], kS16Min);
+    }
+
     // 96 -> 48 kHz (2:1 box filter) across odd chunk boundary.
     M86FallbackResampler48k r96;
     r96.configure(96000, M86PcmFormat::PCM_8_24_BIT, 2);

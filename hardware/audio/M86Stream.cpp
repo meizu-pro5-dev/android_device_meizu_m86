@@ -678,7 +678,8 @@ std::vector<alsa::DeviceProfile> M86Stream::getDeviceProfiles() {
               static_cast<uint32_t>(mSampleRate) != kFallbackHwRateHz));
 
     if (isHw0Fallback) {
-        // Hi-Fi OFF (HEADPHONE_WM8998 on hw:0,0): resample/decimate into 48 kHz S16_LE stereo.
+        // hw:0,0 (SPEAKER / EARPIECE / HEADPHONE_WM8998): convert/decimate/resample into
+        // 48 kHz S16_LE stereo (including PRIMARY 48 kHz PCM_8_24_BIT -> S16_LE 1:1 fast path).
         size_t offsetFrames = 0;
         while (offsetFrames < frameCount) {
             const size_t chunk = std::min(kMaxChunkFrames, frameCount - offsetFrames);
@@ -732,14 +733,17 @@ std::vector<alsa::DeviceProfile> M86Stream::getDeviceProfiles() {
             offsetFrames += chunk;
         }
     } else if (mActiveHwFormat == PCM_FORMAT_S24_LE &&
-               mLogicalFormat != M86PcmFormat::PCM_8_24_BIT) {
-        // direct_pcm on hw:0,1 requiring format repacking (PCM_FLOAT / 24_BIT_PACKED / 32_BIT ->
-        // S24_LE Q8.23). Strictly bit-exact: zero overlay mixing.
+               (mRole == OutputStreamRole::PRIMARY ||
+                mLogicalFormat != M86PcmFormat::PCM_8_24_BIT)) {
+        // PRIMARY (48 kHz PCM_8_24_BIT -> S24_LE with Q8.23 safety clamp) or direct_pcm on
+        // hw:0,1 requiring bit-exact format repacking (PCM_FLOAT / 24_BIT_PACKED / 32_BIT ->
+        // S24_LE). Neither path mixes overlays.
+        const bool clampQ823 = (mRole == OutputStreamRole::PRIMARY);
         size_t offsetFrames = 0;
         while (offsetFrames < frameCount) {
             const size_t chunk = std::min(kMaxChunkFrames, frameCount - offsetFrames);
             repackToS24(srcBytes + offsetFrames * srcFrameBytes, mLogicalFormat,
-                        chunk * mChannelCount, mS24Scratch.data(), /*clampQ823=*/false);
+                        chunk * mChannelCount, mS24Scratch.data(), clampQ823);
             const size_t outBytes = chunk * mChannelCount * sizeof(int32_t);
             if (applySwGain) {
                 alsa::applyGain(mS24Scratch.data(), gain, outBytes, PCM_FORMAT_S24_LE,
@@ -748,7 +752,8 @@ std::vector<alsa::DeviceProfile> M86Stream::getDeviceProfiles() {
             if (int ret = proxy_write_with_retries(proxy, mS24Scratch.data(), outBytes,
                                                    mReadWriteRetries);
                 ret != 0) {
-                LOG(WARNING) << __func__ << ": hw:0,1 direct repack write failed: " << ret;
+                LOG(WARNING) << __func__ << ": hw:0,1 repack write failed (role="
+                             << toString(mRole) << "): " << ret;
             }
             offsetFrames += chunk;
         }

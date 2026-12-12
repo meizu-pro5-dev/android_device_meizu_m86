@@ -14,20 +14,20 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 - **Kernel release:** `6.6.144-m86-a17+`
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `32,712` B (`31.9 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / base commit:** `android17-m86` @ `63e649f04` + uncommitted Phase 2D Stage 1 tree:
-  - `drivers/gud/` + `drivers/{Kconfig,Makefile}` + `m86-android17.fragment` + `check-android17-kconfig.py`: port Trustonic MobiCore (`t-base-EXYNOS64-Android-302A-V015-681_681`, `MCDRVMODULEAPI 1.1`) normal-world driver as loadable module `CONFIG_TRUSTONIC_MOBICORE=m` (`mcDrvModule.ko`, `depends=` empty, exposes `/dev/mobicore` and `/dev/mobicore-user`, netlink protocol 17 stub, CPU0 MPIDR `0x100` fastcall kthread worker, `arm_smccc_smc()` for AArch64 SMC calls, 0 PMU `0x105c0818` access, 0 Clang 18 warnings).
-  - `arch/arm64/boot/dts/exynos/exynos7420-m86.dts`: add root `mobicore` DT node (`compatible = "trustonic,mobicore"; interrupts = <GIC_SPI 214 IRQ_TYPE_EDGE_RISING>;`).
-- **Image & TWRP headroom:** `Image` `16,568,328` B (`15.80 MiB`, `+0` B vs Phase 2.5B because `mcDrvModule.ko` is modular `=m`); BOOT headroom `8,593,400` B (`8.20 MiB`); TWRP 12.1 estimate (`12.35 MiB` LZMA ramdisk budget) `29,518,241` B (`28.15 MiB`) → `4,036,191` B (`3.85 MiB`) before `32 MiB`.
-- **Vermagic (all 57 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
+- **Kernel branch / commit:** `android17-m86` @ `d09c9a3fb` (`clk/pmdomain: exynos7420: run CMU_AUD off AUD_PLL (196.608 MHz) while pd_aud is active`):
+  - `drivers/clk/samsung/clk-exynos7.c`: convert `FOUT_AUD_PLL` to `PLL_SEL(pll_1460x_signed, ..., MUX_SEL_TOPC1, MUX_STAT_TOPC1, 0)` with `196.608032 MHz` rate entry (`m=33, p=1, s=2, k=-15204`), save `AUD_PLL_CON1` across sleep, restore `DIV_AUD0`/`DIV_AUD1` before `MUX_SEL_AUD`, and run `PCLK_I2S`/`ACLK_ADMA`/`SCLK_UART` at `98.304 MHz` and `SCLK_I2S` at `49.152 MHz` while `pd_aud` is active.
+  - `arch/arm64/boot/dts/exynos/exynos7.dtsi` + `drivers/pmdomain/samsung/exynos-pm-domains.c`: bind `FOUT_AUD_PLL` to `pd_aud` and `cmu_aud` so `AUD_PLL` locks on `pd_aud` power-on and gates off on `pd_aud` power-off.
+- **Image & TWRP headroom:** `Image` `16,568,328` B (`15.80 MiB`); BOOT headroom `8,593,400` B (`8.20 MiB`); TWRP 12.1 estimate (`12.35 MiB` LZMA ramdisk budget) `29,518,241` B (`28.15 MiB`) → `4,036,191` B (`3.85 MiB`) before `32 MiB`.
+- **Vermagic (all 58 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `16,568,328` | `090d189e4b5d21aecc676964a0fe4d9a9ac19d717851da9f0ebdeb8c8f4f21f4` |
-| `exynos7420-m86.dtb` | `76,524` | `1ec99bfef26d3eb3f87f50ab78e8464bc64f70fa89a91746fb0be13992e09c49` |
+| `Image` | `16,568,328` | `4f029f5a20085b115df0c935c5b9d42466133bb08f9421f4b3d3342dfb5ff25d` |
+| `exynos7420-m86.dtb` | `76,557` | `abc080c3f7703b4d703600414eba7868252fcda2399ac2be4fc92dda4bb67620` |
 
-- **Modules (`modules/*.ko`):** `57` active modules from `out-kernel/modules.order` (`6,224,112` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `a5bbba6471e29f13b7d2d57b763fff574c00968c521cf5dbac9e57038616e8cf`
+- **Modules (`modules/*.ko`):** `58` active modules from `out-kernel/modules.order` (`6,249,120` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `2568a791069f364d2b0111e6bd4ffa6d803107162f598e51fad3e427711f4bcc`
 
 ### Staged Module Checksums (sorted)
 
@@ -52,15 +52,16 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `ecc.ko` | `33,192` | `7f5f2426e4145b0b700f37bc2c425c83ed101460d09355a27fdddaa8cda2e6cb` |
 | `ecdh_generic.ko` | `11,728` | `a2dfa510dfcf9f38b705d65ab42c3f033b29abe93aee76a59492ccbca1732170` |
 | `exynos-mipi-lli-mphy.ko` | `16,656` | `b73a3a75dea6b06c16388de2c03b009c5738f067a6f3d7a05da781a6e519864c` |
-| `fimc-bns.ko` | `26,920` | `2d05b52797631fa7a8414d64bf34de86c460480fc3d568b8bcce1f7e56562f0f` |
+| `fimc-bns.ko` | `28,264` | `5d2a28b51b571e9ee46c60cdd8f1684305ceb091f0f228f887d4a03ce64806d3` |
 | `hci_uart.ko` | `54,128` | `32ab1ff978e1bb51450b157209522fe3563ec3ccaa52979bd020c36a1565043a` |
 | `hidp.ko` | `32,720` | `5f7f80dfa8f018b5565eda0b5799491ecc5c6735fe8dc0c27f2b8287700aa1ad` |
-| `imx-mipi-csis.ko` | `29,696` | `9a5a31f89efa00491dcba931a9bbafdc680c16cbb845ee9578cbcd3a0d06672f` |
-| `imx230.ko` | `38,568` | `802717aa2bc81dbb33973ceef965a559f0dc25081b94b165405f32ecf1fb0a3c` |
+| `imx-mipi-csis.ko` | `29,480` | `c006b84f148df35a78633b284e35a3ad5ea6d5342362f266fa6d45ba0f98753e` |
+| `imx230.ko` | `38,808` | `c4608060ca1b042a9dcfa4b479d5f74b22816db18120509a652d9475cd815bd0` |
 | `ip6_udp_tunnel.ko` | `7,776` | `31004b8da824ae73a81ef91a1e5dd42efd08f889582c44772e8b40d1e446dade` |
 | `libchacha20poly1305.ko` | `13,112` | `e4f511842c8a708a59ab7c44a646e22090e3e323ed449df9a88916e6d28c3abe` |
 | `libcurve25519-generic.ko` | `33,760` | `01c73ff7833c8dd413d6c2c06185db45404440f502b8a270791238a8a4a89745` |
 | `libcurve25519.ko` | `4,832` | `6327c2c0f155af8142d2eb3b890eb2a3dbe2c5748df79bf1fc6ece16e2596ded` |
+| `m86-fp-secbuf.ko` | `15,960` | `c58435493bf26442556b40781cd389a509ba85b91c07866111f75427c2154673` |
 | `mc.ko` | `64,936` | `710e435264158946208bab845f8a444112a8b4c3c01614af33e753ab367585e5` |
 | `mcDrvModule.ko` | `72,992` | `787d94b2b5f56b1bfbe9916f4358969c8247e0079f0fd861070db693cc3fe574` |
 | `mipi-lli.ko` | `53,856` | `dd501d58a62862a9a2185e0f3f98acfd012ee8559a0678b35c5060eb9746b9cc` |
@@ -69,7 +70,7 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `ov5670.ko` | `31,816` | `9a2825d11be3bf0ae753094a4bc852ce2cf7eec204b4320ea998e52f7d136cfc` |
 | `poly1305-neon.ko` | `14,160` | `bc64c7ae0b900e1b07bc0e5ff63077891ed2cb0aeca51006f7d5d3e1377d4e82` |
 | `rfcomm.ko` | `70,552` | `23344081a37b02b1d7f96175cbecb574c895e570a491348523e5f124bbf19154` |
-| `s5p-mfc.ko` | `215,640` | `0ab5855e7d10aba690bbad11ae26df082c55709cc54a432ac6c45e04d438a555` |
+| `s5p-mfc.ko` | `223,320` | `88668ab3859c7167b177efbfb7650350c16a68f364b474db52f0689f82484a27` |
 | `snd-seq-midi-event.ko` | `12,400` | `65f0d059c0658dd98f8663822a95c3102ab54cbb241f036eb25ae8ef0b0d7486` |
 | `snd-seq-midi.ko` | `15,272` | `5781c92548b73fe74f1782c76d8960a02ab2d48220b2abf105805db7406334e7` |
 | `snd-seq.ko` | `107,024` | `57e92830398c6562a8a4157215c9d5c7f67630e428b3357047717e3227061870` |
