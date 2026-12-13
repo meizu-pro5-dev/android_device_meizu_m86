@@ -64,19 +64,22 @@ public class KeyHandler implements DeviceKeyHandler {
     private volatile int mHapticStrength = MBackSettings.DEFAULT_HAPTIC_STRENGTH;
     private volatile boolean mTouchSoundEnabled;
 
-    // Key state tracked on the InputReader/InputDispatcher thread (synchronized for safety).
+    // Key state tracked on the InputReader/InputDispatcher threads (synchronized for safety).
+    // Track DOWN and UP eventTimes separately so rapid back-to-back uinput DOWN+UP pairs
+    // queued on InputReader cannot overwrite the DOWN dedup slot before InputDispatcher
+    // runs interceptKeyBeforeDispatching(DOWN).
     private final Object mKeyLock = new Object();
     private boolean mHomePressed;
     private boolean mHomeDownSuppressed;
     private boolean mLastHomeUpSuppressed;
-    private int mLastHomeAction = -1;
-    private long mLastHomeEventTime = -1L;
+    private long mLastHomeDownEventTime = -1L;
+    private long mLastHomeUpEventTime = -1L;
     private long mLastHomeUpTimeMs = -POST_HOME_BACK_GUARD_MS;
 
     private boolean mBackDownSuppressed;
     private boolean mLastBackUpSuppressed;
-    private int mLastBackAction = -1;
-    private long mLastBackEventTime = -1L;
+    private long mLastBackDownEventTime = -1L;
+    private long mLastBackUpEventTime = -1L;
 
     public KeyHandler(Context context) {
         mContext = context;
@@ -162,11 +165,8 @@ public class KeyHandler implements DeviceKeyHandler {
     private KeyEvent handlePhysicalHome(KeyEvent event, int action, long eventTime) {
         synchronized (mKeyLock) {
             if (action == KeyEvent.ACTION_DOWN) {
-                if (event.getRepeatCount() == 0
-                        && !(mLastHomeAction == KeyEvent.ACTION_DOWN
-                                && mLastHomeEventTime == eventTime)) {
-                    mLastHomeAction = KeyEvent.ACTION_DOWN;
-                    mLastHomeEventTime = eventTime;
+                if (event.getRepeatCount() == 0 && mLastHomeDownEventTime != eventTime) {
+                    mLastHomeDownEventTime = eventTime;
                     mHomePressed = true;
                     final boolean interactive =
                             mPowerManager != null && mPowerManager.isInteractive();
@@ -177,13 +177,11 @@ public class KeyHandler implements DeviceKeyHandler {
             }
 
             if (action == KeyEvent.ACTION_UP) {
-                if (!(mLastHomeAction == KeyEvent.ACTION_UP && mLastHomeEventTime == eventTime)) {
-                    mLastHomeAction = KeyEvent.ACTION_UP;
-                    mLastHomeEventTime = eventTime;
+                if (mLastHomeUpEventTime != eventTime) {
+                    mLastHomeUpEventTime = eventTime;
                     mHomePressed = false;
                     mLastHomeUpTimeMs = eventTime;
                     mLastHomeUpSuppressed = mHomeDownSuppressed;
-                    mHomeDownSuppressed = false;
                 }
                 return mLastHomeUpSuppressed ? null : event;
             }
@@ -197,10 +195,8 @@ public class KeyHandler implements DeviceKeyHandler {
 
         synchronized (mKeyLock) {
             if (action == KeyEvent.ACTION_DOWN) {
-                if (!(mLastBackAction == KeyEvent.ACTION_DOWN
-                        && mLastBackEventTime == eventTime)) {
-                    mLastBackAction = KeyEvent.ACTION_DOWN;
-                    mLastBackEventTime = eventTime;
+                if (mLastBackDownEventTime != eventTime) {
+                    mLastBackDownEventTime = eventTime;
 
                     final boolean interactive =
                             mPowerManager == null || mPowerManager.isInteractive();
@@ -214,12 +210,9 @@ public class KeyHandler implements DeviceKeyHandler {
                 }
                 suppress = mBackDownSuppressed;
             } else if (action == KeyEvent.ACTION_UP) {
-                if (!(mLastBackAction == KeyEvent.ACTION_UP
-                        && mLastBackEventTime == eventTime)) {
-                    mLastBackAction = KeyEvent.ACTION_UP;
-                    mLastBackEventTime = eventTime;
+                if (mLastBackUpEventTime != eventTime) {
+                    mLastBackUpEventTime = eventTime;
                     mLastBackUpSuppressed = mBackDownSuppressed;
-                    mBackDownSuppressed = false;
                 }
                 suppress = mLastBackUpSuppressed;
             }

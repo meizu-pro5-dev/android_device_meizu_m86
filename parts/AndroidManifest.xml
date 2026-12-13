@@ -10,12 +10,13 @@
     <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" />
+    <uses-permission android:name="android.permission.WRITE_SETTINGS" />
     <uses-permission android:name="lineageos.permission.HARDWARE_ABSTRACTION_ACCESS" />
     <uses-permission android:name="lineageos.permission.WRITE_SETTINGS" />
 
     <application
         android:icon="@drawable/ic_hifi_audio"
-        android:label="@string/hifi_settings_title"
+        android:label="@string/m86parts_app_name"
         android:supportsRtl="true"
         android:theme="@style/Theme.M86Parts">
 

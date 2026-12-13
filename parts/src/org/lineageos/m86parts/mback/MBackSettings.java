@@ -119,11 +119,17 @@ public final class MBackSettings {
      */
     public static boolean setMbackNavigationEnabled(Context context, boolean enabled) {
         final boolean forceShowNavbar = !enabled;
-        final boolean wrote = LineageSettings.System.putIntForUser(
-                context.getContentResolver(),
-                LineageSettings.System.FORCE_SHOW_NAVBAR,
-                forceShowNavbar ? 1 : 0,
-                UserHandle.myUserId());
+        final boolean wrote;
+        try {
+            wrote = LineageSettings.System.putIntForUser(
+                    context.getContentResolver(),
+                    LineageSettings.System.FORCE_SHOW_NAVBAR,
+                    forceShowNavbar ? 1 : 0,
+                    UserHandle.myUserId());
+        } catch (SecurityException e) {
+            Log.e(TAG, "Failed to update FORCE_SHOW_NAVBAR", e);
+            return false;
+        }
         if (!wrote) {
             return false;
         }

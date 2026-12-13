@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="m86parts_app_name">PRO 5 Settings</string>
     <string name="hifi_settings_title">Hi-Fi Audio</string>
     <string name="hifi_settings_summary">ES9018K2M DAC &amp; OPA1612 amp for 3.5mm headphones</string>
 

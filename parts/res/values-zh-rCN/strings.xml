@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <string name="m86parts_app_name">PRO 5 扩展设置</string>
     <string name="hifi_settings_title">Hi-Fi 音频</string>
     <string name="hifi_settings_summary">3.5mm 耳机独立 ES9018K2M DAC 与运放增益</string>
 
