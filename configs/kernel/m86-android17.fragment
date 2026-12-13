@@ -344,11 +344,11 @@ CONFIG_M86_FP_SECBUF=m
 CONFIG_EXYNOS7420_MEMLAT=y
 
 # ------------------------------------------------------------------------------
-# 13. Phase 4-Power-B Stage B1: Exynos 7420 Suspend-to-RAM (SYS_SLEEP)
+# 13. Phase 4-Power-B / C: Exynos 7420 S2R (SYS_SLEEP) + Shadow Call Stack
 # ------------------------------------------------------------------------------
-# Built-in S2R support; Stage B1 keeps mem_sleep_default=s2idle in exynos7-pm.c
-# and keeps CONFIG_SHADOW_CALL_STACK disabled until Stage B3 validation.
+# Built-in S2R support (deep default in exynos7-pm.c) + ARM64 x18 SCS hardening.
 CONFIG_EXYNOS7_PM=y
+CONFIG_SHADOW_CALL_STACK=y
 
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
 # uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.
