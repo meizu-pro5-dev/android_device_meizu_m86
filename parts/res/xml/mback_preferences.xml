@@ -7,10 +7,18 @@
     xmlns:app="http://schemas.android.com/apk/res-auto"
     android:title="@string/mback_settings_title">
 
-    <Preference
-        android:key="mback_mode_status"
-        android:title="@string/mback_mode_status_title"
-        android:summary="@string/mback_mode_hardware_summary"
+    <SwitchPreferenceCompat
+        android:key="mback_navigation"
+        android:persistent="false"
+        android:title="@string/mback_nav_title"
+        android:summary="@string/mback_nav_disabled_summary"
+        app:iconSpaceReserved="false" />
+
+    <SwitchPreferenceCompat
+        android:key="mback_swipe_up_recents"
+        android:persistent="false"
+        android:title="@string/mback_swipe_up_recents_title"
+        android:summary="@string/mback_swipe_up_recents_summary"
         app:iconSpaceReserved="false" />
 
     <PreferenceCategory

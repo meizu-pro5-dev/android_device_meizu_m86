@@ -1,4 +1,4 @@
-From 3137ee4b3fd4265a903ab62e6bf918ac7d0212f4 Mon Sep 17 00:00:00 2001
+From f5b90cbc57b32d376f39a5f83da01e3782a00973 Mon Sep 17 00:00:00 2001
 From: m86-patch <m86@localhost>
 Date: Fri, 11 Dec 2026 17:58:09 +0000
 Subject: [PATCH] fw/b: Add support for runtime toggle of navbar
@@ -11,12 +11,103 @@ LauncherProxyService SYSUI_STATE_NAVIGATION_BAR_DISABLED) so hardware-key
 devices such as Meizu PRO 5 mBack switch seamlessly between pure hardware
 navigation and on-screen 3-button / Gesture navigation without rebooting.
 
+Also refresh mForceNavbar in DisplayPolicy.systemReady() after
+LineageSettingsProvider initializes def_force_show_navbar, and forward
+CommandQueue disable() flags (DISABLE_HOME/RECENT/BACK/SEARCH) from
+LauncherProxyService into SysUiState when no NavigationBar is attached so
+Setup Wizard and lockscreen suppress system gestures while preserving
+bottom swipe-up Recents in true Flyme mBack mode.
+
 Change-Id: I29cf93d2911d5ffe900e1cff160b140291887ee1
 ---
- .../NavigationBarControllerImpl.java          | 46 +++++++++++++++++++
- .../com/android/server/wm/DisplayPolicy.java  | 46 ++++++++++++++++++-
- 2 files changed, 90 insertions(+), 2 deletions(-)
+ .../systemui/LauncherProxyService.java        | 34 +++++++++++++
+ .../NavigationBarControllerImpl.java          | 46 +++++++++++++++++
+ .../com/android/server/wm/DisplayPolicy.java  | 49 ++++++++++++++++++-
+ 3 files changed, 127 insertions(+), 2 deletions(-)
 
+diff --git a/packages/SystemUI/src/com/android/systemui/LauncherProxyService.java b/packages/SystemUI/src/com/android/systemui/LauncherProxyService.java
+index 3ea5bb0ee..2b7b56988 100644
+--- a/packages/SystemUI/src/com/android/systemui/LauncherProxyService.java
++++ b/packages/SystemUI/src/com/android/systemui/LauncherProxyService.java
+@@ -33,7 +33,11 @@ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_D
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_DEVICE_DREAMING;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_DUAL_SHADE_ENABLED;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_FREEFORM_ACTIVE_IN_DESKTOP_MODE;
++import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_BACK_DISABLED;
++import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_HOME_DISABLED;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_NAVIGATION_BAR_DISABLED;
++import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_OVERVIEW_DISABLED;
++import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_SEARCH_DISABLED;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_NOTIFICATION_PANEL_EXPANDED;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_STATUS_BAR_KEYGUARD_GOING_AWAY;
+ import static com.android.systemui.shared.system.QuickStepContract.SYSUI_STATE_STATUS_BAR_KEYGUARD_SHOWING;
+@@ -71,8 +75,10 @@ import android.os.Trace;
+ import android.os.UserHandle;
+ import android.os.UserManager;
+ import android.util.Log;
++import android.util.SparseIntArray;
+ import android.view.Display;
+ import android.view.DisplayInfo;
++import android.view.View;
+ import android.view.InputDevice;
+ import android.view.KeyCharacterMap;
+ import android.view.KeyEvent;
+@@ -188,6 +194,8 @@ public class LauncherProxyService implements CallbackController<LauncherProxyLis
+     private final Intent mQuickStepIntent;
+     private final ScreenshotHelper mScreenshotHelper;
+     private final CommandQueue mCommandQueue;
++    private final SparseIntArray mLastDisabledFlags1 = new SparseIntArray();
++    private boolean mConstructed;
+     private final UserTracker mUserTracker;
+     private final ISysuiUnlockAnimationController mSysuiUnlockAnimationController;
+     private final Optional<UnfoldTransitionProgressForwarder> mUnfoldTransitionProgressForwarder;
+@@ -858,6 +866,20 @@ public class LauncherProxyService implements CallbackController<LauncherProxyLis
+ 
+         commandQueue.addCallback(new CommandQueue.Callbacks() {
+ 
++            @Override
++            public void disable(int displayId, int state1, int state2, boolean animate) {
++                mLastDisabledFlags1.put(displayId, state1);
++                if (!mConstructed) {
++                    return;
++                }
++                mMainExecutor.execute(() -> {
++                    if (mNavBarControllerLazy.get().getNavigationBarView(displayId) == null
++                            && !mNavBarControllerLazy.get().canCreateNavBarOrTaskBar(displayId)) {
++                        updateSysUIStateForNavbarWithDisplayId(displayId);
++                    }
++                });
++            }
++
+             // Listen for tracing state changes
+             @Override
+             public void onTracingStateChanged(boolean enabled) {
+@@ -891,6 +913,7 @@ public class LauncherProxyService implements CallbackController<LauncherProxyLis
+ 
+         // Listen for assistant changes
+         assistUtils.registerVoiceInteractionSessionListener(mVoiceInteractionSessionListener);
++        mConstructed = true;
+     }
+ 
+     public boolean isSystemOrVisibleBgUser() {
+@@ -933,6 +956,17 @@ public class LauncherProxyService implements CallbackController<LauncherProxyLis
+         }
+         if (navBarView != null) {
+             navBarView.updateDisabledSystemUiStateFlags(displaySysuiState);
++        } else if (!mNavBarControllerLazy.get().canCreateNavBarOrTaskBar(displayId)) {
++            final int disabled1 = mLastDisabledFlags1.get(displayId, 0);
++            displaySysuiState
++                    .setFlag(SYSUI_STATE_OVERVIEW_DISABLED,
++                            (disabled1 & View.STATUS_BAR_DISABLE_RECENT) != 0)
++                    .setFlag(SYSUI_STATE_HOME_DISABLED,
++                            (disabled1 & View.STATUS_BAR_DISABLE_HOME) != 0)
++                    .setFlag(SYSUI_STATE_BACK_DISABLED,
++                            (disabled1 & View.STATUS_BAR_DISABLE_BACK) != 0)
++                    .setFlag(SYSUI_STATE_SEARCH_DISABLED,
++                            (disabled1 & View.STATUS_BAR_DISABLE_SEARCH) != 0);
+         }
+ 
+         displaySysuiState.setFlag(SYSUI_STATE_NAVIGATION_BAR_DISABLED,
 diff --git a/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarControllerImpl.java b/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarControllerImpl.java
 index 3cb8771cf..61ae11f50 100644
 --- a/packages/SystemUI/src/com/android/systemui/navigationbar/NavigationBarControllerImpl.java
@@ -111,7 +202,7 @@ index 3cb8771cf..61ae11f50 100644
          if (android.hardware.devicestate.feature.flags.Flags.deviceStatePropertyMigration()) {
              return !Utils.isDeviceFoldable(context.getResources(), deviceStateManager);
 diff --git a/services/core/java/com/android/server/wm/DisplayPolicy.java b/services/core/java/com/android/server/wm/DisplayPolicy.java
-index bd981c8d9..79c6c780c 100644
+index bd981c8d9..8a2a60443 100644
 --- a/services/core/java/com/android/server/wm/DisplayPolicy.java
 +++ b/services/core/java/com/android/server/wm/DisplayPolicy.java
 @@ -107,10 +107,12 @@ import android.app.ActivityThread;
@@ -163,7 +254,7 @@ index bd981c8d9..79c6c780c 100644
          } else {
              mHasStatusBar = false;
              mHasNavigationBar = mDisplayContent.isSystemDecorationsSupported();
-@@ -746,6 +756,35 @@ public class DisplayPolicy {
+@@ -746,7 +756,39 @@ public class DisplayPolicy {
          }
      }
  
@@ -197,9 +288,13 @@ index bd981c8d9..79c6c780c 100644
 +    }
 +
      void systemReady() {
++        if (mSettingsObserver != null) {
++            updateSettings(false /* notify */);
++        }
          if (!com.android.window.flags.Flags.enableTransientGestureInSystemUi()) {
              mSystemGestures.systemReady();
-@@ -803,7 +842,7 @@ public class DisplayPolicy {
+         }
+@@ -803,7 +845,7 @@ public class DisplayPolicy {
      }
  
      public boolean hasNavigationBar() {
@@ -208,7 +303,7 @@ index bd981c8d9..79c6c780c 100644
      }
  
      void updateHasNavigationBarIfNeeded() {
-@@ -823,7 +862,7 @@ public class DisplayPolicy {
+@@ -823,7 +865,7 @@ public class DisplayPolicy {
      }
  
      boolean hasSideGestures() {
@@ -217,7 +312,7 @@ index bd981c8d9..79c6c780c 100644
      }
  
      public boolean navigationBarCanMove() {
-@@ -3424,6 +3463,9 @@ public class DisplayPolicy {
+@@ -3424,6 +3466,9 @@ public class DisplayPolicy {
          mDisplayContent.mTransitionController.unregisterLegacyListener(mAppTransitionListener);
          mHandler.post(mGestureNavigationSettingsObserver::unregister);
          mHandler.post(mForceShowNavBarSettingsObserver::unregister);

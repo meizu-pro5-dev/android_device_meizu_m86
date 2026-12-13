@@ -58,11 +58,15 @@
 
     <!-- mBack 按键设置 -->
     <string name="mback_settings_title">mBack 按键</string>
-    <string name="mback_settings_summary">轻触返回反馈与屏幕导航栏联动策略</string>
+    <string name="mback_settings_summary">完整 Flyme mBack 导航、底部上滑最近任务与反馈设置</string>
 
-    <string name="mback_mode_status_title">当前导航模式</string>
-    <string name="mback_mode_hardware_summary">纯 mBack 实体导航（已隐藏屏幕导航栏）\n轻触返回 · 按下回到桌面 · 长按最近任务</string>
-    <string name="mback_mode_navbar_summary">屏幕导航栏 / 手势导航已启用\n轻触返回已禁用；息屏亮屏与指纹解锁始终保持可用</string>
+    <string name="mback_nav_title">使用 mBack 导航</string>
+    <string name="mback_nav_enabled_flyme_summary">已隐藏屏幕导航栏（完整 Flyme mBack）\n轻触返回 · 按下回到桌面 · 底部上滑最近任务</string>
+    <string name="mback_nav_enabled_hw_summary">已隐藏屏幕导航栏（纯实体键 mBack）\n轻触返回 · 按下回到桌面 · 长按最近任务</string>
+    <string name="mback_nav_disabled_summary">屏幕导航栏 / 手势导航已启用\n轻触返回已禁用；息屏亮屏与指纹解锁始终保持可用</string>
+
+    <string name="mback_swipe_up_recents_title">底部上滑呼出最近任务</string>
+    <string name="mback_swipe_up_recents_summary">在隐藏底部小白条与左右侧滑返回的同时，保留屏幕底部上滑呼出最近任务</string>
 
     <string name="mback_feedback_category">轻触返回反馈</string>
     <string name="mback_haptic_title">轻触震动强度</string>
@@ -77,6 +81,6 @@
     <string name="mback_navbar_category">导航栏联动</string>
     <string name="mback_keep_home_title">开启屏幕导航栏时保留按下 Home</string>
     <string name="mback_keep_home_summary">关闭时，启用屏幕导航栏会同步禁用轻触返回与亮屏按下 Home（不影响息屏按 Home 亮屏和指纹解锁）</string>
-    <string name="mback_open_buttons_title">按键与导航栏设置</string>
-    <string name="mback_open_buttons_summary">切换「启用屏幕上的导航栏」，或自定义 Home 长按与双击动作</string>
+    <string name="mback_open_buttons_title">高级按键设置</string>
+    <string name="mback_open_buttons_summary">自定义 Home 长按 / 双击动作及其他实体按键选项</string>
 </resources>

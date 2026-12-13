@@ -58,11 +58,15 @@
 
     <!-- mBack button settings -->
     <string name="mback_settings_title">mBack button</string>
-    <string name="mback_settings_summary">Light-touch feedback &amp; on-screen navigation bar behavior</string>
+    <string name="mback_settings_summary">True Flyme mBack navigation, bottom swipe-up Recents &amp; feedback</string>
 
-    <string name="mback_mode_status_title">Current navigation mode</string>
-    <string name="mback_mode_hardware_summary">Pure mBack hardware navigation (on-screen nav bar hidden)\nLight touch: Back · Press: Home · Long-press: Recents</string>
-    <string name="mback_mode_navbar_summary">On-screen navigation bar / Gesture mode active\nLight-touch Back is disabled; screen-off wake &amp; fingerprint unlock remain active</string>
+    <string name="mback_nav_title">Use mBack navigation</string>
+    <string name="mback_nav_enabled_flyme_summary">On-screen nav bar hidden (full Flyme mBack)\nLight touch: Back · Press: Home · Bottom swipe up: Recents</string>
+    <string name="mback_nav_enabled_hw_summary">On-screen nav bar hidden (hardware-only mBack)\nLight touch: Back · Press: Home · Long-press: Recents</string>
+    <string name="mback_nav_disabled_summary">On-screen nav bar / Gesture mode active\nLight-touch Back is disabled; screen-off wake &amp; fingerprint unlock remain active</string>
+
+    <string name="mback_swipe_up_recents_title">Swipe up from bottom for Recents</string>
+    <string name="mback_swipe_up_recents_summary">Keep bottom edge swipe-up gesture for Recent apps while hiding the pill bar and side-back gestures</string>
 
     <string name="mback_feedback_category">Light-touch feedback</string>
     <string name="mback_haptic_title">Vibration strength</string>
@@ -77,6 +81,6 @@
     <string name="mback_navbar_category">Navigation bar integration</string>
     <string name="mback_keep_home_title">Keep physical Home press with nav bar</string>
     <string name="mback_keep_home_summary">Off: disable both light-touch Back and interactive Home press when on-screen nav bar is enabled. Screen-off wake and fingerprint unlock are unaffected.</string>
-    <string name="mback_open_buttons_title">Buttons &amp; navigation bar</string>
-    <string name="mback_open_buttons_summary">Toggle on-screen nav bar and customize Home long-press / double-tap actions</string>
+    <string name="mback_open_buttons_title">Advanced button settings</string>
+    <string name="mback_open_buttons_summary">Customize Home long-press / double-tap actions and hardware key options</string>
 </resources>

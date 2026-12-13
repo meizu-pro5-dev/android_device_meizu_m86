@@ -5,6 +5,8 @@
 -->
 <permissions>
     <privapp-permissions package="org.lineageos.m86parts">
+        <permission name="android.permission.CHANGE_OVERLAY_PACKAGES" />
         <permission name="android.permission.WRITE_SECURE_SETTINGS" />
+        <permission name="lineageos.permission.HARDWARE_ABSTRACTION_ACCESS" />
     </privapp-permissions>
 </permissions>

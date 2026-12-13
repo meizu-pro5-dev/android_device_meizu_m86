@@ -6,6 +6,7 @@
 package org.lineageos.m86parts.mback;
 
 import android.content.ActivityNotFoundException;
+import android.content.ContentResolver;
 import android.content.Context;
 import android.content.Intent;
 import android.database.ContentObserver;
@@ -13,9 +14,9 @@ import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.os.Vibrator;
+import android.provider.Settings;
 import android.util.Log;
 
-import androidx.annotation.NonNull;
 import androidx.preference.ListPreference;
 import androidx.preference.Preference;
 import androidx.preference.PreferenceFragmentCompat;
@@ -27,7 +28,8 @@ import org.lineageos.m86parts.R;
 
 public class MBackSettingsFragment extends PreferenceFragmentCompat {
     private static final String TAG = "MBackSettings";
-    private static final String PREF_MODE_STATUS = "mback_mode_status";
+    private static final String PREF_MBACK_NAV = "mback_navigation";
+    private static final String PREF_SWIPE_UP_RECENTS = "mback_swipe_up_recents";
     private static final String PREF_HAPTIC = "mback_haptic_strength";
     private static final String PREF_TOUCH_SOUND = "mback_touch_sound";
     private static final String PREF_KEEP_HOME = "mback_keep_home_with_navbar";
@@ -35,13 +37,14 @@ public class MBackSettingsFragment extends PreferenceFragmentCompat {
     private static final String ACTION_LINEAGE_BUTTON_SETTINGS =
             "org.lineageos.lineageparts.BUTTON_SETTINGS";
 
-    private Preference mModeStatusPref;
+    private SwitchPreferenceCompat mMbackNavPref;
+    private SwitchPreferenceCompat mSwipeUpRecentsPref;
     private ListPreference mHapticPref;
     private SwitchPreferenceCompat mTouchSoundPref;
     private SwitchPreferenceCompat mKeepHomePref;
     private Vibrator mVibrator;
 
-    private final ContentObserver mNavbarObserver =
+    private final ContentObserver mNavObserver =
             new ContentObserver(new Handler(Looper.getMainLooper())) {
                 @Override
                 public void onChange(boolean selfChange) {
@@ -55,11 +58,34 @@ public class MBackSettingsFragment extends PreferenceFragmentCompat {
         final Context context = requireContext();
         mVibrator = context.getSystemService(Vibrator.class);
 
-        mModeStatusPref = findPreference(PREF_MODE_STATUS);
+        mMbackNavPref = findPreference(PREF_MBACK_NAV);
+        mSwipeUpRecentsPref = findPreference(PREF_SWIPE_UP_RECENTS);
         mHapticPref = findPreference(PREF_HAPTIC);
         mTouchSoundPref = findPreference(PREF_TOUCH_SOUND);
         mKeepHomePref = findPreference(PREF_KEEP_HOME);
         Preference openButtonsPref = findPreference(PREF_OPEN_BUTTONS);
+
+        if (mMbackNavPref != null) {
+            mMbackNavPref.setOnPreferenceChangeListener((pref, newValue) -> {
+                boolean enabled = (Boolean) newValue;
+                if (!MBackSettings.setMbackNavigationEnabled(context, enabled)) {
+                    return false;
+                }
+                updateModeUi(enabled, MBackSettings.isSwipeUpRecentsEnabled(context));
+                return true;
+            });
+        }
+
+        if (mSwipeUpRecentsPref != null) {
+            mSwipeUpRecentsPref.setOnPreferenceChangeListener((pref, newValue) -> {
+                boolean enabled = (Boolean) newValue;
+                if (!MBackSettings.setSwipeUpRecentsEnabled(context, enabled)) {
+                    return false;
+                }
+                updateModeUi(MBackSettings.isMbackNavigationEnabled(context), enabled);
+                return true;
+            });
+        }
 
         if (mHapticPref != null) {
             mHapticPref.setValue(String.valueOf(MBackSettings.getHapticStrength(context)));
@@ -87,52 +113,68 @@ public class MBackSettingsFragment extends PreferenceFragmentCompat {
             });
         }
 
-        Preference.OnPreferenceClickListener openButtonsListener = pref -> {
-            openButtonSettings();
-            return true;
-        };
-        if (mModeStatusPref != null) {
-            mModeStatusPref.setOnPreferenceClickListener(openButtonsListener);
-        }
         if (openButtonsPref != null) {
-            openButtonsPref.setOnPreferenceClickListener(openButtonsListener);
+            openButtonsPref.setOnPreferenceClickListener(pref -> {
+                openButtonSettings();
+                return true;
+            });
         }
     }
 
     @Override
     public void onResume() {
         super.onResume();
-        requireContext().getContentResolver().registerContentObserver(
+        final ContentResolver resolver = requireContext().getContentResolver();
+        resolver.registerContentObserver(
                 LineageSettings.System.getUriFor(LineageSettings.System.FORCE_SHOW_NAVBAR),
                 false,
-                mNavbarObserver);
+                mNavObserver);
+        resolver.registerContentObserver(
+                Settings.Secure.getUriFor(MBackSettings.KEY_NAVIGATION_MODE),
+                false,
+                mNavObserver);
         updateModeUi();
     }
 
     @Override
     public void onPause() {
         super.onPause();
-        requireContext().getContentResolver().unregisterContentObserver(mNavbarObserver);
+        requireContext().getContentResolver().unregisterContentObserver(mNavObserver);
     }
 
     private void updateModeUi() {
         if (!isAdded()) return;
         final Context context = requireContext();
-        final boolean navbarEnabled = MBackSettings.isForceShowNavbarEnabled(context);
+        updateModeUi(
+                MBackSettings.isMbackNavigationEnabled(context),
+                MBackSettings.isSwipeUpRecentsEnabled(context));
+    }
 
-        if (mModeStatusPref != null) {
-            mModeStatusPref.setSummary(navbarEnabled
-                    ? R.string.mback_mode_navbar_summary
-                    : R.string.mback_mode_hardware_summary);
+    private void updateModeUi(boolean mbackEnabled, boolean swipeUpRecents) {
+        if (!isAdded()) return;
+
+        if (mMbackNavPref != null) {
+            mMbackNavPref.setChecked(mbackEnabled);
+            if (mbackEnabled) {
+                mMbackNavPref.setSummary(swipeUpRecents
+                        ? R.string.mback_nav_enabled_flyme_summary
+                        : R.string.mback_nav_enabled_hw_summary);
+            } else {
+                mMbackNavPref.setSummary(R.string.mback_nav_disabled_summary);
+            }
+        }
+        if (mSwipeUpRecentsPref != null) {
+            mSwipeUpRecentsPref.setEnabled(mbackEnabled);
+            mSwipeUpRecentsPref.setChecked(swipeUpRecents);
         }
         if (mHapticPref != null) {
-            mHapticPref.setEnabled(!navbarEnabled);
+            mHapticPref.setEnabled(mbackEnabled);
         }
         if (mTouchSoundPref != null) {
-            mTouchSoundPref.setEnabled(!navbarEnabled);
+            mTouchSoundPref.setEnabled(mbackEnabled);
         }
         if (mKeepHomePref != null) {
-            mKeepHomePref.setEnabled(navbarEnabled);
+            mKeepHomePref.setEnabled(!mbackEnabled);
         }
     }
 

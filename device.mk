@@ -48,6 +48,7 @@ PRODUCT_PACKAGES += \
     M86WifiOverlay \
     M86SettingsOverlay \
     M86LineageSdkOverlay \
+    M86LineageSettingsProviderOverlay \
     M86SimpleDeviceConfigOverlay
 
 # Speed profile services to reduce RAM & storage footprint, and speed-compile hot UI/IME apps

@@ -127,7 +127,7 @@ public class KeyHandler implements DeviceKeyHandler {
         mUserSetupComplete = Settings.Secure.getIntForUser(
                 resolver, Settings.Secure.USER_SETUP_COMPLETE, 0, UserHandle.USER_CURRENT) != 0;
         mForceShowNavbar = LineageSettings.System.getIntForUser(
-                resolver, LineageSettings.System.FORCE_SHOW_NAVBAR, 0, UserHandle.USER_CURRENT) != 0;
+                resolver, LineageSettings.System.FORCE_SHOW_NAVBAR, 1, UserHandle.USER_CURRENT) != 0;
         mKeepHomeWithNavbar = Settings.Secure.getIntForUser(
                 resolver, MBackSettings.KEY_KEEP_HOME_WITH_NAVBAR, 0, UserHandle.USER_CURRENT) != 0;
         mHapticStrength = Settings.Secure.getIntForUser(

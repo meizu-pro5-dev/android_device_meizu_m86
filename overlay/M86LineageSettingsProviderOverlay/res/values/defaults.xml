@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- Default to on-screen navigation bar on clean installs so Setup Wizard
+         completes cleanly in both Gesture and 3-Button modes; users can enable
+         true Flyme mBack anytime in Settings -> System -> mBack button. -->
+    <integer name="def_force_show_navbar">1</integer>
+</resources>
