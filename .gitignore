@@ -1,0 +1,9 @@
+.DS_Store
+*.swp
+*.swo
+*~
+
+# Built kernel artifacts (staged locally via configs/kernel/build-kernel.sh)
+prebuilt/Image
+prebuilt/exynos7420-m86.dtb
+prebuilt/modules/*.ko

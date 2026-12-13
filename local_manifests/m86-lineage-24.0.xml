@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<manifest>
+  <!--
+    Meizu PRO 5 (m86 / Exynos 7420) local manifest for LineageOS 24.0 (Android 17).
+    Copy to .repo/local_manifests/m86.xml after initializing LineageOS 24.0 from
+    https://github.com/LineageOS/android.git (branch lineage-24.0, with git-lfs enabled),
+    then run `repo sync` and `bash device/meizu/m86/patches/apply.sh "$PWD"`.
+  -->
+
+  <project path="device/meizu/m86" name="meizu-pro5-dev/android_device_meizu_m86" remote="github" revision="lineage-24.0"/>
+  <project path="vendor/meizu/m86" name="meizu-pro5-dev/android_vendor_meizu_m86" remote="github" revision="lineage-24.0"/>
+
+  <!-- Shared Exynos / Samsung S.LSI SEPolicy (pure .te/contexts, no Android.bp) -->
+  <project path="device/samsung_slsi/sepolicy" name="LineageOS/android_device_samsung_slsi_sepolicy" remote="github" revision="lineage-24.0"/>
+
+  <!-- AOSP V4L2 Codec2 HAL for Exynos 7420 s5p-mfc v9 hardware decode/encode -->
+  <remove-project name="LineageOS/android_external_v4l2_codec2"/>
+  <project path="external/v4l2_codec2" name="platform/external/v4l2_codec2" remote="aosp" revision="refs/tags/android-17.0.0_r1" groups="pdk" clone-depth="1"/>
+</manifest>
