@@ -14,17 +14,18 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 - **Kernel release:** `6.6.144-m86-a17+`
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `32,784` B (`32.0 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / commit:** `android17-m86` @ `240c4d520` (Phase 4-Power-A/B/C complete: MIF 276 MHz floor + ARMv8 PMU `exynos7420-memlat` + true Exynos 7420 `SYS_SLEEP` S2R default `deep` + 38/38 Flyme 8 S2MPS15 `OPMODE_STANDBY` + `s2mps11_pmic_shutdown()` warm-reboot handoff + `CONFIG_SHADOW_CALL_STACK=y`):
+- **Kernel branch / commit:** `android17-m86` @ `42ec92fd6` (Phase 4-Power-A/B/C + Panfrost S2R fix: MIF 276 MHz floor + ARMv8 PMU `exynos7420-memlat` + true Exynos 7420 `SYS_SLEEP` S2R default `deep` + 38/38 Flyme 8 S2MPS15 `OPMODE_STANDBY` + `s2mps11_pmic_shutdown()` warm-reboot handoff + `CONFIG_SHADOW_CALL_STACK=y` + Panfrost `SYSTEM_SLEEP_PM_OPS` & `WQ_FREEZABLE`):
   - Phase 4-Power-A (`36cdd29dc..fb9481458`): lockdep fixes, decoupled exynos interconnect workqueue, MIF 276 MHz floor, ARMv8 PMU `exynos7420-memlat` bus-mif PM QoS voter.
   - Phase 4-Power-B (`80d9b7bc4..240c4d520`): core `exynos7-pm` `SYS_SLEEP` (`deep` default, `sleep_watchdog=N`), PCIe BCM43455 Wi-Fi S2R, UFS `spm_lvl=5`/skip-H8/W-LUN POR suppression, DECON7/MIPI/DWC3/USBDRD/modem_v1 S2R restore, 38/38 Flyme 8 S2MPS15 `OPMODE_STANDBY` rail gating, `s2mps11_pmic_shutdown()` TWRP warm-reboot handoff.
-  - Phase 4-Power-C (`m86-android17.fragment`): `CONFIG_SHADOW_CALL_STACK=y` (`x18` verified clean across EL3 PSCI, Trustonic `t-base` `m86_tee_probe`, and 13/13 real `SYS_SLEEP` cycles).
-- **Image & TWRP headroom:** `Image` `16,969,736` B (`16.18 MiB`); BOOT headroom `8,191,992` B (`7.81 MiB`); TWRP 12.1 estimate (`12.35 MiB` LZMA ramdisk budget) `29,919,649` B (`28.53 MiB`) → `3,634,783` B (`3.47 MiB`) before `32 MiB`.
+  - Phase 4-Power-C (`m86-android17.fragment`): `CONFIG_SHADOW_CALL_STACK=y` (`x18` verified clean across EL3 PSCI, Trustonic `t-base` `m86_tee_probe`, and real `SYS_SLEEP` cycles).
+  - Panfrost S2R fix (`42ec92fd6`, `#46`): restore `SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)` on `panfrost_pm_ops` (working around Linux 6.6 `EXPORT_GPL_RUNTIME_DEV_PM_OPS` missing system sleep hooks), guard `reset.pending` in `panfrost_device_suspend()`, and mark `panfrost-reset` `WQ_FREEZABLE` (verified 15/15 adversarial GPU + immediate `SYS_SLEEP` cycles with 0 SError/panics).
+- **Image & TWRP headroom:** `Image` `16,969,736` B (`16.18 MiB`); BOOT headroom `8,191,992` B (`7.81 MiB`); actual built TWRP 12.1 `recovery.img` `29,331,456` B (`27.97 MiB`) → `4,222,976` B (`4.03 MiB`) before `32 MiB`.
 - **Vermagic (all 58 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `16,969,736` | `3749ff601e8dc4f3bd2459e3f70cea5c2e6eaf39e744943c919cfe97f8840237` |
+| `Image` | `16,969,736` | `c6d2813d1a5218f2f2da6a92adc5adef5bece5979e3554a14207a0f7ba3b9a48` |
 | `exynos7420-m86.dtb` | `83,199` | `404740bfa97086a0570ed036bed00390d2c05ceb8deffec7c90e2b4fdbcb0a1c` |
 
 - **Modules (`modules/*.ko`):** `58` active modules from `out-kernel/modules.order` (`6,290,088` bytes total)
