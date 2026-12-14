@@ -513,13 +513,66 @@ ScopedAStatus RadioNetwork::getAllowedNetworkTypesBitmap(int32_t serial) {
 ScopedAStatus RadioNetwork::setAllowedNetworkTypesBitmap(int32_t serial,
                                                          int32_t networkTypeBitmap) {
     const int32_t legacyType = RafToLegacyPrefNetType(networkTypeBitmap);
+    auto& bridge = RilBridge::Instance();
+    bridge.SetRequestedNetType(slotId_, legacyType);
+
+    const int prefSlot = bridge.GetPreferredDataSlot();
+    const bool radioOn = (bridge.QueryRadioState(slotId_) == SIT_RADIO_STATE_ON);
+    const int slot = slotId_;
     auto r = GetResponse();
-    RilBridge::Instance().SendSimpleIntRequest(
-            slotId_, SIT_REQ_SET_PREFERRED_NETWORK_TYPE, legacyType, serial,
-            [r](RadioResponseInfo info, void*, size_t) {
+    auto ack = MakeAck();
+
+    // On Shannon 333 4G+2G DSDS, only the preferred data slot may hold the LTE/3G stack;
+    // keep the secondary slot on GSM_ONLY (1) until a DDS switch promotes it.
+    const int32_t effectiveType = (prefSlot >= 0 && slot != prefSlot) ? 1 /* GSM_ONLY */ : legacyType;
+    const bool isMainSlot = (prefSlot == slot);
+    const int32_t dsArg = RilBridge::LegacyNetTypeToDsArg(effectiveType);
+    const bool needDs = isMainSlot && radioOn && bridge.NeedsDsUpdate(slot, dsArg);
+    const bool needPref = !radioOn || needDs || bridge.NeedsPrefNetTypeUpdate(slot, effectiveType);
+
+    if (prefSlot >= 0 && slot != prefSlot && effectiveType != legacyType) {
+        ALOGI("slot%d secondary slot: clamping preferred network type %d -> 1 (GSM_ONLY)",
+              slot + 1, legacyType);
+    }
+
+    if (!needDs && !needPref) {
+        ALOGI("slot%d setAllowedNetworkTypesBitmap(%d): already applied; skipping redundant RIL send",
+              slot + 1, effectiveType);
+        if (r) r->setAllowedNetworkTypesBitmapResponse(MakeResponseInfo(serial, RadioError::NONE));
+        return ScopedAStatus::ok();
+    }
+
+    if (needDs) {
+        bridge.SendSimpleIntRequest(
+                slot, SIT_REQ_SET_DS_NETWORK_TYPE, dsArg, serial,
+                [slot, dsArg, effectiveType, serial, r, ack](RadioResponseInfo dsInfo, void*,
+                                                             size_t) {
+                    if (dsInfo.error == RadioError::NONE) {
+                        RilBridge::Instance().NoteDsApplied(slot, dsArg);
+                    }
+                    RilBridge::Instance().SendSimpleIntRequest(
+                            slot, SIT_REQ_SET_PREFERRED_NETWORK_TYPE, effectiveType, serial,
+                            [slot, effectiveType, r](RadioResponseInfo info, void*, size_t) {
+                                if (info.error == RadioError::NONE) {
+                                    RilBridge::Instance().NotePrefNetTypeApplied(slot,
+                                                                                 effectiveType);
+                                }
+                                if (r) r->setAllowedNetworkTypesBitmapResponse(info);
+                            },
+                            ack);
+                });
+        return ScopedAStatus::ok();
+    }
+
+    bridge.SendSimpleIntRequest(
+            slot, SIT_REQ_SET_PREFERRED_NETWORK_TYPE, effectiveType, serial,
+            [slot, effectiveType, r](RadioResponseInfo info, void*, size_t) {
+                if (info.error == RadioError::NONE) {
+                    RilBridge::Instance().NotePrefNetTypeApplied(slot, effectiveType);
+                }
                 if (r) r->setAllowedNetworkTypesBitmapResponse(info);
             },
-            MakeAck());
+            ack);
     return ScopedAStatus::ok();
 }
 

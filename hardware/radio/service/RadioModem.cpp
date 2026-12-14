@@ -253,6 +253,7 @@ ScopedAStatus RadioModem::setRadioPower(int32_t serial, bool powerOn, bool forEm
     if (!powerOn) {
         RilBridge::Instance().ClearWbAmrForSlot(slotId_);
         RilBridge::Instance().SetSlotDataRoaming(slotId_, false);
+        RilBridge::Instance().ClearDsAppliedForSlot(slotId_);
     }
     auto r = GetResponse();
     RilBridge::Instance().SendSimpleIntRequest(
@@ -267,6 +268,7 @@ ScopedAStatus RadioModem::setRadioPower(int32_t serial, bool powerOn, bool forEm
 ScopedAStatus RadioModem::requestShutdown(int32_t serial) {
     RilBridge::Instance().ClearWbAmrForSlot(slotId_);
     RilBridge::Instance().SetSlotDataRoaming(slotId_, false);
+    RilBridge::Instance().ClearDsAppliedForSlot(slotId_);
     auto r = GetResponse();
     RilBridge::Instance().SendRequest(
             slotId_, SIT_REQ_SHUTDOWN, nullptr, 0, serial,

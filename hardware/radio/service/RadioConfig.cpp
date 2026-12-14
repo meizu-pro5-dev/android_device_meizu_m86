@@ -7,10 +7,7 @@
 
 #include "RadioConfig.h"
 
-#include <aidl/android/hardware/radio/config/MultipleEnabledProfilesMode.h>
 #include <aidl/android/hardware/radio/config/PhoneCapability.h>
-#include <aidl/android/hardware/radio/config/SimPortInfo.h>
-#include <aidl/android/hardware/radio/config/SimSlotStatus.h>
 #include <aidl/android/hardware/radio/config/SimType.h>
 #include <aidl/android/hardware/radio/config/SimTypeInfo.h>
 #include <log/log.h>
@@ -90,23 +87,7 @@ ScopedAStatus RadioConfig::getSimultaneousCallingSupport(int32_t serial) {
 }
 
 ScopedAStatus RadioConfig::getSimSlotsStatus(int32_t serial) {
-    auto& bridge = RilBridge::Instance();
-    std::vector<aidl_config::SimSlotStatus> statuses;
-    statuses.reserve(kNumSlots);
-    for (int slot = 0; slot < kNumSlots; ++slot) {
-        aidl_config::SimSlotStatus st;
-        st.cardState = bridge.GetCachedCardState(slot);
-        st.atr = bridge.GetCachedSlotAtr(slot);
-        st.eid = "";
-        st.supportedMepMode = aidl_config::MultipleEnabledProfilesMode::NONE;
-
-        aidl_config::SimPortInfo port;
-        port.iccId = bridge.GetSlotIccid(slot);
-        port.logicalSlotId = slot;
-        port.portActive = true;
-        st.portInfo.push_back(std::move(port));
-        statuses.push_back(std::move(st));
-    }
+    auto statuses = RilBridge::Instance().BuildSimSlotStatuses();
     if (auto r = GetResponse()) {
         r->getSimSlotsStatusResponse(MakeResponseInfo(serial, RadioError::NONE), statuses);
     }
@@ -122,18 +103,130 @@ ScopedAStatus RadioConfig::setPreferredDataModem(int32_t serial, int8_t modemId)
         return ScopedAStatus::ok();
     }
 
-    const int otherSlot = (modemId == 0) ? 1 : 0;
+    auto& bridge = RilBridge::Instance();
+    const int targetSlot = static_cast<int>(modemId);
+    const int otherSlot = (targetSlot == 0) ? 1 : 0;
     auto resp = GetResponse();
-    // First disallow data on the non-preferred slot, then allow on the preferred slot.
-    RilBridge::Instance().SendSimpleIntRequest(
-            otherSlot, SIT_REQ_ALLOW_DATA, 0, serial,
-            [modemId, serial, resp](RadioResponseInfo /*ignored*/, void*, size_t) {
-                RilBridge::Instance().SendSimpleIntRequest(
-                        modemId, SIT_REQ_ALLOW_DATA, 1, serial,
-                        [resp](RadioResponseInfo info, void*, size_t) {
-                            if (resp) resp->setPreferredDataModemResponse(info);
-                        });
-            });
+
+    // If the target slot radio is not yet ON (early cold-boot before RADIO_ON),
+    // fall through directly to ALLOW_DATA so PhoneSwitcher retries once RADIO_ON fires.
+    if (bridge.QueryRadioState(targetSlot) != SIT_RADIO_STATE_ON) {
+        bridge.SendSimpleIntRequest(
+                otherSlot, SIT_REQ_ALLOW_DATA, 0, serial,
+                [targetSlot, serial, resp](RadioResponseInfo /*ignored*/, void*, size_t) {
+                    RilBridge::Instance().SendSimpleIntRequest(
+                            targetSlot, SIT_REQ_ALLOW_DATA, 1, serial,
+                            [resp](RadioResponseInfo info, void*, size_t) {
+                                if (resp) resp->setPreferredDataModemResponse(info);
+                            });
+                });
+        return ScopedAStatus::ok();
+    }
+
+    bridge.SetPreferredDataSlot(targetSlot);
+    const int32_t mainNetType = bridge.GetRequestedNetType(targetSlot);
+    const int32_t dsArg = RilBridge::LegacyNetTypeToDsArg(mainNetType);
+    const bool otherIsOn = (bridge.QueryRadioState(otherSlot) == SIT_RADIO_STATE_ON);
+    const bool needDemote = otherIsOn && bridge.NeedsPrefNetTypeUpdate(otherSlot, 1 /* GSM_ONLY */);
+    const bool needDs = bridge.NeedsDsUpdate(targetSlot, dsArg);
+    const bool needMainPref = needDs || bridge.NeedsPrefNetTypeUpdate(targetSlot, mainNetType);
+    const bool needAllowData = needDs || bridge.NeedsAllowDataUpdate(targetSlot);
+
+    // Avoid redundant DSDS / preferred-network bursts from PhoneSwitcher during cold boot
+    // that repeatedly restart Shannon 333's PLMN search state machine.
+    if (!needDemote && !needDs && !needMainPref && !needAllowData) {
+        ALOGI("setPreferredDataModem: slot%d already active (dsArg=%d, mainNetType=%d); no-op",
+              targetSlot + 1, dsArg, mainNetType);
+        if (resp) {
+            resp->setPreferredDataModemResponse(MakeResponseInfo(serial, RadioError::NONE));
+        }
+        return ScopedAStatus::ok();
+    }
+
+    ALOGI("setPreferredDataModem: switching Shannon 333 4G main stack to slot%d "
+          "(demote=%d, ds=%d, pref=%d, allow=%d, dsArg=%d, mainNetType=%d)",
+          targetSlot + 1, needDemote ? 1 : 0, needDs ? 1 : 0, needMainPref ? 1 : 0,
+          needAllowData ? 1 : 0, dsArg, mainNetType);
+
+    // Flyme 8 SubscriptionController DSDS 4G main-slot handoff sequence:
+    //   1. Demote otherSlot to GSM_ONLY (1) so it releases the 4G/3G RF stack
+    //   2. Send SIT_REQ_SET_DS_NETWORK_TYPE (5017 -> SIT_SET_DS_NTW_TYPE 0x0716)
+    //      to targetSlot (also resets m_allowData=-1 and sets ril.app.ps.active_sim)
+    //   3. Apply targetSlot's LTE/3G preferred network type (73)
+    //   4. Disallow data on otherSlot, then allow data on targetSlot (123)
+    auto runStep4 = [targetSlot, otherSlot, needAllowData, serial, resp]() {
+        if (!needAllowData) {
+            if (resp) {
+                resp->setPreferredDataModemResponse(MakeResponseInfo(serial, RadioError::NONE));
+            }
+            return;
+        }
+        RilBridge::Instance().SendSimpleIntRequest(
+                otherSlot, SIT_REQ_ALLOW_DATA, 0, serial,
+                [targetSlot, serial, resp](RadioResponseInfo /*ignored*/, void*, size_t) {
+                    RilBridge::Instance().SendSimpleIntRequest(
+                            targetSlot, SIT_REQ_ALLOW_DATA, 1, serial,
+                            [targetSlot, resp](RadioResponseInfo info, void*, size_t) {
+                                ALOGI("slot%d SIT_REQ_ALLOW_DATA(1) -> err=%d", targetSlot + 1,
+                                      static_cast<int>(info.error));
+                                if (info.error == RadioError::NONE) {
+                                    RilBridge::Instance().NoteAllowDataApplied(targetSlot);
+                                }
+                                if (resp) {
+                                    resp->setPreferredDataModemResponse(info);
+                                }
+                            });
+                });
+    };
+
+    auto runStep3 = [targetSlot, mainNetType, needMainPref, serial, runStep4]() {
+        if (!needMainPref) {
+            runStep4();
+            return;
+        }
+        RilBridge::Instance().SendSimpleIntRequest(
+                targetSlot, SIT_REQ_SET_PREFERRED_NETWORK_TYPE, mainNetType, serial,
+                [targetSlot, mainNetType, runStep4](RadioResponseInfo prefInfo, void*, size_t) {
+                    ALOGI("slot%d SIT_REQ_SET_PREFERRED_NETWORK_TYPE(%d) -> err=%d",
+                          targetSlot + 1, mainNetType, static_cast<int>(prefInfo.error));
+                    if (prefInfo.error == RadioError::NONE) {
+                        RilBridge::Instance().NotePrefNetTypeApplied(targetSlot, mainNetType);
+                    }
+                    runStep4();
+                });
+    };
+
+    auto runStep2 = [targetSlot, dsArg, needDs, serial, runStep3]() {
+        if (!needDs) {
+            runStep3();
+            return;
+        }
+        RilBridge::Instance().SendSimpleIntRequest(
+                targetSlot, SIT_REQ_SET_DS_NETWORK_TYPE, dsArg, serial,
+                [targetSlot, dsArg, runStep3](RadioResponseInfo dsInfo, void*, size_t) {
+                    ALOGI("slot%d SIT_REQ_SET_DS_NETWORK_TYPE(%d) -> err=%d", targetSlot + 1,
+                          dsArg, static_cast<int>(dsInfo.error));
+                    if (dsInfo.error == RadioError::NONE) {
+                        RilBridge::Instance().NoteDsApplied(targetSlot, dsArg);
+                    }
+                    runStep3();
+                });
+    };
+
+    if (needDemote) {
+        bridge.SendSimpleIntRequest(
+                otherSlot, SIT_REQ_SET_PREFERRED_NETWORK_TYPE, 1 /* GSM_ONLY */, serial,
+                [otherSlot, runStep2](RadioResponseInfo otherInfo, void*, size_t) {
+                    ALOGI("slot%d demote SIT_REQ_SET_PREFERRED_NETWORK_TYPE(1/GSM_ONLY) -> err=%d",
+                          otherSlot + 1, static_cast<int>(otherInfo.error));
+                    if (otherInfo.error == RadioError::NONE) {
+                        RilBridge::Instance().NotePrefNetTypeApplied(otherSlot, 1 /* GSM_ONLY */);
+                    }
+                    runStep2();
+                });
+    } else {
+        runStep2();
+    }
     return ScopedAStatus::ok();
 }
 

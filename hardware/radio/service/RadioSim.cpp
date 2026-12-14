@@ -13,6 +13,7 @@
 #include <aidl/android/hardware/radio/sim/PhonebookCapacity.h>
 #include <log/log.h>
 
+#include <cctype>
 #include <cstring>
 
 namespace m86::radio {
@@ -80,6 +81,10 @@ ScopedAStatus RadioSim::getIccCardStatus(int32_t serial) {
                     const auto* raw = static_cast<const SitRilCardStatusV6*>(resp);
                     RilBridge::Instance().UpdateCachedCardState(slot, raw->card_state);
                     status = ConvertCardStatus(*raw, slot);
+                    if (status.cardState == aidl_sim::CardStatus::STATE_PRESENT &&
+                        status.iccid.empty()) {
+                        RilBridge::Instance().ScheduleIccidRefresh(slot, 300);
+                    }
                 }
                 if (r) r->getIccCardStatusResponse(info, status);
             },
@@ -119,10 +124,27 @@ ScopedAStatus RadioSim::iccIoForApp(int32_t serial, const aidl_sim::IccIo& iccIo
     raw.aidPtr = aid.empty() ? nullptr : aid.data();
 
     auto r = GetResponse();
+    const int slot = slotId_;
+    const bool isIccidRead = (iccIo.command == 0xB0 && iccIo.fileId == 0x2FE2 && iccIo.p1 == 0 &&
+                              iccIo.p2 == 0);
     RilBridge::Instance().SendRequest(
             slotId_, SIT_REQ_SIM_IO, &raw, sizeof(raw), serial,
-            [r](RadioResponseInfo info, void* resp, size_t len) {
-                if (r) r->iccIoForAppResponse(info, ParseIccIoResult(resp, len));
+            [r, slot, isIccidRead](RadioResponseInfo info, void* resp, size_t len) {
+                auto ioRes = ParseIccIoResult(resp, len);
+                if (r) r->iccIoForAppResponse(info, ioRes);
+                if (isIccidRead && info.error == RadioError::NONE && ioRes.sw1 == 0x90 &&
+                    ioRes.sw2 == 0x00 && ioRes.simResponse.size() >= 10 &&
+                    (ioRes.simResponse.size() % 2) == 0) {
+                    std::string iccid;
+                    iccid.reserve(ioRes.simResponse.size());
+                    for (size_t i = 0; i < ioRes.simResponse.size(); i += 2) {
+                        iccid.push_back(static_cast<char>(
+                                std::tolower(static_cast<unsigned char>(ioRes.simResponse[i + 1]))));
+                        iccid.push_back(static_cast<char>(
+                                std::tolower(static_cast<unsigned char>(ioRes.simResponse[i]))));
+                    }
+                    RilBridge::Instance().UpdateCachedSlotIccid(slot, iccid);
+                }
             },
             MakeAck());
     return ScopedAStatus::ok();

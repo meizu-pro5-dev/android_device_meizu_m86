@@ -5,6 +5,7 @@
 
 # Vendor identity helper, TEE/modem daemons & AIDL HAL binaries
 /vendor/bin/m86-cpboot                                         u:object_r:m86_cpboot_exec:s0
+/vendor/bin/m86-rfsd                                           u:object_r:m86_rfsd_exec:s0
 /vendor/bin/m86-identity                                       u:object_r:m86_identity_exec:s0
 /vendor/bin/mcDriverDaemon                                     u:object_r:tee_exec:s0
 /vendor/bin/thermal_symlinks                                   u:object_r:init-thermal-symlinks-sh_exec:s0

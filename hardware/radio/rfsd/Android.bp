@@ -1,0 +1,25 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Native Android 17 Shannon 333 RFS v2 daemon (/dev/umts_rfs0).
+//
+
+cc_binary {
+    name: "m86-rfsd",
+    vendor: true,
+    compile_multilib: "64",
+    init_rc: ["m86-rfsd.rc"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    srcs: [
+        "m86-rfsd.cpp",
+    ],
+    shared_libs: [
+        "libbase",
+        "liblog",
+    ],
+}

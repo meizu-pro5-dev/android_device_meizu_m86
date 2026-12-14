@@ -15,6 +15,7 @@
 #include <aidl/android/hardware/radio/RadioResponseInfo.h>
 #include <aidl/android/hardware/radio/RadioResponseType.h>
 #include <aidl/android/hardware/radio/config/IRadioConfigIndication.h>
+#include <aidl/android/hardware/radio/config/SimSlotStatus.h>
 #include <aidl/android/hardware/radio/data/IRadioDataIndication.h>
 #include <aidl/android/hardware/radio/data/SetupDataCallResult.h>
 #include <aidl/android/hardware/radio/messaging/IRadioMessagingIndication.h>
@@ -113,6 +114,20 @@ class RilBridge {
     void SetSlotDataRoaming(int slotId, bool roaming);
     bool IsSlotDataRoaming(int slotId) const;
 
+    // Shannon 333 4G+2G DSDS main-slot arbitration (matches Flyme 8 SubscriptionController)
+    void SetPreferredDataSlot(int slotId);
+    int GetPreferredDataSlot() const;
+    void SetRequestedNetType(int slotId, int32_t legacyType);
+    int32_t GetRequestedNetType(int slotId) const;
+    void NoteDsApplied(int slotId, int32_t dsArg);
+    bool NeedsDsUpdate(int slotId, int32_t dsArg) const;
+    void NotePrefNetTypeApplied(int slotId, int32_t netType);
+    bool NeedsPrefNetTypeUpdate(int slotId, int32_t netType) const;
+    void NoteAllowDataApplied(int slotId);
+    bool NeedsAllowDataUpdate(int slotId) const;
+    void ClearDsAppliedForSlot(int slotId);
+    static int32_t LegacyNetTypeToDsArg(int32_t legacyType);
+
     // Indication callback registrations (thread-safe)
     void SetConfigIndication(std::shared_ptr<aidl_config::IRadioConfigIndication> ind);
     void SetModemIndication(int slotId, std::shared_ptr<aidl_modem::IRadioModemIndication> ind);
@@ -129,7 +144,12 @@ class RilBridge {
     int32_t GetCachedCardState(int slotId) const;
     void SetCachedSlotAttr(int slotId, const std::string& atr);
     std::string GetCachedSlotAtr(int slotId) const;
+    void UpdateCachedSlotIccid(int slotId, const std::string& iccid);
     std::string GetSlotIccid(int slotId) const;
+    std::vector<aidl_config::SimSlotStatus> BuildSimSlotStatuses() const;
+    void NotifySimSlotsStatusChanged();
+    void NotifySimStatusChanged(int slotId);
+    void ScheduleIccidRefresh(int slotId, int delayMs);
 
     // Static RIL_Env trampolines registered with libsitril.so
     static void OnRequestCompleteStatic(RIL_Token t, SitRilErrno e, void* response,
@@ -192,8 +212,15 @@ class RilBridge {
     mutable std::mutex cacheMu_;
     int32_t cachedCardState_[kNumSlots] = {0, 0};
     std::string cachedAtr_[kNumSlots];
+    std::string cachedIccid_[kNumSlots];
     int wbAmrSlot_ = -1;
     bool slotDataRoaming_[kNumSlots] = {false, false};
+    int preferredDataSlot_ = -1;
+    int32_t requestedNetType_[kNumSlots] = {9, 9};  // NETWORK_MODE_LTE_GSM_WCDMA
+    int lastDsSlot_ = -1;
+    int32_t lastDsArg_ = -1;
+    int32_t lastAppliedNetType_[kNumSlots] = {-1, -1};
+    int lastAllowDataSlot_ = -1;
 
     std::mutex timerMu_;
     std::condition_variable timerCv_;

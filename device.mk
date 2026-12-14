@@ -241,10 +241,12 @@ PRODUCT_PACKAGES += \
     com.android.nfc_extras
 
 # Cellular Baseband & Pure-AIDL V5 IRadio HAL (Shannon 333 via m86-cpboot +
-# Flyme 8 libsitril.so + libsitril_compat_shim + android.hardware.radio-service.m86).
+# m86-rfsd + Flyme 8 libsitril.so + libsitril_compat_shim +
+# android.hardware.radio-service.m86).
 # LineageOS already provides /product/etc/apns-conf.xml (6,900 APNs).
 PRODUCT_PACKAGES += \
     m86-cpboot \
+    m86-rfsd \
     libsitril_compat_shim \
     android.hardware.radio-service.m86
 

@@ -43,8 +43,10 @@ on early-boot
     chmod 0660 /sys/devices/virtual/misc/multipdp/waketime
 
 # CP crash recovery handoff from m86-cpboot: clear WB-AMR state and restart
-# the AIDL IRadio HAL once m86-cpboot finishes resetting and reloading the CP.
+# the AIDL IRadio HAL and RFS daemon once m86-cpboot finishes resetting and
+# reloading the CP.
 on property:vendor.m86.modem.reset_needed=1
     setprop vendor.audio.voice_call_wb 0
     setprop vendor.m86.modem.reset_needed 0
+    restart vendor.m86-rfsd
     restart vendor.radio-m86

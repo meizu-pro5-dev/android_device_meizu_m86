@@ -200,49 +200,12 @@ ScopedAStatus RadioData::setInitialAttachApn(
 
 ScopedAStatus RadioData::setDataProfile(int32_t serial,
                                         const std::vector<aidl_data::DataProfileInfo>& profiles) {
-    auto r = GetResponse();
-    if (profiles.empty()) {
-        if (r) r->setDataProfileResponse(MakeResponseInfo(serial, RadioError::NONE));
-        return ScopedAStatus::ok();
+    (void)profiles;
+    // Flyme 8 libsitril.so does not implement SIT_REQ_SET_DATA_PROFILE (req 128)
+    // and always returns GENERIC_FAILURE. Report REQUEST_NOT_SUPPORTED cleanly.
+    if (auto r = GetResponse()) {
+        r->setDataProfileResponse(MakeResponseInfo(serial, RadioError::REQUEST_NOT_SUPPORTED));
     }
-
-    struct OwnedStrings {
-        std::string apn;
-        std::string proto;
-        std::string user;
-        std::string password;
-    };
-    std::vector<OwnedStrings> strs(profiles.size());
-    std::vector<SitRilDataProfileInfo> rawProfiles(profiles.size());
-    std::vector<SitRilDataProfileInfo*> ptrs(profiles.size());
-
-    for (size_t i = 0; i < profiles.size(); ++i) {
-        strs[i].apn = profiles[i].apn;
-        strs[i].proto = ProtocolToString(profiles[i].protocol);
-        strs[i].user = profiles[i].user;
-        strs[i].password = profiles[i].password;
-
-        rawProfiles[i].profileId = profiles[i].profileId < 0 ? 0 : profiles[i].profileId;
-        rawProfiles[i].apn = strs[i].apn.data();
-        rawProfiles[i].protocol = strs[i].proto.data();
-        rawProfiles[i].authType = static_cast<int32_t>(profiles[i].authType);
-        rawProfiles[i].user = strs[i].user.data();
-        rawProfiles[i].password = strs[i].password.data();
-        rawProfiles[i].type = profiles[i].type;
-        rawProfiles[i].maxConnsTime = profiles[i].maxConnsTime;
-        rawProfiles[i].maxConns = profiles[i].maxConns;
-        rawProfiles[i].waitTime = profiles[i].waitTime;
-        rawProfiles[i].enabled = profiles[i].enabled ? 1 : 0;
-        ptrs[i] = &rawProfiles[i];
-    }
-
-    RilBridge::Instance().SendRequest(
-            slotId_, SIT_REQ_SET_DATA_PROFILE, ptrs.data(),
-            ptrs.size() * sizeof(SitRilDataProfileInfo*), serial,
-            [r](RadioResponseInfo info, void*, size_t) {
-                if (r) r->setDataProfileResponse(info);
-            },
-            MakeAck());
     return ScopedAStatus::ok();
 }
 

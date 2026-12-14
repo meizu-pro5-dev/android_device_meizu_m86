@@ -257,6 +257,7 @@ enum SitRilRequest : int {
 
     // Samsung SIT custom requests (verified in libril_sitril.so 5001..5028)
     SIT_REQ_SIM_GET_ATR = 5005,
+    SIT_REQ_SET_DS_NETWORK_TYPE = 5017,
     SIT_REQ_SET_WBAMR_CAPABILITY = 5018,
     SIT_REQ_GET_WBAMR_CAPABILITY = 5019,
     SIT_REQ_SET_EMERGENCY_CALL_STATUS = 5025,

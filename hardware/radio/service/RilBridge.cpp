@@ -9,6 +9,8 @@
 
 #include <aidl/android/hardware/radio/RadioConst.h>
 #include <aidl/android/hardware/radio/RadioTechnology.h>
+#include <aidl/android/hardware/radio/config/MultipleEnabledProfilesMode.h>
+#include <aidl/android/hardware/radio/config/SimPortInfo.h>
 #include <aidl/android/hardware/radio/data/DataCallFailCause.h>
 #include <aidl/android/hardware/radio/data/LinkAddress.h>
 #include <aidl/android/hardware/radio/data/PdpProtocolType.h>
@@ -26,6 +28,7 @@
 #include <android-base/properties.h>
 #include <log/log.h>
 
+#include <cctype>
 #include <climits>
 #include <cstdlib>
 #include <cstring>
@@ -287,6 +290,31 @@ aidl_data::SetupDataCallResult ConvertDataCall(const SitRilDataCallResponseV11& 
     dst.gateways = SplitWhitespace(src.gateways);
     dst.pcscf = SplitWhitespace(src.pcscf);
 
+    // Shannon 333 / libsitril.so brings up POINTOPOINT rmnet* interfaces with a
+    // bare IPv4 address (interpreted by Android as /32) alongside a synthetic
+    // off-link .1 gateway (e.g. 10.x.y.1). On Android 14+, netd adds routes
+    // strictly inside per-interface table rmnetN where only the /32 local route
+    // exists, causing ENETUNREACH (101) for 0.0.0.0/0 via 10.x.y.1.
+    // Use unspecified on-link gateways ("0.0.0.0" / "::") on rmnet* links so
+    // netd installs direct point-to-point default routes (dev rmnetN).
+    if (src.status == 0 && dst.ifname.rfind("rmnet", 0) == 0 && !dst.addresses.empty()) {
+        bool hasV4 = false;
+        bool hasV6 = false;
+        for (const auto& la : dst.addresses) {
+            if (la.address.find(':') != std::string::npos) {
+                hasV6 = true;
+            } else if (!la.address.empty()) {
+                hasV4 = true;
+            }
+        }
+        std::vector<std::string> ptpGateways;
+        if (hasV4) ptpGateways.emplace_back("0.0.0.0");
+        if (hasV6) ptpGateways.emplace_back("::");
+        if (!ptpGateways.empty()) {
+            dst.gateways = std::move(ptpGateways);
+        }
+    }
+
     const int32_t mtu = src.mtu > 0 ? src.mtu : 1500;
     dst.mtuV4 = (dst.type == aidl_data::PdpProtocolType::IPV6) ? 0 : mtu;
     dst.mtuV6 = (dst.type == aidl_data::PdpProtocolType::IP) ? 0 : mtu;
@@ -513,6 +541,112 @@ bool RilBridge::IsSlotDataRoaming(int slotId) const {
     return slotDataRoaming_[slotId];
 }
 
+void RilBridge::SetPreferredDataSlot(int slotId) {
+    if (slotId < 0 || slotId >= kNumSlots) return;
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    preferredDataSlot_ = slotId;
+}
+
+int RilBridge::GetPreferredDataSlot() const {
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    return preferredDataSlot_;
+}
+
+void RilBridge::SetRequestedNetType(int slotId, int32_t legacyType) {
+    if (slotId < 0 || slotId >= kNumSlots) return;
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    requestedNetType_[slotId] = legacyType;
+}
+
+int32_t RilBridge::GetRequestedNetType(int slotId) const {
+    if (slotId < 0 || slotId >= kNumSlots) return 9;
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    return requestedNetType_[slotId];
+}
+
+void RilBridge::NoteDsApplied(int slotId, int32_t dsArg) {
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    lastDsSlot_ = slotId;
+    lastDsArg_ = dsArg;
+    // DoSetDSNetworkType resets m_allowData=-1 inside libsitril.so
+    lastAllowDataSlot_ = -1;
+}
+
+bool RilBridge::NeedsDsUpdate(int slotId, int32_t dsArg) const {
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    return lastDsSlot_ != slotId || lastDsArg_ != dsArg;
+}
+
+void RilBridge::NotePrefNetTypeApplied(int slotId, int32_t netType) {
+    if (slotId < 0 || slotId >= kNumSlots) return;
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    lastAppliedNetType_[slotId] = netType;
+}
+
+bool RilBridge::NeedsPrefNetTypeUpdate(int slotId, int32_t netType) const {
+    if (slotId < 0 || slotId >= kNumSlots) return true;
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    return lastAppliedNetType_[slotId] != netType;
+}
+
+void RilBridge::NoteAllowDataApplied(int slotId) {
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    lastAllowDataSlot_ = slotId;
+}
+
+bool RilBridge::NeedsAllowDataUpdate(int slotId) const {
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    return lastAllowDataSlot_ != slotId;
+}
+
+void RilBridge::ClearDsAppliedForSlot(int slotId) {
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    if (slotId >= 0 && slotId < kNumSlots) {
+        lastAppliedNetType_[slotId] = -1;
+    }
+    if (lastDsSlot_ == slotId) {
+        lastDsSlot_ = -1;
+        lastDsArg_ = -1;
+    }
+    if (lastAllowDataSlot_ == slotId) {
+        lastAllowDataSlot_ = -1;
+    }
+}
+
+int32_t RilBridge::LegacyNetTypeToDsArg(int32_t legacyType) {
+    // Verified in libsitril.so ProtocolNetworkBuilder::BuildSetDSNetworkType (0xb3d54):
+    //   arg == 9 -> RCM 0x0716 payload 1 (4G LTE main slot)
+    //   arg == 0 -> RCM 0x0716 payload 0 (3G WCDMA main slot)
+    //   other    -> RCM 0x0716 payload 2 (2G GSM)
+    switch (legacyType) {
+        case 8:
+        case 9:
+        case 10:
+        case 11:
+        case 12:
+        case 15:
+        case 17:
+        case 19:
+        case 20:
+        case 22:
+            return 9;
+        case 0:
+        case 2:
+        case 3:
+        case 4:
+        case 6:
+        case 7:
+        case 13:
+        case 14:
+        case 16:
+        case 18:
+        case 21:
+            return 0;
+        default:
+            return 1;
+    }
+}
+
 void RilBridge::SetConfigIndication(std::shared_ptr<aidl_config::IRadioConfigIndication> ind) {
     std::lock_guard<std::mutex> lk(indMu_);
     configInd_ = std::move(ind);
@@ -567,10 +701,70 @@ void RilBridge::SetVoiceIndication(int slotId,
     voiceInd_[slotId] = std::move(ind);
 }
 
+namespace {
+
+std::string NormalizeValidIccid(const std::string& raw) {
+    if (raw.size() < 10 || raw.size() > 24) return {};
+    std::string out;
+    out.reserve(raw.size());
+    bool anyNonFiller = false;
+    for (unsigned char c : raw) {
+        if (!std::isxdigit(c)) return {};
+        char lc = static_cast<char>(std::tolower(c));
+        if (lc != 'f' && lc != '0') anyNonFiller = true;
+        out.push_back(lc);
+    }
+    while (!out.empty() && out.back() == 'f') {
+        out.pop_back();
+    }
+    if (!anyNonFiller || out.size() < 10) return {};
+    return out;
+}
+
+std::string ReadPropIccid(int slotId) {
+    if (slotId == 0) return NormalizeValidIccid(android::base::GetProperty("ril.iccid.sim1", ""));
+    if (slotId == 1) return NormalizeValidIccid(android::base::GetProperty("ril.iccid.sim2", ""));
+    return {};
+}
+
+void IccidRefreshTimerCb(void* param) {
+    const int slotId = static_cast<int>(reinterpret_cast<intptr_t>(param));
+    const std::string prop = ReadPropIccid(slotId);
+    if (!prop.empty()) {
+        RilBridge::Instance().UpdateCachedSlotIccid(slotId, prop);
+    }
+}
+
+}  // namespace
+
 void RilBridge::UpdateCachedCardState(int slotId, int32_t cardState) {
     if (slotId < 0 || slotId >= kNumSlots) return;
-    std::lock_guard<std::mutex> lk(cacheMu_);
-    cachedCardState_[slotId] = cardState;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lk(cacheMu_);
+        if (cachedCardState_[slotId] != cardState) {
+            cachedCardState_[slotId] = cardState;
+            changed = true;
+        }
+        if (cardState == aidl_sim::CardStatus::STATE_PRESENT) {
+            if (cachedIccid_[slotId].empty()) {
+                const std::string prop = ReadPropIccid(slotId);
+                if (!prop.empty()) {
+                    cachedIccid_[slotId] = prop;
+                    changed = true;
+                }
+            }
+        } else {
+            if (!cachedIccid_[slotId].empty() || !cachedAtr_[slotId].empty()) {
+                cachedIccid_[slotId].clear();
+                cachedAtr_[slotId].clear();
+                changed = true;
+            }
+        }
+    }
+    if (changed) {
+        NotifySimSlotsStatusChanged();
+    }
 }
 
 int32_t RilBridge::GetCachedCardState(int slotId) const {
@@ -581,8 +775,17 @@ int32_t RilBridge::GetCachedCardState(int slotId) const {
 
 void RilBridge::SetCachedSlotAttr(int slotId, const std::string& atr) {
     if (slotId < 0 || slotId >= kNumSlots) return;
-    std::lock_guard<std::mutex> lk(cacheMu_);
-    cachedAtr_[slotId] = atr;
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lk(cacheMu_);
+        if (cachedAtr_[slotId] != atr) {
+            cachedAtr_[slotId] = atr;
+            changed = true;
+        }
+    }
+    if (changed) {
+        NotifySimSlotsStatusChanged();
+    }
 }
 
 std::string RilBridge::GetCachedSlotAtr(int slotId) const {
@@ -591,10 +794,94 @@ std::string RilBridge::GetCachedSlotAtr(int slotId) const {
     return cachedAtr_[slotId];
 }
 
+void RilBridge::UpdateCachedSlotIccid(int slotId, const std::string& iccid) {
+    if (slotId < 0 || slotId >= kNumSlots) return;
+    const std::string norm = NormalizeValidIccid(iccid);
+    if (norm.empty()) return;
+
+    bool changed = false;
+    {
+        std::lock_guard<std::mutex> lk(cacheMu_);
+        if (cachedCardState_[slotId] != aidl_sim::CardStatus::STATE_PRESENT) {
+            return;
+        }
+        if (cachedIccid_[slotId] != norm) {
+            cachedIccid_[slotId] = norm;
+            changed = true;
+        }
+    }
+    if (changed) {
+        ALOGI("slot%d ICCID populated (len=%zu); notifying slot & SIM status change", slotId + 1,
+              norm.size());
+        NotifySimSlotsStatusChanged();
+        NotifySimStatusChanged(slotId);
+    }
+}
+
 std::string RilBridge::GetSlotIccid(int slotId) const {
-    if (slotId == 0) return android::base::GetProperty("ril.iccid.sim1", "");
-    if (slotId == 1) return android::base::GetProperty("ril.iccid.sim2", "");
-    return {};
+    if (slotId < 0 || slotId >= kNumSlots) return {};
+    {
+        std::lock_guard<std::mutex> lk(cacheMu_);
+        if (cachedCardState_[slotId] != aidl_sim::CardStatus::STATE_PRESENT) {
+            return {};
+        }
+        if (!cachedIccid_[slotId].empty()) {
+            return cachedIccid_[slotId];
+        }
+    }
+    return ReadPropIccid(slotId);
+}
+
+std::vector<aidl_config::SimSlotStatus> RilBridge::BuildSimSlotStatuses() const {
+    std::vector<aidl_config::SimSlotStatus> statuses;
+    statuses.reserve(kNumSlots);
+    for (int slot = 0; slot < kNumSlots; ++slot) {
+        aidl_config::SimSlotStatus st;
+        st.cardState = GetCachedCardState(slot);
+        st.atr = GetCachedSlotAtr(slot);
+        st.eid = "";
+        st.supportedMepMode = aidl_config::MultipleEnabledProfilesMode::NONE;
+
+        aidl_config::SimPortInfo port;
+        port.iccId = GetSlotIccid(slot);
+        port.logicalSlotId = slot;
+        port.portActive = true;
+        st.portInfo.push_back(std::move(port));
+        statuses.push_back(std::move(st));
+    }
+    return statuses;
+}
+
+void RilBridge::NotifySimSlotsStatusChanged() {
+    std::shared_ptr<aidl_config::IRadioConfigIndication> ind;
+    {
+        std::lock_guard<std::mutex> lk(indMu_);
+        ind = configInd_;
+    }
+    if (ind) {
+        ind->simSlotsStatusChanged(RadioIndicationType::UNSOLICITED, BuildSimSlotStatuses());
+    }
+}
+
+void RilBridge::NotifySimStatusChanged(int slotId) {
+    if (slotId < 0 || slotId >= kNumSlots) return;
+    std::shared_ptr<aidl_sim::IRadioSimIndication> ind;
+    {
+        std::lock_guard<std::mutex> lk(indMu_);
+        ind = simInd_[slotId];
+    }
+    if (ind) {
+        ind->simStatusChanged(RadioIndicationType::UNSOLICITED);
+    }
+}
+
+void RilBridge::ScheduleIccidRefresh(int slotId, int delayMs) {
+    if (slotId < 0 || slotId >= kNumSlots) return;
+    struct timeval tv{};
+    tv.tv_sec = delayMs / 1000;
+    tv.tv_usec = (delayMs % 1000) * 1000;
+    ScheduleTimedCallback(&IccidRefreshTimerCb,
+                          reinterpret_cast<void*>(static_cast<intptr_t>(slotId)), &tv);
 }
 
 void RilBridge::OnRequestCompleteStatic(RIL_Token t, SitRilErrno e, void* response,
@@ -722,6 +1009,7 @@ void RilBridge::HandleUnsolicited(int unsolResponse, const void* data, size_t da
             if (st != SIT_RADIO_STATE_ON) {
                 ClearWbAmrForSlot(slotId);
                 SetSlotDataRoaming(slotId, false);
+                ClearDsAppliedForSlot(slotId);
             }
             if (modemInd) {
                 modemInd->radioStateChanged(kUnsol, static_cast<aidl_modem::RadioState>(st));

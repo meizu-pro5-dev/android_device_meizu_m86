@@ -1,0 +1,4 @@
+service vendor.m86-rfsd /vendor/bin/m86-rfsd
+    class main
+    user radio
+    group radio system
