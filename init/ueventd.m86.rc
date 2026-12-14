@@ -21,6 +21,11 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 # NFC (NXP PN547/PN65T raw NCI char device -> android.hardware.nfc-service.nxp)
 /dev/pn544                                                    0660   nfc        nfc
 
+# Broadcom BCM47531 hardware GPS (UART1 /dev/ttySAC1, misc /dev/gps, GPS_EN sysfs)
+/dev/ttySAC1                                                  0660   gps        gps
+/dev/gps                                                      0660   gps        gps
+/sys/devices/platform/bcm47531-gps                            pwr    0660   gps        gps
+
 # Shannon 333 baseband (modem_spi_boot + modem_if -> m86-cpboot & AIDL IRadio HAL)
 /dev/spi_boot_link                                            0660   radio      radio
 /dev/umts_boot0                                               0660   radio      radio

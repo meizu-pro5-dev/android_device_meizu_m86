@@ -6,10 +6,12 @@
 # Vendor identity helper, TEE/modem daemons & AIDL HAL binaries
 /vendor/bin/m86-cpboot                                         u:object_r:m86_cpboot_exec:s0
 /vendor/bin/m86-rfsd                                           u:object_r:m86_rfsd_exec:s0
+/vendor/bin/gpsd                                               u:object_r:m86_gpsd_exec:s0
 /vendor/bin/m86-identity                                       u:object_r:m86_identity_exec:s0
 /vendor/bin/mcDriverDaemon                                     u:object_r:tee_exec:s0
 /vendor/bin/thermal_symlinks                                   u:object_r:init-thermal-symlinks-sh_exec:s0
 /vendor/bin/hw/android\.hardware\.audio(\.effect)?\.service-aidl\.m86 u:object_r:hal_audio_default_exec:s0
+/vendor/bin/hw/android\.hardware\.gnss-service\.m86            u:object_r:hal_gnss_default_exec:s0
 /vendor/bin/hw/android\.hardware\.light-service\.m86           u:object_r:hal_light_default_exec:s0
 /vendor/bin/hw/android\.hardware\.nfc-service\.nxp             u:object_r:hal_nfc_default_exec:s0
 /vendor/bin/hw/android\.hardware\.power-service\.pixel-libperfmgr     u:object_r:hal_power_default_exec:s0
@@ -61,6 +63,8 @@
 /dev/umts_rfs0                                                 u:object_r:radio_device:s0
 /dev/umts_router                                               u:object_r:radio_device:s0
 /dev/mbin0                                                     u:object_r:radio_device:s0
+/dev/ttySAC1                                                   u:object_r:gnss_device:s0
+/dev/gps                                                       u:object_r:gnss_device:s0
 /dev/v4l-subdev[0-9]+                                          u:object_r:m86_v4l_subdev_device:s0
 
 # Vendor persistent data (/data/vendor/gatekeeper is already labeled in AOSP vendor_file_contexts;
@@ -68,6 +72,7 @@
 /data/vendor/mobicore(/.*)?                                    u:object_r:mobicore_data_file:s0
 /data/vendor/nfc(/.*)?                                         u:object_r:nfc_vendor_data_file:s0
 /data/vendor/radio(/.*)?                                       u:object_r:m86_radio_data_file:s0
+/data/vendor/gps(/.*)?                                         u:object_r:m86_gps_data_file:s0
 /mnv(/.*)?                                                     u:object_r:efs_file:s0
 
 # ZRAM swap block device

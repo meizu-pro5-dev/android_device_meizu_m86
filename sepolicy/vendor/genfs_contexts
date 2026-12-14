@@ -81,3 +81,7 @@ genfscon proc  /sys/kernel/sched_energy_aware                                   
 genfscon sysfs /devices/platform/modem-if/wakeup                                             u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/platform/soc@0/10f24000.mipi-lli/wakeup                              u:object_r:sysfs_wakeup:s0
 genfscon sysfs /devices/virtual/misc/multipdp                                                u:object_r:sysfs_m86_modem:s0
+
+# Broadcom BCM47531 GPS power control & wakeup source
+genfscon sysfs /devices/platform/bcm47531-gps/pwr                                            u:object_r:sysfs_m86_gps:s0
+genfscon sysfs /devices/platform/bcm47531-gps/wakeup                                         u:object_r:sysfs_wakeup:s0

@@ -1,0 +1,35 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Broadcom BCM47531 hardware GPS stack (m86-bcm47531-gps.ko, Flyme 8 64-bit
+# gpsd + libgps_compat_shim.so, pure-AIDL V4 android.hardware.gnss-service.m86)
+# for Meizu PRO 5 (m86 / Exynos 7420).
+#
+
+on post-fs-data
+    # Persistent vendor GPS NVRAM, LTO cache, and gpsd <-> HAL IPC FIFOs (FBE-ready)
+    mkdir /data/vendor/gps 0770 gps gps encryption=Attempt
+    mkdir /data/vendor/gps/log 0770 gps gps encryption=Attempt
+
+on early-boot
+    # Load BCM47531 GPIO/power-control kernel module before class hal starts
+    # gpsd and android.hardware.gnss-service.m86. ueventd is already running
+    # and applies /vendor/etc/ueventd.rc permissions (0660 gps:gps) and
+    # file_contexts (gnss_device) to /dev/ttySAC1 and /dev/gps.
+    exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules m86-bcm47531-gps
+
+    # Ensure BCM47531 GPS_EN sysfs power node carries gps:gps 0660 ownership
+    chown gps gps /sys/devices/platform/bcm47531-gps/pwr
+    chmod 0660 /sys/devices/platform/bcm47531-gps/pwr
+
+service vendor.m86-gpsd /vendor/bin/gpsd /vendor/etc/gps.xml
+    class hal
+    user gps
+    group gps system inet wakelock
+    capabilities BLOCK_SUSPEND
+
+service vendor.gnss-m86 /vendor/bin/hw/android.hardware.gnss-service.m86
+    class hal
+    user gps
+    group gps system

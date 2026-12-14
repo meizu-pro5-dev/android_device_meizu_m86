@@ -371,6 +371,13 @@ CONFIG_EXYNOS7420_MEMLAT=y
 CONFIG_EXYNOS7_PM=y
 CONFIG_SHADOW_CALL_STACK=y
 
+# ------------------------------------------------------------------------------
+# 14. Phase 3.5: Broadcom BCM47531 Hardware GPS (=m, 0 B boot/TWRP bloat)
+# ------------------------------------------------------------------------------
+# Exposes /sys/class/misc/gps/device/pwr (gpj1-2 GPS_PWR_EN + gpa2-7 HOST_REQ)
+# for Flyme 8 gpsd over UART1 (/dev/ttySAC1). Loaded via vendor_modprobe.
+CONFIG_M86_BCM47531_GPS=m
+
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
 # uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.
 CONFIG_DEBUG_INFO_NONE=y

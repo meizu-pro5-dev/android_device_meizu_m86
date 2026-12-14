@@ -11,27 +11,28 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 ## Currently Staged Build
 
-- **Kernel release:** `6.6.144-m86-a17+` (`#50`)
+- **Kernel release:** `6.6.144-m86-a17+` (`#51`)
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `33,280` B (`32.5 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / commits:** `android17-m86` @ `5db131ae0` (`5265dc304..5db131ae0`):
+- **Kernel branch / commits:** `android17-m86` @ `07d508dbe` (`5265dc304..07d508dbe`):
   - Phase 4-Power-A/B/C + Panfrost S2R + drv260x S2R (`5265dc304`): MIF 276 MHz floor, ARMv8 PMU `exynos7420-memlat`, Exynos 7420 `SYS_SLEEP` (`deep` default), 38/38 Flyme 8 S2MPS15 `OPMODE_STANDBY`, `CONFIG_SHADOW_CALL_STACK=y`, Panfrost & drv260x S2R fixes.
   - Shannon 333 Baseband M0 (`b88624134`, `modem_v1` + `mipi-lli`, 12 files, `=m`): `vnet_xmit` `netdev_tx_t` kCFI fix, UAF/double-free/OOB fixes, `NUM_EXYNOS_MULTI_FRAME_IDS=(1<<8)`, `modem_suspend` LLI mount gating before `gpio_pda_active=0`, dual-edge wake IRQs without `IRQF_NO_SUSPEND`, SPI boot fixes, `IRQF_NO_AUTOEN` + `exynos_lli_reset()`.
   - Cellular Voice & BT-SCO Audio M2 (`990545745`, `arizona`, `es705`, `m86_wm8998`, `exynos7420-m86.dts`, `=m`): WM8998 `SR1/SR2/SR3` + `ISRC1/ISRC2`, 16 Flyme 8 `bno:65152` ES705 VoIP/Voice routes (`6..21`) + `es705-voice` DAI, hostless `hw:0,2` (`Voice Call`) & `hw:0,3` (`WM8998 BT-SCO`) with `m86_dummy_pcm_hw` and in-call-only S2R keep-alive, BCM43455 `brcm,bt-pcm-int-params = [00 01 00 00 00]`.
   - User VA39 cap (`c944e1137`): cap user VA window to 39-bit for Android GKI / GSI compatibility.
   - Exynos 7420 `mmc_2` microSD (`f528c5243`): CMU_FSYS0 `SCLK_MMC2` rate propagation, `dw_mmc-exynos` S2R clock reprogram + `HS400_DQS_EN` restore, CMD0 CTO guard, shared SIM/microSD CD polarity (`gpa1-3` `ACTIVE_HIGH`), and `gpv6-2` (`XBOOTLDO1`) sleep retention.
   - Tethering conntrack helpers & TC parity (`5db131ae0`): `NF_CONNTRACK_{AMANDA,FTP,H323,IRC,NETBIOS_NS,PPTP,SANE,TFTP}`, `NF_CT_PROTO_{DCCP,SCTP,UDPLITE}`, TC `matchall`/`ematch`/`mirred`, `IFB`, and IPv4/IPv6 GRE/VTI/MIP6 so Android `netd` `tetherAddForward` succeeds cleanly.
+  - Broadcom BCM47531 hardware GPS (`07d508dbe`, `m86-bcm47531-gps.ko`, `=m`): modular GPIO/misc power-control driver (`/sys/devices/platform/bcm47531-gps/pwr`, `gpj1-2` enable, `gpa2-7` host-wake `IRQF_NO_AUTOEN`, S2R-safe `pwr=0` default) and `&serial_1` (`/dev/ttySAC1`, 256 B FIFO, RTS/CTS) with 0 B `Image` bloat.
 - **Image & TWRP headroom:** `Image` `17,049,608` B (`16.26 MiB`); BOOT headroom `8,112,120` B (`7.74 MiB`); conservative TWRP 32 MiB headroom `3.39 MiB`.
-- **Vermagic (all 58 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
+- **Vermagic (all 59 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `17,049,608` | `72a52b7543ea4ae5aba4b289ed516013dc301757bff4072007483a2c10d2db2e` |
-| `exynos7420-m86.dtb` | `83,245` | `eedc5c239d267a57953f1c73c301a86213fcbbb3f5a8f83962a0d0b4f1a15238` |
+| `Image` | `17,049,608` | `c9503724d2ac8da95b2e57a28a229a0aa63a10ebe946c60b9360762c673746e6` |
+| `exynos7420-m86.dtb` | `83,861` | `9a12ec7b54e049ce49555f3585865d33891e21adb87eb63eb40c34ed8fe592a6` |
 
-- **Modules (`modules/*.ko`):** `58` active modules from `out-kernel/modules.order` (`6,307,800` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `322f304ccf017a5380608e5787afef5f2f643dfab5881e2a670b3fe747e94595`
+- **Modules (`modules/*.ko`):** `59` active modules from `out-kernel/modules.order` (`6,323,864` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `a5c9688ded9dd9f7d57f236bcc3da9d8c77e2470c43cc505a04df366e6aee439`
 
 ### Staged Module Checksums (sorted)
 
@@ -65,6 +66,7 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `libchacha20poly1305.ko` | `13,176` | `1cc85d61536da0be008c6e59f488c5e3814405da74177cbe5f4b146a39aa1bf0` |
 | `libcurve25519-generic.ko` | `34,400` | `4d55ac711072067284181876491ea5baebdc28286f2a39301aae46ee96c06f30` |
 | `libcurve25519.ko` | `4,832` | `6327c2c0f155af8142d2eb3b890eb2a3dbe2c5748df79bf1fc6ece16e2596ded` |
+| `m86-bcm47531-gps.ko` | `16,064` | `b0cc643534f9b6f4b12191bcffce1c16fc3ff7780e3ea21e932def001d62afe6` |
 | `m86-fp-secbuf.ko` | `16,024` | `07f788c4d8c3acb13d00179e35ff0fa994b04358c3542db111c589ce11cbc207` |
 | `mc.ko` | `65,576` | `9b7fc7ca1a743f1660b0730b6599158a6e601497d2004d59ff07b607515e4753` |
 | `mcDrvModule.ko` | `73,504` | `52a9d90d54a7cbe515050591f5b749bb7051b37fb913fbe975bf6230469f832b` |

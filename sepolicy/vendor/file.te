@@ -3,6 +3,7 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
+type m86_gps_data_file, file_type, data_file_type;
 type m86_radio_data_file, file_type, data_file_type;
 type mobicore_data_file, file_type, data_file_type;
 type nfc_vendor_data_file, file_type, data_file_type;
@@ -10,6 +11,7 @@ type sysfs_devfreq, fs_type, sysfs_type, mlstrustedobject;
 type sysfs_m86_camera, fs_type, sysfs_type;
 type sysfs_m86_flash, fs_type, sysfs_type;
 type sysfs_m86_fpc, fs_type, sysfs_type;
+type sysfs_m86_gps, fs_type, sysfs_type;
 type sysfs_m86_iio, fs_type, sysfs_type;
 type sysfs_m86_light, fs_type, sysfs_type, mlstrustedobject;
 type sysfs_m86_modem, fs_type, sysfs_type;

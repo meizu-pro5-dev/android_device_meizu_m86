@@ -1,0 +1,55 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Pure-AIDL V4 IGnss service and vendor config files for Meizu PRO 5
+// (m86 / Exynos 7420 / Broadcom BCM47531), bridging Android 17
+// LocationManagerService to Flyme 8.0.5.0A gps.default.so + gpsd.
+//
+
+cc_binary {
+    name: "android.hardware.gnss-service.m86",
+    relative_install_path: "hw",
+    vendor: true,
+    compile_multilib: "64",
+    init_rc: ["init.m86.gps.rc"],
+    vintf_fragments: ["android.hardware.gnss-service.m86.xml"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    local_include_dirs: [
+        "include",
+    ],
+    srcs: [
+        "Gnss.cpp",
+        "GnssExtensions.cpp",
+        "service.cpp",
+    ],
+    shared_libs: [
+        "android.hardware.gnss-V4-ndk",
+        "libbinder_ndk",
+        "libdl",
+        "liblog",
+    ],
+    required: [
+        "libgps_compat_shim",
+        "m86_gps_xml",
+        "m86_gps_conf",
+    ],
+}
+
+prebuilt_etc {
+    name: "m86_gps_xml",
+    src: "gps.xml",
+    filename: "gps.xml",
+    vendor: true,
+}
+
+prebuilt_etc {
+    name: "m86_gps_conf",
+    src: "gps.conf",
+    filename: "gps.conf",
+    vendor: true,
+}

@@ -1,0 +1,16 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Pure-AIDL V4 IGnss HAL (/vendor/bin/hw/android.hardware.gnss-service.m86)
+# wrapping Flyme 8 gps.default.so for Broadcom BCM47531.
+#
+# Base AOSP vendor/hal_gnss_default.te already defines hal_gnss_default,
+# hal_gnss_default_exec, hal_server_domain(hal_gnss_default, hal_gnss),
+# init_daemon_domain(hal_gnss_default), and gnss_device:chr_file rw_file_perms.
+#
+
+# Persistent vendor GNSS working directory & Broadcom gpsd IPC FIFOs (/data/vendor/gps)
+allow hal_gnss_default m86_gps_data_file:dir create_dir_perms;
+allow hal_gnss_default m86_gps_data_file:file create_file_perms;
+allow hal_gnss_default m86_gps_data_file:fifo_file create_file_perms;

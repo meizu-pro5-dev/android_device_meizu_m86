@@ -101,7 +101,8 @@ BOARD_VENDOR_KERNEL_MODULES_LOAD := \
     exynos-mipi-lli-mphy.ko \
     mipi-lli.ko \
     modem_spi_boot.ko \
-    modem_if.ko
+    modem_if.ko \
+    m86-bcm47531-gps.ko
 
 # S-Boot v0 boot.img contract (verified against live /dev/sda26 backup-sda26-bootimg.img:
 # kernel_addr=0x40080000, ramdisk_addr=0x42000000, tags_addr=0x40000100, page_size=4096).

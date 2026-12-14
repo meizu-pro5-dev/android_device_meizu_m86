@@ -1,0 +1,31 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# m86_gpsd: Flyme 8 64-bit Broadcom BCM47531 GNSS correlation daemon
+# (/vendor/bin/gpsd + libgps_compat_shim.so, running as gps:gps).
+#
+
+type m86_gpsd, domain;
+type m86_gpsd_exec, exec_type, vendor_file_type, file_type;
+
+init_daemon_domain(m86_gpsd)
+
+# SUPL / LTO network assistance (TCP + DNS via netd)
+net_domain(m86_gpsd)
+
+# Active-session wakelock (libhardware_legacy acquire_wake_lock / release_wake_lock);
+# released cleanly when GNSS stops and pwr returns to 0.
+wakelock_use(m86_gpsd)
+
+# BCM47531 UART1 (/dev/ttySAC1) and misc node (/dev/gps), labeled gnss_device
+allow m86_gpsd gnss_device:chr_file rw_file_perms;
+
+# BCM47531 GPS_EN power control (/sys/devices/platform/bcm47531-gps/pwr)
+allow m86_gpsd sysfs_m86_gps:dir r_dir_perms;
+allow m86_gpsd sysfs_m86_gps:file rw_file_perms;
+
+# Persistent NVRAM, LTO cache, and gpsd <-> hal_gnss_default IPC FIFOs under /data/vendor/gps
+allow m86_gpsd m86_gps_data_file:dir create_dir_perms;
+allow m86_gpsd m86_gps_data_file:file create_file_perms;
+allow m86_gpsd m86_gps_data_file:fifo_file create_file_perms;
