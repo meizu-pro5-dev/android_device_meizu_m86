@@ -1,0 +1,25 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Native Android 17 Shannon 333 baseband boot & crash-recovery daemon.
+//
+
+cc_binary {
+    name: "m86-cpboot",
+    vendor: true,
+    compile_multilib: "64",
+    init_rc: ["m86-cpboot.rc"],
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    srcs: [
+        "m86-cpboot.cpp",
+    ],
+    shared_libs: [
+        "libbase",
+        "liblog",
+    ],
+}

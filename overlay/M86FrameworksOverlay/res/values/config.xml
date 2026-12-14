@@ -134,6 +134,17 @@
     <integer name="config_multiuserMaximumUsers">4</integer>
     <bool name="config_enableMultiUserUI">true</bool>
 
+    <!-- Telephony (Shannon 333 dual-SIM GSM/WCDMA/LTE; VoLTE/IMS deferred to M3) -->
+    <bool name="config_voice_capable">true</bool>
+    <bool name="config_sms_capable">true</bool>
+    <bool name="config_hotswapCapable">true</bool>
+    <bool name="config_use_sim_language_file">true</bool>
+    <bool name="config_switch_phone_on_voice_reg_state_change">false</bool>
+    <bool name="config_device_volte_available">false</bool>
+    <bool name="config_carrier_volte_available">false</bool>
+    <bool name="config_device_vt_available">false</bool>
+    <bool name="config_device_wfc_ims_available">false</bool>
+
     <!-- SQLite sync mode -->
     <string name="db_default_sync_mode" translatable="false">NORMAL</string>
 

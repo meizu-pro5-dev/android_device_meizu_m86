@@ -3,7 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-# Vendor identity helper, TEE daemon & AIDL HAL binaries
+# Vendor identity helper, TEE/modem daemons & AIDL HAL binaries
+/vendor/bin/m86-cpboot                                         u:object_r:m86_cpboot_exec:s0
 /vendor/bin/m86-identity                                       u:object_r:m86_identity_exec:s0
 /vendor/bin/mcDriverDaemon                                     u:object_r:tee_exec:s0
 /vendor/bin/thermal_symlinks                                   u:object_r:init-thermal-symlinks-sh_exec:s0
@@ -11,6 +12,7 @@
 /vendor/bin/hw/android\.hardware\.light-service\.m86           u:object_r:hal_light_default_exec:s0
 /vendor/bin/hw/android\.hardware\.nfc-service\.nxp             u:object_r:hal_nfc_default_exec:s0
 /vendor/bin/hw/android\.hardware\.power-service\.pixel-libperfmgr     u:object_r:hal_power_default_exec:s0
+/vendor/bin/hw/android\.hardware\.radio-service\.m86           u:object_r:hal_radio_default_exec:s0
 /vendor/bin/hw/android\.hardware\.thermal-service\.pixel       u:object_r:hal_thermal_default_exec:s0
 /vendor/bin/hw/android\.hardware\.usb-service\.m86             u:object_r:hal_usb_default_exec:s0
 /vendor/bin/hw/android\.hardware\.vibrator-service\.m86        u:object_r:hal_vibrator_default_exec:s0
@@ -49,18 +51,31 @@
 /dev/mobicore-user                                             u:object_r:tee_device:s0
 /dev/rfkill                                                    u:object_r:m86_rfkill_device:s0
 /dev/s5p-smem                                                  u:object_r:m86_fp_secbuf_device:s0
+/dev/spi_boot_link                                             u:object_r:m86_modem_boot_device:s0
 /dev/thermal(/.*)?                                             u:object_r:thermal_link_device:s0
+/dev/umts_boot0                                                u:object_r:radio_device:s0
+/dev/umts_dm0                                                  u:object_r:radio_device:s0
+/dev/umts_ipc[0-9]+                                            u:object_r:radio_device:s0
+/dev/umts_loopback                                             u:object_r:radio_device:s0
+/dev/umts_rfs0                                                 u:object_r:radio_device:s0
+/dev/umts_router                                               u:object_r:radio_device:s0
+/dev/mbin0                                                     u:object_r:radio_device:s0
 /dev/v4l-subdev[0-9]+                                          u:object_r:m86_v4l_subdev_device:s0
 
-# Vendor persistent data (/data/vendor/gatekeeper is already labeled in AOSP vendor_file_contexts)
+# Vendor persistent data (/data/vendor/gatekeeper is already labeled in AOSP vendor_file_contexts;
+# /efs(/.*)? is already labeled efs_file in plat_file_contexts; /mnv carries on-disk Flyme 8 efs_file)
 /data/vendor/mobicore(/.*)?                                    u:object_r:mobicore_data_file:s0
 /data/vendor/nfc(/.*)?                                         u:object_r:nfc_vendor_data_file:s0
+/data/vendor/radio(/.*)?                                       u:object_r:m86_radio_data_file:s0
+/mnv(/.*)?                                                     u:object_r:efs_file:s0
 
 # ZRAM swap block device
 /dev/block/zram0                                               u:object_r:swap_block_device:s0
 
 # UFS GPT partitions (soc@0/15570000.ufs)
 /dev/block/platform/soc@0/15570000\.ufs/by-name/private        u:object_r:m86_private_block_device:s0
+/dev/block/platform/soc@0/15570000\.ufs/by-name/efs            u:object_r:m86_efs_block_device:s0
+/dev/block/platform/soc@0/15570000\.ufs/by-name/mnv            u:object_r:m86_mnv_block_device:s0
 /dev/block/platform/soc@0/15570000\.ufs/by-name/bootimg        u:object_r:boot_block_device:s0
 /dev/block/platform/soc@0/15570000\.ufs/by-name/recovery       u:object_r:recovery_block_device:s0
 /dev/block/platform/soc@0/15570000\.ufs/by-name/misc           u:object_r:misc_block_device:s0

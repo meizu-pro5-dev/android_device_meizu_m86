@@ -3,7 +3,10 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
+type m86_efs_block_device, dev_type;
 type m86_fp_secbuf_device, dev_type;
+type m86_mnv_block_device, dev_type;
+type m86_modem_boot_device, dev_type;
 type m86_private_block_device, dev_type;
 type m86_rfkill_device, dev_type;
 type m86_v4l_subdev_device, dev_type;

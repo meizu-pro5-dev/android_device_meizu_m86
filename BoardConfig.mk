@@ -49,10 +49,12 @@ TARGET_PREBUILT_KERNEL := $(DEVICE_PATH)/prebuilt/Image
 BOARD_KERNEL_IMAGE_NAME := Image
 BOARD_VENDOR_KERNEL_MODULES := $(wildcard $(DEVICE_PATH)/prebuilt/modules/*.ko)
 # Explicit topological load list for K18 modular TEE (mcDrvModule), audio/BT,
-# Wi-Fi, Phase 3A s5p-mfc v9 video codec, and Phase 3B camera stack (matches
-# init.m86.rc vendor_modprobe; imx230 MUST precede ov5670 so gpv6-2 XBOOTLDO
-# powers on before ov5670 probes).
-# Excludes modem_*, wireguard, snd-seq*, and dns_resolver until their phases.
+# Wi-Fi, Phase 3A s5p-mfc v9 video codec, Phase 3B camera stack (imx230 MUST
+# precede ov5670 so gpv6-2 XBOOTLDO powers on before ov5670 probes), and
+# Shannon 333 baseband stack (exynos-mipi-lli-mphy -> mipi-lli ->
+# modem_spi_boot -> modem_if; matches init.m86.rc & init.m86.modem.rc
+# vendor_modprobe).
+# Excludes wireguard, snd-seq*, and dns_resolver.
 BOARD_VENDOR_KERNEL_MODULES_LOAD := \
     mcDrvModule.ko \
     m86-fp-secbuf.ko \
@@ -95,7 +97,11 @@ BOARD_VENDOR_KERNEL_MODULES_LOAD := \
     brcmfmac.ko \
     brcmfmac-wcc.ko \
     brcmfmac-cyw.ko \
-    brcmfmac-bca.ko
+    brcmfmac-bca.ko \
+    exynos-mipi-lli-mphy.ko \
+    mipi-lli.ko \
+    modem_spi_boot.ko \
+    modem_if.ko
 
 # S-Boot v0 boot.img contract (verified against live /dev/sda26 backup-sda26-bootimg.img:
 # kernel_addr=0x40080000, ramdisk_addr=0x42000000, tags_addr=0x40000100, page_size=4096).
@@ -153,6 +159,11 @@ BOARD_USERDATAIMAGE_FILE_SYSTEM_TYPE := ext4
 TARGET_USERIMAGES_USE_EXT4 := true
 TARGET_USERIMAGES_USE_F2FS := true
 BOARD_HAS_LARGE_FILESYSTEM := true
+
+# Mountpoints created in read-only EROFS rootfs (/) for Shannon 333 NV partitions
+#   sda22 efs -> /efs (rw, NV runtime data)
+#   sda30 mnv -> /mnv (ro,noload, factory NV backup)
+BOARD_ROOT_EXTRA_FOLDERS += efs mnv
 
 # Recovery (separate physical sda27 partition)
 TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/configs/fstab.m86

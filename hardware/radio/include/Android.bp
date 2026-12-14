@@ -1,0 +1,10 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+cc_library_headers {
+    name: "m86_radio_headers",
+    vendor: true,
+    export_include_dirs: ["."],
+}

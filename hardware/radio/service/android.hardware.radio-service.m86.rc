@@ -1,0 +1,5 @@
+service vendor.radio-m86 /vendor/bin/hw/android.hardware.radio-service.m86
+    class hal
+    user radio
+    group radio cache inet misc audio log readproc wakelock
+    capabilities BLOCK_SUSPEND NET_ADMIN NET_RAW

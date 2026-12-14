@@ -3,5 +3,8 @@
 # SPDX-License-Identifier: Apache-2.0
 #
 
-# Allow M86 Audio AIDL HAL to read/persist Hi-Fi 2.0 preferences
+# Allow M86 Audio AIDL HAL to read/persist Hi-Fi 2.0 preferences & WB-AMR state
 set_prop(hal_audio_default, vendor_m86_audio_prop)
+
+# Connect to libsitril.so abstract Unix stream socket "\0RIL-CLIENT" via libsitril-client.so
+allow hal_audio_default hal_radio_default:unix_stream_socket connectto;

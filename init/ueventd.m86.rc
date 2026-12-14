@@ -21,6 +21,17 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 # NFC (NXP PN547/PN65T raw NCI char device -> android.hardware.nfc-service.nxp)
 /dev/pn544                                                    0660   nfc        nfc
 
+# Shannon 333 baseband (modem_spi_boot + modem_if -> m86-cpboot & AIDL IRadio HAL)
+/dev/spi_boot_link                                            0660   radio      radio
+/dev/umts_boot0                                               0660   radio      radio
+/dev/umts_ipc0                                                0660   radio      radio
+/dev/umts_ipc1                                                0660   radio      radio
+/dev/umts_rfs0                                                0660   radio      radio
+/dev/umts_dm0                                                 0660   radio      radio
+/dev/umts_router                                              0660   radio      radio
+/dev/umts_loopback                                            0660   radio      radio
+/dev/mbin0                                                    0660   radio      radio
+
 # Trustonic MobiCore TEE & dedicated 8 MiB DMA-pool fingerprint secure buffer shim
 /dev/mobicore                                                 0600   system     system
 /dev/mobicore-user                                            0660   system     system

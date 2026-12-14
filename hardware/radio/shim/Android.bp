@@ -1,0 +1,23 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Compatibility shim providing the 15 missing symbols for Flyme 8 libsitril.so.
+//
+
+cc_library_shared {
+    name: "libsitril_compat_shim",
+    vendor: true,
+    compile_multilib: "64",
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    srcs: [
+        "sitril_compat_shim.cpp",
+    ],
+    shared_libs: [
+        "liblog",
+    ],
+}

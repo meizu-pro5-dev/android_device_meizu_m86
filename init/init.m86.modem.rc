@@ -1,0 +1,50 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Shannon 333 (SS333) baseband module loading, /efs NV permissions, and
+# crash-recovery handoff for Meizu PRO 5 (m86 / Exynos 7420).
+#
+# Note: The m86-cpboot service (/vendor/bin/m86-cpboot) and the pure-AIDL
+# IRadio service (/vendor/bin/hw/android.hardware.radio-service.m86) ship
+# their own Soong init_rc fragments under /vendor/etc/init/.
+#
+
+on post-fs
+    # Ensure /efs (mounted rw by fstab.m86 --early) and NV files carry
+    # radio:system ownership and valid SELinux labels before HAL/main start.
+    chown radio system /efs
+    chmod 0771 /efs
+    mkdir /efs/nv_data 0771 radio system
+    chown radio system /efs/nv_data
+    chmod 0771 /efs/nv_data
+    chown radio radio /efs/nv_data/nv_normal.bin
+    chmod 0660 /efs/nv_data/nv_normal.bin
+    chown radio radio /efs/nv_data/nv_protected.bin
+    chmod 0660 /efs/nv_data/nv_protected.bin
+    chown radio radio /efs/nv_data/nv_data.bin
+    chmod 0660 /efs/nv_data/nv_data.bin
+    restorecon_recursive /efs
+
+on post-fs-data
+    # Persistent vendor radio working directory (FBE-ready)
+    mkdir /data/vendor/radio 0770 radio radio encryption=Attempt
+
+on early-boot
+    # Load Shannon 333 baseband kernel modules in topological dependency order
+    # (exynos-mipi-lli-mphy -> mipi-lli -> modem_spi_boot -> modem_if) before
+    # on boot starts class hal (AIDL IRadio HAL) and class main (m86-cpboot).
+    # ueventd is already running and applies /vendor/etc/ueventd.rc rules and
+    # file_contexts to /dev/spi_boot_link and /dev/umts_*.
+    exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules exynos-mipi-lli-mphy mipi-lli modem_spi_boot modem_if
+
+    # Modem multipdp waketime sysfs control
+    chown radio radio /sys/devices/virtual/misc/multipdp/waketime
+    chmod 0660 /sys/devices/virtual/misc/multipdp/waketime
+
+# CP crash recovery handoff from m86-cpboot: clear WB-AMR state and restart
+# the AIDL IRadio HAL once m86-cpboot finishes resetting and reloading the CP.
+on property:vendor.m86.modem.reset_needed=1
+    setprop vendor.audio.voice_call_wb 0
+    setprop vendor.m86.modem.reset_needed 0
+    restart vendor.radio-m86

@@ -2,6 +2,8 @@
 # Physical GPT partitions on UFS (/sys/devices/platform/soc@0/15570000.ufs -> sda).
 # NO dynamic partitions / NO super.
 #
+#   sda22 efs      -> /efs      (ext4, rw, Shannon 333 NV data; NEVER formattable/errors=panic)
+#   sda30 mnv      -> /mnv      (ext4, ro,noload, factory NV backup)
 #   sda41 system   -> /system   (EROFS lz4hc,9, first_stage_mount)
 #   sda42 custom   -> /vendor   (EROFS lz4hc,9, first_stage_mount)
 #   sda43 cache    -> /metadata (ext4, first_stage_mount, formattable)
@@ -12,7 +14,8 @@
 /dev/block/platform/soc@0/15570000.ufs/by-name/custom                               /vendor      erofs   ro                                                         wait,first_stage_mount
 /dev/block/platform/soc@0/15570000.ufs/by-name/cache                                /metadata    ext4    noatime,nosuid,nodev,discard,errors=panic                  wait,check,formattable,first_stage_mount
 /dev/block/platform/soc@0/15570000.ufs/by-name/userdata                             /data        ext4    noatime,nosuid,nodev,noauto_da_alloc,discard,errors=panic  latemount,wait,check,quota,formattable,reservedsize=128M
-/dev/block/platform/soc@0/15570000.ufs/by-name/efs                                  /efs         ext4    ro,noatime,nosuid,nodev                                    wait,recoveryonly
+/dev/block/platform/soc@0/15570000.ufs/by-name/efs                                  /efs         ext4    rw,noatime,nosuid,nodev,noauto_da_alloc                    wait,check,nofail
+/dev/block/platform/soc@0/15570000.ufs/by-name/mnv                                  /mnv         ext4    ro,noatime,nosuid,nodev,noload                             wait,nofail
 /dev/block/platform/soc@0/15570000.ufs/by-name/misc                                 /misc        emmc    defaults                                                   defaults
 /dev/block/platform/soc@0/15570000.ufs/by-name/bootimg                              /boot        emmc    defaults                                                   defaults
 /dev/block/platform/soc@0/15570000.ufs/by-name/recovery                             /recovery    emmc    defaults                                                   defaults

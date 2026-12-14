@@ -17,8 +17,8 @@ on early-init
     # and Bluetooth (BCM43455 hci_uart/btbcm + SMP crypto) before ueventd coldboot,
     # audioserver, and android.hardware.bluetooth-service. /vendor is already mounted
     # via first_stage_mount and firmware_class.path=/vendor/firmware is on cmdline.
-    # s5p-mfc, modem_*, camera V4L2/sensor, wireguard, snd-seq*, dns_resolver are
-    # intentionally NOT auto-loaded here.
+    # Wi-Fi (brcmfmac) loads in on boot; Shannon 333 modem modules load in
+    # init.m86.modem.rc; wireguard, snd-seq*, and dns_resolver are not auto-loaded.
     exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules arizona arizona-ldo1 arizona-micsupp arizona-i2c snd-soc-arizona snd-soc-wm8998 snd-soc-es705 snd-soc-tfa989x snd-soc-es9018k2m snd-soc-m86-wm8998 ecc ecdh_generic cmac bluetooth btbcm hci_uart rfcomm bnep hidp
 
     # Load Trustonic MobiCore TEE (t-base 302A, GIC SPI 214), dedicated 8 MiB

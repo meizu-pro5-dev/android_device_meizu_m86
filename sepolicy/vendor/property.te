@@ -27,3 +27,6 @@ vendor_internal_prop(vendor_m86_sensors_prop)
 
 # Wi-Fi firmware/driver version strings published by the Wi-Fi HAL
 vendor_internal_prop(vendor_m86_wifi_version_prop)
+
+# Shannon 333 baseband daemon state & crash-recovery handoff properties (vendor.m86.modem.*)
+vendor_internal_prop(vendor_m86_modem_prop)

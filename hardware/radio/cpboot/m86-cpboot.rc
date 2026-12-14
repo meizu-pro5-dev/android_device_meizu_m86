@@ -1,0 +1,4 @@
+service vendor.m86-cpboot /vendor/bin/m86-cpboot
+    class main
+    user radio
+    group radio system

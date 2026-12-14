@@ -10,8 +10,12 @@ ro.vendor.serialno               u:object_r:vendor_m86_serial_prop:s0 exact stri
 vendor.mesa.                     u:object_r:vendor_m86_graphics_prop:s0
 vendor.minigbm.                  u:object_r:vendor_m86_graphics_prop:s0
 
-# Persisted Hi-Fi 2.0 DAC preferences
+# Persisted Hi-Fi 2.0 DAC preferences & voice call WB-AMR state
 persist.vendor.audio.hifi.       u:object_r:vendor_m86_audio_prop:s0
+vendor.audio.voice_call_wb       u:object_r:vendor_m86_audio_prop:s0 exact string
+
+# Shannon 333 baseband boot/recovery daemon state
+vendor.m86.modem.                u:object_r:vendor_m86_modem_prop:s0
 
 # Pixel Power HAL (libperfmgr)
 vendor.powerhal.                 u:object_r:vendor_powerhal_prop:s0

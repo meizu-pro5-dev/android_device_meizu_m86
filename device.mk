@@ -69,6 +69,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/init/init.m86.power.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.power.rc \
     $(LOCAL_PATH)/init/init.m86.usb.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/hw/init.m86.usb.rc \
     $(LOCAL_PATH)/init/init.m86.tee.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.m86.tee.rc \
+    $(LOCAL_PATH)/init/init.m86.modem.rc:$(TARGET_COPY_OUT_VENDOR)/etc/init/init.m86.modem.rc \
     $(LOCAL_PATH)/init/ueventd.m86.rc:$(TARGET_COPY_OUT_VENDOR)/etc/ueventd.rc
 
 # Unified native vendor identity tool (reads private slots 0/1/2 for serial, Wi-Fi MAC, BT BDADDR)
@@ -239,6 +240,14 @@ PRODUCT_PACKAGES += \
     android.hardware.nfc-service.nxp \
     com.android.nfc_extras
 
+# Cellular Baseband & Pure-AIDL V5 IRadio HAL (Shannon 333 via m86-cpboot +
+# Flyme 8 libsitril.so + libsitril_compat_shim + android.hardware.radio-service.m86).
+# LineageOS already provides /product/etc/apns-conf.xml (6,900 APNs).
+PRODUCT_PACKAGES += \
+    m86-cpboot \
+    libsitril_compat_shim \
+    android.hardware.radio-service.m86
+
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/nfc/libnfc-nci.conf:$(TARGET_COPY_OUT_VENDOR)/etc/libnfc-nci.conf \
     $(LOCAL_PATH)/configs/nfc/libnfc-nxp.conf:$(TARGET_COPY_OUT_VENDOR)/etc/libnfc-nxp.conf
@@ -258,6 +267,7 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.wifi.direct.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.wifi.direct.xml \
     frameworks/native/data/etc/android.hardware.bluetooth.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth.xml \
     frameworks/native/data/etc/android.hardware.bluetooth_le.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth_le.xml \
+    frameworks/native/data/etc/android.hardware.telephony.gsm.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.gsm.xml \
     frameworks/native/data/etc/android.hardware.nfc.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.nfc.xml \
     frameworks/native/data/etc/android.hardware.nfc.hce.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.nfc.hce.xml \
     frameworks/native/data/etc/android.hardware.nfc.hcef.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.nfc.hcef.xml \

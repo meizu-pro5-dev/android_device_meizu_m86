@@ -1,0 +1,25 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# m86_cpboot: native C++ Shannon 333 baseband boot and crash-recovery daemon
+# (/vendor/bin/m86-cpboot, running unprivileged as radio:radio/system).
+#
+
+type m86_cpboot, domain;
+type m86_cpboot_exec, exec_type, vendor_file_type, file_type;
+
+init_daemon_domain(m86_cpboot)
+
+# Read modem firmware (/vendor/firmware/modem.bin)
+r_dir_file(m86_cpboot, vendor_firmware_file)
+
+# Read NV calibration data (/efs/nv_data/{nv_normal.bin,nv_protected.bin}, /mnv fallback)
+r_dir_file(m86_cpboot, efs_file)
+
+# Shannon 333 SPI bootloader link (/dev/spi_boot_link) & MIPI-LLI boot control (/dev/umts_boot0)
+allow m86_cpboot m86_modem_boot_device:chr_file rw_file_perms;
+allow m86_cpboot radio_device:chr_file rw_file_perms;
+
+# Publish modem state and trigger AIDL IRadio restart on CP crash recovery
+set_prop(m86_cpboot, vendor_m86_modem_prop)

@@ -1,0 +1,30 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# Pure-AIDL IRadio HAL (/vendor/bin/hw/android.hardware.radio-service.m86)
+# wrapping Flyme 8 libsitril.so + libsitril_compat_shim.so for Shannon 333.
+#
+# Base AOSP hal_telephony_server policy (inherited by hal_radio_default) already
+# grants hal_radio_service, efs_file, radio_device, radio_prop/radio_control_prop/
+# telephony_status_prop, CAP_NET_ADMIN/CAP_NET_RAW/CAP_BLOCK_SUSPEND, netlink,
+# and wakelocks. Only PRO 5-specific least-privilege deltas belong here.
+#
+
+# Persistent vendor radio working state (/data/vendor/radio)
+allow hal_radio_default m86_radio_data_file:dir create_dir_perms;
+allow hal_radio_default m86_radio_data_file:file create_file_perms;
+
+# libsitril.so NetIfController configures /proc/sys/net/ipv6/conf/rmnet*
+allow hal_radio_default proc_net:file rw_file_perms;
+
+# Shannon 333 modem multipdp sysfs control (waketime)
+allow hal_radio_default sysfs_m86_modem:dir r_dir_perms;
+allow hal_radio_default sysfs_m86_modem:file rw_file_perms;
+
+# Abstract Unix stream socket "\0RIL-CLIENT" server for libsitril-audio / hal_audio_default
+allow hal_radio_default self:unix_stream_socket create_stream_socket_perms;
+
+# Read m86-cpboot state and publish WB-AMR voice call status to hal_audio_default
+get_prop(hal_radio_default, vendor_m86_modem_prop)
+set_prop(hal_radio_default, vendor_m86_audio_prop)
