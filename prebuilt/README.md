@@ -14,22 +14,21 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 - **Kernel release:** `6.6.144-m86-a17+`
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `32,784` B (`32.0 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / commit:** `android17-m86` @ `42ec92fd6` (Phase 4-Power-A/B/C + Panfrost S2R fix: MIF 276 MHz floor + ARMv8 PMU `exynos7420-memlat` + true Exynos 7420 `SYS_SLEEP` S2R default `deep` + 38/38 Flyme 8 S2MPS15 `OPMODE_STANDBY` + `s2mps11_pmic_shutdown()` warm-reboot handoff + `CONFIG_SHADOW_CALL_STACK=y` + Panfrost `SYSTEM_SLEEP_PM_OPS` & `WQ_FREEZABLE`):
-  - Phase 4-Power-A (`36cdd29dc..fb9481458`): lockdep fixes, decoupled exynos interconnect workqueue, MIF 276 MHz floor, ARMv8 PMU `exynos7420-memlat` bus-mif PM QoS voter.
-  - Phase 4-Power-B (`80d9b7bc4..240c4d520`): core `exynos7-pm` `SYS_SLEEP` (`deep` default, `sleep_watchdog=N`), PCIe BCM43455 Wi-Fi S2R, UFS `spm_lvl=5`/skip-H8/W-LUN POR suppression, DECON7/MIPI/DWC3/USBDRD/modem_v1 S2R restore, 38/38 Flyme 8 S2MPS15 `OPMODE_STANDBY` rail gating, `s2mps11_pmic_shutdown()` TWRP warm-reboot handoff.
-  - Phase 4-Power-C (`m86-android17.fragment`): `CONFIG_SHADOW_CALL_STACK=y` (`x18` verified clean across EL3 PSCI, Trustonic `t-base` `m86_tee_probe`, and real `SYS_SLEEP` cycles).
-  - Panfrost S2R fix (`42ec92fd6`, `#46`): restore `SYSTEM_SLEEP_PM_OPS(pm_runtime_force_suspend, pm_runtime_force_resume)` on `panfrost_pm_ops` (working around Linux 6.6 `EXPORT_GPL_RUNTIME_DEV_PM_OPS` missing system sleep hooks), guard `reset.pending` in `panfrost_device_suspend()`, and mark `panfrost-reset` `WQ_FREEZABLE` (verified 15/15 adversarial GPU + immediate `SYS_SLEEP` cycles with 0 SError/panics).
-- **Image & TWRP headroom:** `Image` `16,969,736` B (`16.18 MiB`); BOOT headroom `8,191,992` B (`7.81 MiB`); actual built TWRP 12.1 `recovery.img` `29,331,456` B (`27.97 MiB`) → `4,222,976` B (`4.03 MiB`) before `32 MiB`.
+- **Kernel branch / commits:** `android17-m86` @ `990545745` (`5265dc304..990545745`):
+  - Phase 4-Power-A/B/C + Panfrost S2R + drv260x S2R (`5265dc304`): MIF 276 MHz floor, ARMv8 PMU `exynos7420-memlat`, Exynos 7420 `SYS_SLEEP` (`deep` default), 38/38 Flyme 8 S2MPS15 `OPMODE_STANDBY`, `CONFIG_SHADOW_CALL_STACK=y`, Panfrost & drv260x S2R fixes.
+  - Shannon 333 Baseband M0 (`b88624134`, `modem_v1` + `mipi-lli`, 12 files, `=m`): `vnet_xmit` `netdev_tx_t` kCFI fix, UAF/double-free/OOB fixes, `NUM_EXYNOS_MULTI_FRAME_IDS=(1<<8)`, `modem_suspend` LLI mount gating before `gpio_pda_active=0`, dual-edge wake IRQs without `IRQF_NO_SUSPEND`, SPI boot fixes, `IRQF_NO_AUTOEN` + `exynos_lli_reset()`.
+  - Cellular Voice & BT-SCO Audio M2 (`990545745`, `arizona`, `es705`, `m86_wm8998`, `exynos7420-m86.dts`, `=m`): WM8998 `SR1/SR2/SR3` + `ISRC1/ISRC2`, 16 Flyme 8 `bno:65152` ES705 VoIP/Voice routes (`6..21`) + `es705-voice` DAI, hostless `hw:0,2` (`Voice Call`) & `hw:0,3` (`WM8998 BT-SCO`) with `m86_dummy_pcm_hw` and in-call-only S2R keep-alive, BCM43455 `brcm,bt-pcm-int-params = [00 01 00 00 00]`.
+- **Image & TWRP headroom:** `Image` `16,969,736` B (`16.18 MiB`); BOOT headroom `8,191,992` B (`7.81 MiB`); conservative TWRP 32 MiB headroom `3.47 MiB`.
 - **Vermagic (all 58 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `16,969,736` | `c6d2813d1a5218f2f2da6a92adc5adef5bece5979e3554a14207a0f7ba3b9a48` |
-| `exynos7420-m86.dtb` | `83,199` | `404740bfa97086a0570ed036bed00390d2c05ceb8deffec7c90e2b4fdbcb0a1c` |
+| `Image` | `16,969,736` | `b5cc6c041e2a8ce82400065c2b8b82b3af422aca6579d4c4024b7e8c0486c200` |
+| `exynos7420-m86.dtb` | `83,242` | `ef8291ee4638fd8d24b7552502c37f67a20f81cab3bd5628df7a4870d05a135d` |
 
-- **Modules (`modules/*.ko`):** `58` active modules from `out-kernel/modules.order` (`6,290,088` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `53231b5555fae1c646c4693e5cf044506b112456f117e9979e58fdafd963d209`
+- **Modules (`modules/*.ko`):** `58` active modules from `out-kernel/modules.order` (`6,307,800` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `032672cdb7948b55522f10dc0753e652da3a93a151291fbc9be5c45f172eb694`
 
 ### Staged Module Checksums (sorted)
 
@@ -66,9 +65,9 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `m86-fp-secbuf.ko` | `16,024` | `07f788c4d8c3acb13d00179e35ff0fa994b04358c3542db111c589ce11cbc207` |
 | `mc.ko` | `65,576` | `9b7fc7ca1a743f1660b0730b6599158a6e601497d2004d59ff07b607515e4753` |
 | `mcDrvModule.ko` | `73,504` | `52a9d90d54a7cbe515050591f5b749bb7051b37fb913fbe975bf6230469f832b` |
-| `mipi-lli.ko` | `54,176` | `6507a8125497a6fb11b570e87ff0486d22b623b3718937c9f05a2c2bb91de9ff` |
-| `modem_if.ko` | `183,344` | `0eefc438da83cceea7fd2276ca35be01fe00f41c1bd9701117c1bfedb91bea36` |
-| `modem_spi_boot.ko` | `14,904` | `6eedf2647a9f2f27fd9c2ff2820c60b9caceb4b9ed1a46fafc5ea53e814ae360` |
+| `mipi-lli.ko` | `55,208` | `f892269915bf593977388b758fbaa45634946ce4600af9d570c419e14cb2e9f2` |
+| `modem_if.ko` | `184,912` | `bba047684ea846284b087c038e5203984ffe12b3ed027efd556f873bf838a8e3` |
+| `modem_spi_boot.ko` | `14,816` | `47a3505fb9197cdcf6d5b9a5858b6c7d9f7a5f657c5dafaaae200b8e069e37f9` |
 | `ov5670.ko` | `32,008` | `a8f9dd76469f6f62bdab0996cde98a7e861b27fa424d15dad160a0ec94b28702` |
 | `poly1305-neon.ko` | `14,224` | `8d0c72f8724a0b7f30f4b5a60be6086d371e742d641092473907cdb75f17a4cc` |
 | `rfcomm.ko` | `71,320` | `b11c210dc339a57fb80190daa4943a985a75858f473517252fae0f6d2dc166c0` |
@@ -76,10 +75,10 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `snd-seq-midi-event.ko` | `12,464` | `077b6f6a4371e224226eb7bd69b88039e08b5407ffb49d330280cd1e33f5a3bb` |
 | `snd-seq-midi.ko` | `15,400` | `c19abda222cd2e8dd798c9386eb4c222adabde029d3cbeeb5a68021dac60b7b3` |
 | `snd-seq.ko` | `108,432` | `26d181c2a70c84695c28b5bb195cc082e204e904db91028e826e374902df9f66` |
-| `snd-soc-arizona.ko` | `90,280` | `9904d05232a5cf0a10ca7d1eaae760d673c91d27a863891cc3c079b3bc5b416e` |
-| `snd-soc-es705.ko` | `26,176` | `0998a62f3838191c6493b9405759a259a4aa93a78d4a5e75ebb3f50ae612f198` |
+| `snd-soc-arizona.ko` | `90,592` | `80c3697bd9a6da833e54f8681907318a718418bc885dff6201c0d66b51cabfab` |
+| `snd-soc-es705.ko` | `32,488` | `de843df2705ad5fd8396d78535a4979cee2ddafba111d0fa7ee4fcc9253c103b` |
 | `snd-soc-es9018k2m.ko` | `31,496` | `4484541bce5268e9cc6175ad7288672d9d27db8cb506d951e7d7afe34028ed73` |
-| `snd-soc-m86-wm8998.ko` | `25,296` | `2ff5d0b6aecbb80a594d62fa504129b7bd7c98ac6f6adaaa2f8ef234330bbaba` |
+| `snd-soc-m86-wm8998.ko` | `33,872` | `6b3f44110da6636439fac8523495c381b426524f3f5682c31fdad7381bc8bc64` |
 | `snd-soc-tfa989x.ko` | `18,832` | `becc695cff14c74a0c16c35ed96354721ac7483d78e4281ccd28103ee336157b` |
 | `snd-soc-wm8998.ko` | `1,582,072` | `b725e19fd48dea20042ba5cc8c16e645b052cd7718afd1c27b86a3c9f79464c2` |
 | `udp_tunnel.ko` | `26,560` | `e52fa2d6df2cf1e57ebd0bc2768a40ed18f1dd814018639261258f0a65f6a84e` |
