@@ -11,24 +11,27 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 ## Currently Staged Build
 
-- **Kernel release:** `6.6.144-m86-a17+`
+- **Kernel release:** `6.6.144-m86-a17+` (`#50`)
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
-- **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `32,784` B (`32.0 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / commits:** `android17-m86` @ `990545745` (`5265dc304..990545745`):
+- **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `33,280` B (`32.5 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
+- **Kernel branch / commits:** `android17-m86` @ `5db131ae0` (`5265dc304..5db131ae0`):
   - Phase 4-Power-A/B/C + Panfrost S2R + drv260x S2R (`5265dc304`): MIF 276 MHz floor, ARMv8 PMU `exynos7420-memlat`, Exynos 7420 `SYS_SLEEP` (`deep` default), 38/38 Flyme 8 S2MPS15 `OPMODE_STANDBY`, `CONFIG_SHADOW_CALL_STACK=y`, Panfrost & drv260x S2R fixes.
   - Shannon 333 Baseband M0 (`b88624134`, `modem_v1` + `mipi-lli`, 12 files, `=m`): `vnet_xmit` `netdev_tx_t` kCFI fix, UAF/double-free/OOB fixes, `NUM_EXYNOS_MULTI_FRAME_IDS=(1<<8)`, `modem_suspend` LLI mount gating before `gpio_pda_active=0`, dual-edge wake IRQs without `IRQF_NO_SUSPEND`, SPI boot fixes, `IRQF_NO_AUTOEN` + `exynos_lli_reset()`.
   - Cellular Voice & BT-SCO Audio M2 (`990545745`, `arizona`, `es705`, `m86_wm8998`, `exynos7420-m86.dts`, `=m`): WM8998 `SR1/SR2/SR3` + `ISRC1/ISRC2`, 16 Flyme 8 `bno:65152` ES705 VoIP/Voice routes (`6..21`) + `es705-voice` DAI, hostless `hw:0,2` (`Voice Call`) & `hw:0,3` (`WM8998 BT-SCO`) with `m86_dummy_pcm_hw` and in-call-only S2R keep-alive, BCM43455 `brcm,bt-pcm-int-params = [00 01 00 00 00]`.
-- **Image & TWRP headroom:** `Image` `16,969,736` B (`16.18 MiB`); BOOT headroom `8,191,992` B (`7.81 MiB`); conservative TWRP 32 MiB headroom `3.47 MiB`.
+  - User VA39 cap (`c944e1137`): cap user VA window to 39-bit for Android GKI / GSI compatibility.
+  - Exynos 7420 `mmc_2` microSD (`f528c5243`): CMU_FSYS0 `SCLK_MMC2` rate propagation, `dw_mmc-exynos` S2R clock reprogram + `HS400_DQS_EN` restore, CMD0 CTO guard, shared SIM/microSD CD polarity (`gpa1-3` `ACTIVE_HIGH`), and `gpv6-2` (`XBOOTLDO1`) sleep retention.
+  - Tethering conntrack helpers & TC parity (`5db131ae0`): `NF_CONNTRACK_{AMANDA,FTP,H323,IRC,NETBIOS_NS,PPTP,SANE,TFTP}`, `NF_CT_PROTO_{DCCP,SCTP,UDPLITE}`, TC `matchall`/`ematch`/`mirred`, `IFB`, and IPv4/IPv6 GRE/VTI/MIP6 so Android `netd` `tetherAddForward` succeeds cleanly.
+- **Image & TWRP headroom:** `Image` `17,049,608` B (`16.26 MiB`); BOOT headroom `8,112,120` B (`7.74 MiB`); conservative TWRP 32 MiB headroom `3.39 MiB`.
 - **Vermagic (all 58 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `16,969,736` | `b5cc6c041e2a8ce82400065c2b8b82b3af422aca6579d4c4024b7e8c0486c200` |
-| `exynos7420-m86.dtb` | `83,242` | `ef8291ee4638fd8d24b7552502c37f67a20f81cab3bd5628df7a4870d05a135d` |
+| `Image` | `17,049,608` | `72a52b7543ea4ae5aba4b289ed516013dc301757bff4072007483a2c10d2db2e` |
+| `exynos7420-m86.dtb` | `83,245` | `eedc5c239d267a57953f1c73c301a86213fcbbb3f5a8f83962a0d0b4f1a15238` |
 
 - **Modules (`modules/*.ko`):** `58` active modules from `out-kernel/modules.order` (`6,307,800` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `032672cdb7948b55522f10dc0753e652da3a93a151291fbc9be5c45f172eb694`
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `322f304ccf017a5380608e5787afef5f2f643dfab5881e2a670b3fe747e94595`
 
 ### Staged Module Checksums (sorted)
 
@@ -58,7 +61,7 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `hidp.ko` | `32,976` | `3e071403476aa02706cf361349c5f0cf1c9fd93c139bf55c0fce245167e23979` |
 | `imx-mipi-csis.ko` | `29,608` | `180fece7658114a25504fe8a40a6c75e3d23802a4f3c0e6764faba66b288b13a` |
 | `imx230.ko` | `39,000` | `2db7c2e28cd27010043702ff1226392da37bd81c9fd8ad3f00c7614f04fe6f72` |
-| `ip6_udp_tunnel.ko` | `7,776` | `5dce42c905361822aa964fb74fd10054d35566f6b629b9fbc33aadcef1582b18` |
+| `ip6_udp_tunnel.ko` | `7,776` | `cc28103003404578662cbbcce6e89d08de2a1425087a527bd20f201384755a5c` |
 | `libchacha20poly1305.ko` | `13,176` | `1cc85d61536da0be008c6e59f488c5e3814405da74177cbe5f4b146a39aa1bf0` |
 | `libcurve25519-generic.ko` | `34,400` | `4d55ac711072067284181876491ea5baebdc28286f2a39301aae46ee96c06f30` |
 | `libcurve25519.ko` | `4,832` | `6327c2c0f155af8142d2eb3b890eb2a3dbe2c5748df79bf1fc6ece16e2596ded` |
