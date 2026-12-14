@@ -24,6 +24,12 @@
   - primary input:
       * Built-In Mic / Built-In Back Mic -> hw:0,0 capture (ES705 PDM Board Mic)
       * Wired Headset Mic                -> hw:0,0 capture (WM8998 IN2B via ES705 DHWPT)
+      * BT SCO Headset Mic               -> hw:0,0 capture (WM8998 AIF2 -> ISRC1 -> AIF1)
+  - Cellular Voice & Standalone BT-SCO:
+      * Telephony Rx / Telephony Tx      -> device-to-device CS voice call patches
+        (Shannon 333 CP <-> ES705 Port B/D <-> WM8998 AIF1/AIF2/AIF3)
+      * BT SCO / BT SCO Headset / CarKit -> primary output (VoIP/media) & Telephony Rx
+        (WM8998 AIF1 <-> ISRC1 <-> AIF2 <-> BCM43455 BT PCM at 8 kHz NB / 16 kHz WB)
 -->
 <audioPolicyConfiguration version="7.0" xmlns:xi="http://www.w3.org/2001/XInclude">
     <globalConfiguration speaker_drc_enabled="false"/>
@@ -33,8 +39,10 @@
             <attachedDevices>
                 <item>Earpiece</item>
                 <item>Speaker</item>
+                <item>Telephony Tx</item>
                 <item>Built-In Mic</item>
                 <item>Built-In Back Mic</item>
+                <item>Telephony Rx</item>
             </attachedDevices>
             <defaultOutputDevice>Speaker</defaultOutputDevice>
 
@@ -153,17 +161,66 @@
                              samplingRates="48000"
                              channelMasks="AUDIO_CHANNEL_IN_STEREO"/>
                 </devicePort>
+                <devicePort tagName="Telephony Tx" type="AUDIO_DEVICE_OUT_TELEPHONY_TX" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="16000 8000 48000"
+                             channelMasks="AUDIO_CHANNEL_OUT_MONO AUDIO_CHANNEL_OUT_STEREO"/>
+                </devicePort>
+                <devicePort tagName="Telephony Rx" type="AUDIO_DEVICE_IN_TELEPHONY_RX" role="source">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="16000 8000 48000"
+                             channelMasks="AUDIO_CHANNEL_IN_MONO AUDIO_CHANNEL_IN_STEREO"/>
+                </devicePort>
+                <devicePort tagName="BT SCO" type="AUDIO_DEVICE_OUT_BLUETOOTH_SCO" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
+                             samplingRates="48000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="48000 16000 8000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_MONO"/>
+                </devicePort>
+                <devicePort tagName="BT SCO Headset" type="AUDIO_DEVICE_OUT_BLUETOOTH_SCO_HEADSET" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
+                             samplingRates="48000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="48000 16000 8000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_MONO"/>
+                </devicePort>
+                <devicePort tagName="BT SCO Car Kit" type="AUDIO_DEVICE_OUT_BLUETOOTH_SCO_CARKIT" role="sink">
+                    <profile name="" format="AUDIO_FORMAT_PCM_8_24_BIT"
+                             samplingRates="48000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO"/>
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="48000 16000 8000"
+                             channelMasks="AUDIO_CHANNEL_OUT_STEREO AUDIO_CHANNEL_OUT_MONO"/>
+                </devicePort>
+                <devicePort tagName="BT SCO Headset Mic" type="AUDIO_DEVICE_IN_BLUETOOTH_SCO_HEADSET" role="source">
+                    <profile name="" format="AUDIO_FORMAT_PCM_16_BIT"
+                             samplingRates="48000 16000 8000"
+                             channelMasks="AUDIO_CHANNEL_IN_STEREO AUDIO_CHANNEL_IN_MONO"/>
+                </devicePort>
             </devicePorts>
 
             <routes>
-                <route type="mix" sink="Earpiece" sources="primary output"/>
-                <route type="mix" sink="Speaker" sources="primary output"/>
+                <route type="mix" sink="Earpiece"
+                       sources="primary output,Telephony Rx"/>
+                <route type="mix" sink="Speaker"
+                       sources="primary output,Telephony Rx"/>
                 <route type="mix" sink="Wired Headset"
-                       sources="primary output,hifi_96k,hifi_192k,direct_pcm"/>
+                       sources="primary output,hifi_96k,hifi_192k,direct_pcm,Telephony Rx"/>
                 <route type="mix" sink="Wired Headphone"
-                       sources="primary output,hifi_96k,hifi_192k,direct_pcm"/>
+                       sources="primary output,hifi_96k,hifi_192k,direct_pcm,Telephony Rx"/>
+                <route type="mix" sink="BT SCO"
+                       sources="primary output,Telephony Rx"/>
+                <route type="mix" sink="BT SCO Headset"
+                       sources="primary output,Telephony Rx"/>
+                <route type="mix" sink="BT SCO Car Kit"
+                       sources="primary output,Telephony Rx"/>
+                <route type="mix" sink="Telephony Tx"
+                       sources="Built-In Mic,Built-In Back Mic,Wired Headset Mic,BT SCO Headset Mic"/>
                 <route type="mix" sink="primary input"
-                       sources="Built-In Mic,Built-In Back Mic,Wired Headset Mic"/>
+                       sources="Built-In Mic,Built-In Back Mic,Wired Headset Mic,BT SCO Headset Mic"/>
             </routes>
         </module>
 

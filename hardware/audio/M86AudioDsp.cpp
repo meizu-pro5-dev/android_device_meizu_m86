@@ -309,9 +309,10 @@ std::array<StreamArbitrationDecision, kOutputStreamRoleCount> arbitrateOutputStr
         if (route == OutputRoute::HEADPHONE_HIFI) {
             pcm1Winner = static_cast<int>(i);
         } else {
-            const bool isSpeakerOrEarpiece =
-                    (route == OutputRoute::SPEAKER || route == OutputRoute::EARPIECE);
-            if (isSpeakerOrEarpiece) {
+            const bool isNonHeadphonePrimary =
+                    (route == OutputRoute::SPEAKER || route == OutputRoute::EARPIECE ||
+                     route == OutputRoute::BT_SCO);
+            if (isNonHeadphonePrimary) {
                 pcm0Winner = static_cast<int>(i);
                 pcm0HasNonHeadphone = true;
             } else if (!pcm0HasNonHeadphone) {

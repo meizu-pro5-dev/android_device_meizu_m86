@@ -24,10 +24,12 @@
 namespace aidl::android::hardware::audio::core::m86 {
 
 class M86Stream;
+class M86StreamIn;
 class M86StreamOut;
 
-// Coordinates single-substream ALSA PCM ownership (hw:0,1 and hw:0,0) and Option B HAL overlay
-// mixing across all active output streams (PRIMARY, HIFI_96K, HIFI_192K, DIRECT_PCM).
+// Coordinates single-substream ALSA PCM ownership (hw:0,1 and hw:0,0), Option B HAL overlay
+// mixing across all active output streams (PRIMARY, HIFI_96K, HIFI_192K, DIRECT_PCM), and
+// cellular voice call preemption (closing hw:0,0 before hw:0,2 takes shared wm8998-aif1).
 //
 // Strict global lock hierarchy (deadlock-free by construction):
 //   M86StreamArbiter::mTransitionLock
@@ -42,7 +44,16 @@ class M86StreamArbiter {
     explicit M86StreamArbiter(std::shared_ptr<M86AudioRouter> router);
 
     void registerOutputStream(OutputStreamRole role, const std::shared_ptr<M86StreamOut>& stream);
+    void registerInputStream(const std::shared_ptr<M86StreamIn>& stream);
+    void unregisterInputStream(const M86Stream* stream);
     void notifyAllHifiConfigChanged();
+
+    // Coordinates cellular voice call entry/exit:
+    // - true: yields all hw:0,0 & hw:0,1 streams (output + input) BEFORE hw:0,2 opens.
+    // - false: releases preemption and wakes active streams to reclaim hardware.
+    void setVoiceCallActive(bool active);
+    bool isVoiceCallActive() const { return mVoiceCallActive.load(std::memory_order_acquire); }
+    OutputRoute peekPrimaryDesiredRoute() const;
 
     // Called from M86Stream output worker threads (never holding mStreamIoLock).
     ::android::status_t reconcileAndStart(M86Stream* caller);
@@ -60,8 +71,11 @@ class M86StreamArbiter {
     std::shared_ptr<M86AudioRouter> mRouter;
     M86OverlayMixer mOverlayMixer;
 
-    std::mutex mTransitionLock;
+    mutable std::mutex mTransitionLock;
     std::array<Slot, kOutputStreamRoleCount> mSlots GUARDED_BY(mTransitionLock);
+    std::weak_ptr<M86StreamIn> mInputStream GUARDED_BY(mTransitionLock);
+    const M86Stream* mInputOwner GUARDED_BY(mTransitionLock) = nullptr;
+    std::atomic<bool> mVoiceCallActive{false};
 };
 
 class M86Stream : public StreamAlsa {
@@ -95,6 +109,7 @@ class M86Stream : public StreamAlsa {
     bool needsHardwareReconcile(OutputRoute targetRoute) const;
     void requestReconcile() { mNeedsReconcile.store(true, std::memory_order_release); }
     bool yieldHardwareForArbitration(StreamPlaybackMode newMode);
+    bool yieldInputHardwareForVoiceCall();
     ::android::status_t applyArbitratedStart(StreamPlaybackMode newMode, OutputRoute targetRoute);
     ::android::status_t stopHardware(bool isShutdown);
 
@@ -160,7 +175,8 @@ class M86StreamIn final : public StreamIn, public M86Stream {
             StreamContext&& context,
             const ::aidl::android::hardware::audio::common::SinkMetadata& sinkMetadata,
             const std::vector<::aidl::android::media::audio::common::MicrophoneInfo>& microphones,
-            std::shared_ptr<M86AudioRouter> router);
+            std::shared_ptr<M86AudioRouter> router,
+            std::shared_ptr<M86StreamArbiter> arbiter = nullptr);
 
   private:
     void onClose(StreamDescriptor::State) override { defaultOnClose(); }

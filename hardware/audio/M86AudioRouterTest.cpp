@@ -16,6 +16,7 @@
 
 #include "M86AudioDsp.h"
 #include "M86AudioRouter.h"
+#include "SitrilAudioBridge.h"
 #include "vendor_ext/M86VendorParamCodec.h"
 
 namespace aidl::android::hardware::audio::core::m86 {
@@ -973,6 +974,478 @@ TEST(M86RouterStateTest, OrthogonalSpeakerAndHifiRoutesAndMultiStreamRefcount) {
     h.router->setStreamHifiActive(OutputStreamRole::DIRECT_PCM, false);
     EXPECT_FALSE(h.router->isHifiActive());
     EXPECT_EQ(h.router->hifiActiveStreamCount(), 0u);
+}
+
+// -----------------------------------------------------------------------------
+// Cellular Voice Call, SitrilAudioBridge & Standalone BT-SCO Tests
+// -----------------------------------------------------------------------------
+
+class MockPcmSessionBackend final : public PcmSessionBackend {
+  public:
+    struct OpenRecord {
+        Handle handle = kInvalidHandle;
+        int card = 0;
+        int device = 0;
+        bool isCapture = false;
+        PcmSessionConfig config{};
+    };
+
+    Handle openAndPrepare(int card, int device, bool isCapture,
+                          const PcmSessionConfig& config) override {
+        if (failDevice == device && (!failCaptureOnly || isCapture)) {
+            return kInvalidHandle;
+        }
+        const Handle h = nextHandle++;
+        OpenRecord rec{h, card, device, isCapture, config};
+        activeHandles[h] = rec;
+        openHistory.push_back(rec);
+        if (eventLog != nullptr) {
+            eventLog->push_back(std::string("pcm_open:") + std::to_string(device) + ":" +
+                                (isCapture ? "IN" : "OUT") + ":" + std::to_string(config.rate));
+        }
+        return h;
+    }
+
+    void stopAndClose(Handle handle) override {
+        auto it = activeHandles.find(handle);
+        if (it != activeHandles.end()) {
+            if (eventLog != nullptr) {
+                eventLog->push_back(std::string("pcm_close:") +
+                                    std::to_string(it->second.device) + ":" +
+                                    (it->second.isCapture ? "IN" : "OUT"));
+            }
+            activeHandles.erase(it);
+        }
+    }
+
+    int failDevice = -1;
+    bool failCaptureOnly = false;
+    Handle nextHandle = 100;
+    std::map<Handle, OpenRecord> activeHandles;
+    std::vector<OpenRecord> openHistory;
+    std::vector<std::string>* eventLog = nullptr;
+};
+
+class MockSitrilAudioBackend final : public SitrilAudioBackend {
+  public:
+    bool load() override {
+        if (failLoad) return false;
+        loaded = true;
+        return true;
+    }
+    void unload() override {
+        loaded = false;
+        unloadedCount++;
+    }
+    bool isLoaded() const override { return loaded; }
+
+    int open() override {
+        openCalls++;
+        if (failOpen) return kSitrilAudioErrOpen;
+        return kSitrilAudioOk;
+    }
+    int close() override {
+        closeCalls++;
+        return kSitrilAudioOk;
+    }
+    int registerEventCallback(void* handle, EventCallback cb) override {
+        cbHandle = handle;
+        cbFn = cb;
+        return kSitrilAudioOk;
+    }
+    int setAudioClock(int onOff) override {
+        if (failNextClockOnce) {
+            failNextClockOnce = false;
+            return kSitrilAudioErrSend;
+        }
+        clockCalls.push_back(onOff);
+        if (eventLog != nullptr) {
+            eventLog->push_back(std::string("sitril_clock:") + std::to_string(onOff));
+        }
+        return kSitrilAudioOk;
+    }
+    int setAudioVolume(int level) override {
+        volumeCalls.push_back(level);
+        return kSitrilAudioOk;
+    }
+    int setAudioPath(int audioPath) override {
+        pathCalls.push_back(audioPath);
+        return kSitrilAudioOk;
+    }
+    int setMute(int mute) override {
+        muteCalls.push_back(mute);
+        return kSitrilAudioOk;
+    }
+    int setMultiMic(int mode) override {
+        multiMicCalls.push_back(mode);
+        return kSitrilAudioOk;
+    }
+    int setAudioLoopback(int /*onOff*/, int /*path*/) override { return kSitrilAudioOk; }
+
+    void emitEvent(int eventId, const void* data, unsigned int dataLen) {
+        if (cbFn != nullptr) {
+            cbFn(cbHandle, eventId, data, dataLen);
+        }
+    }
+
+    bool loaded = false;
+    bool failLoad = false;
+    bool failOpen = false;
+    bool failNextClockOnce = false;
+    int openCalls = 0;
+    int closeCalls = 0;
+    int unloadedCount = 0;
+    void* cbHandle = nullptr;
+    EventCallback cbFn = nullptr;
+    std::vector<int> clockCalls;
+    std::vector<int> volumeCalls;
+    std::vector<int> pathCalls;
+    std::vector<int> muteCalls;
+    std::vector<int> multiMicCalls;
+    std::vector<std::string>* eventLog = nullptr;
+};
+
+TEST(SitrilAudioBridgeTest, VolumeCurveAndPathValidation) {
+    EXPECT_EQ(computeSitrilVoiceVolumeLevel(0.0f, false), 1);
+    EXPECT_EQ(computeSitrilVoiceVolumeLevel(-0.5f, false), 1);
+    EXPECT_EQ(computeSitrilVoiceVolumeLevel(std::numeric_limits<float>::quiet_NaN(), false), 1);
+    EXPECT_EQ(computeSitrilVoiceVolumeLevel(0.5f, false), 8);
+    EXPECT_EQ(computeSitrilVoiceVolumeLevel(1.0f, false), 15);
+    EXPECT_EQ(computeSitrilVoiceVolumeLevel(1.5f, false), 15);
+    // Wired headset/headphone & BT-SCO fix CP downlink at 15 (0 dB).
+    EXPECT_EQ(computeSitrilVoiceVolumeLevel(0.1f, true), 15);
+    EXPECT_EQ(computeSitrilVoiceVolumeLevel(0.0f, true), 15);
+
+    EXPECT_FALSE(isValidSitrilAudioPath(0));
+    EXPECT_TRUE(isValidSitrilAudioPath(1));
+    EXPECT_TRUE(isValidSitrilAudioPath(11));
+    EXPECT_FALSE(isValidSitrilAudioPath(12));
+    EXPECT_FALSE(isValidSitrilAudioPath(0x40));
+    EXPECT_TRUE(isValidSitrilAudioPath(0x41));
+    EXPECT_TRUE(isValidSitrilAudioPath(0x4a));
+    EXPECT_FALSE(isValidSitrilAudioPath(0x4b));
+}
+
+TEST(SitrilAudioBridgeTest, OfflineFallbackAndReconnectAndWbAmrCallback) {
+    // 1. Missing library gracefully no-ops without crashing.
+    {
+        auto backend = std::make_unique<MockSitrilAudioBackend>();
+        backend->failLoad = true;
+        SitrilAudioBridge bridge(std::move(backend));
+        EXPECT_FALSE(bridge.init());
+        EXPECT_FALSE(bridge.isLoaded());
+        EXPECT_FALSE(bridge.setAudioClock(true));
+        EXPECT_FALSE(bridge.setVoiceVolume(0.8f, false));
+        EXPECT_FALSE(bridge.setMute(true));
+    }
+
+    // 2. Reconnect retry on SetAudioClock failure + WB-AMR event callback + clean teardown.
+    auto backendOwned = std::make_unique<MockSitrilAudioBackend>();
+    auto* backend = backendOwned.get();
+    bool callbackFired = false;
+    bool callbackWbValue = false;
+    {
+        SitrilAudioBridge bridge(std::move(backendOwned));
+        bridge.setWbAmrCallback([&](bool wb) {
+            callbackFired = true;
+            callbackWbValue = wb;
+        });
+
+        ASSERT_TRUE(bridge.init());
+        EXPECT_TRUE(bridge.isLoaded());
+        EXPECT_TRUE(bridge.isConnected());
+        EXPECT_EQ(backend->openCalls, 1);
+
+        // Simulate dropped RIL socket on first SetAudioClock(1): bridge must reopen & retry.
+        backend->failNextClockOnce = true;
+        EXPECT_TRUE(bridge.setAudioClock(true));
+        EXPECT_EQ(backend->openCalls, 2);
+        ASSERT_EQ(backend->clockCalls.size(), 1u);
+        EXPECT_EQ(backend->clockCalls[0], 1);
+        EXPECT_TRUE(bridge.isClockEnabled());
+
+        EXPECT_TRUE(bridge.setVoiceVolume(0.5f, false));
+        EXPECT_TRUE(bridge.setVoiceVolume(0.2f, true));
+        ASSERT_EQ(backend->volumeCalls.size(), 2u);
+        EXPECT_EQ(backend->volumeCalls[0], 8);
+        EXPECT_EQ(backend->volumeCalls[1], 15);
+
+        EXPECT_TRUE(bridge.setMute(true));
+        ASSERT_EQ(backend->muteCalls.size(), 1u);
+        EXPECT_EQ(backend->muteCalls[0], 1);
+
+        EXPECT_TRUE(bridge.setAudioPath(SitrilAudioPath::WB_SPEAKER));
+        ASSERT_EQ(backend->pathCalls.size(), 1u);
+        EXPECT_EQ(backend->pathCalls[0], 0x43);
+
+        // WB-AMR unsolicited callback (eventId 10001) & SRVCC (10002).
+        int32_t wbOn = 1;
+        backend->emitEvent(kSitrilEventWbAmr, &wbOn, sizeof(wbOn));
+        EXPECT_TRUE(callbackFired);
+        EXPECT_TRUE(callbackWbValue);
+        EXPECT_TRUE(bridge.isWbAmrActive());
+
+        int32_t srvccState = 2;
+        backend->emitEvent(kSitrilEventSrvcc, &srvccState, sizeof(srvccState));
+        EXPECT_TRUE(bridge.isWbAmrActive());
+
+        int32_t wbOff = 0;
+        backend->emitEvent(kSitrilEventWbAmr, &wbOff, sizeof(wbOff));
+        EXPECT_FALSE(callbackWbValue);
+        EXPECT_FALSE(bridge.isWbAmrActive());
+    }
+    // Note: backend was destroyed with bridge; verified destructor ran cleanly without deadlock.
+}
+
+TEST(M86VoiceAndBtScoRoutingTest, DeviceResolutionEs705NamesAndArbitration) {
+    // BT-SCO output & input resolution + hw:0,0 PCM mapping.
+    EXPECT_EQ(resolveOutputRouteFromKinds({AudioDeviceKind::BT_SCO_OUT}, true),
+              OutputRoute::BT_SCO);
+    EXPECT_EQ(resolveOutputRouteFromKinds(
+                      {AudioDeviceKind::SPEAKER, AudioDeviceKind::BT_SCO_OUT}, false),
+              OutputRoute::BT_SCO);
+    EXPECT_EQ(pcmDeviceForOutputRoute(OutputRoute::BT_SCO), M86AudioRouter::kPrimaryPcmDevice);
+
+    EXPECT_EQ(resolveInputRouteFromKinds({AudioDeviceKind::BT_SCO_MIC}), InputRoute::BT_SCO_MIC);
+    EXPECT_FALSE(isPdmInputRoute(InputRoute::BT_SCO_MIC));
+
+    // Voice call patch resolution (RX sinks + TX sources).
+    EXPECT_EQ(resolveVoiceCallRouteFromKinds({AudioDeviceKind::EARPIECE},
+                                             {AudioDeviceKind::BUILTIN_MIC}),
+              VoiceCallRoute::EARPIECE);
+    EXPECT_EQ(resolveVoiceCallRouteFromKinds({AudioDeviceKind::SPEAKER},
+                                             {AudioDeviceKind::BUILTIN_MIC}),
+              VoiceCallRoute::SPEAKER);
+    EXPECT_EQ(resolveVoiceCallRouteFromKinds({AudioDeviceKind::WIRED_HEADPHONE},
+                                             {AudioDeviceKind::BUILTIN_MIC}),
+              VoiceCallRoute::WIRED_HEADPHONE);
+    EXPECT_EQ(resolveVoiceCallRouteFromKinds({AudioDeviceKind::WIRED_HEADSET},
+                                             {AudioDeviceKind::HEADSET_MIC}),
+              VoiceCallRoute::WIRED_HEADSET);
+    EXPECT_EQ(resolveVoiceCallRouteFromKinds({AudioDeviceKind::WIRED_HEADSET},
+                                             {AudioDeviceKind::BUILTIN_MIC}),
+              VoiceCallRoute::WIRED_HEADPHONE);
+    EXPECT_EQ(resolveVoiceCallRouteFromKinds({AudioDeviceKind::BT_SCO_OUT},
+                                             {AudioDeviceKind::BT_SCO_MIC}),
+              VoiceCallRoute::BT_SCO);
+    EXPECT_EQ(resolveVoiceCallRouteFromKinds({}, {AudioDeviceKind::BT_SCO_MIC}),
+              VoiceCallRoute::BT_SCO);
+
+    // Exact Part B kernel ES705 route strings for all 12 cellular NB/WB modes.
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::EARPIECE, false, true), "Voice NB Handset");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::SPEAKER, false, true), "Voice NB Speaker");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::WIRED_HEADPHONE, false, true),
+                 "Voice NB Headphone");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::WIRED_HEADSET, false, true),
+                 "Voice NB Headset");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::BT_SCO, false, true), "Voice NB BT");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::BT_SCO, false, false), "Voice NB BT NREC Off");
+
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::EARPIECE, true, true), "Voice WB Handset");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::SPEAKER, true, true), "Voice WB Speaker");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::WIRED_HEADPHONE, true, true),
+                 "Voice WB Headphone");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::WIRED_HEADSET, true, true),
+                 "Voice WB Headset");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::BT_SCO, true, true), "Voice WB BT");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::BT_SCO, true, false), "Voice WB BT NREC Off");
+    EXPECT_STREQ(es705VoiceRouteName(VoiceCallRoute::NONE, false, true), "DHWPT");
+
+    // Stream arbitration: BT_SCO (hw:0,0) coexists orthogonally with HEADPHONE_HIFI (hw:0,1).
+    std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+    in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::BT_SCO};
+    in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_HIFI};
+    auto out = arbitrateOutputStreams(in);
+    EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+              StreamPlaybackMode::HARDWARE);
+    EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+              StreamPlaybackMode::HARDWARE);
+}
+
+TEST(M86VoiceCallLifecycleTest, FullCellularVoiceCallAllRoutesWbAmrAndCleanTeardown) {
+    std::vector<std::string> eventLog;
+    auto mixerOwned = std::make_unique<MockMixerBackend>();
+    auto propsOwned = std::make_unique<MockPropertyStore>();
+    auto pcmOwned = std::make_unique<MockPcmSessionBackend>();
+    auto sitrilBackendOwned = std::make_unique<MockSitrilAudioBackend>();
+
+    auto* mixer = mixerOwned.get();
+    auto* props = propsOwned.get();
+    auto* pcm = pcmOwned.get();
+    auto* sitrilBackend = sitrilBackendOwned.get();
+    pcm->eventLog = &eventLog;
+    sitrilBackend->eventLog = &eventLog;
+
+    props->props[M86AudioRouter::kPropHifiEnabled] = "1";
+    props->props[M86AudioRouter::kPropHifiGain] = "high";
+    props->props[M86AudioRouter::kPropHifiFilter] = "min_phase";
+    props->props[M86AudioRouter::kPropVoiceCallWb] = "0";
+    mixer->readableInts["Headphone Impedance"] = 100;  // eff=65
+
+    auto sitril = std::make_shared<SitrilAudioBridge>(std::move(sitrilBackendOwned));
+    M86AudioRouter router(std::move(mixerOwned), std::move(propsOwned), std::move(pcmOwned),
+                          sitril);
+    router.setClockSettleDelayMs(0);
+    ASSERT_TRUE(router.init());
+
+    // Start Hi-Fi 2.0 playback prior to call to verify clean handoff and preservation.
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::HEADPHONE_HIFI));
+    EXPECT_TRUE(router.isOutputRouteActive(OutputRoute::HEADPHONE_HIFI));
+
+    // 1. Enter IN_CALL on Earpiece (NB): SetAudioClock(1) MUST precede hw:0,2 open.
+    eventLog.clear();
+    ASSERT_TRUE(router.startVoiceCall(VoiceCallRoute::EARPIECE));
+    EXPECT_TRUE(router.isVoiceCallActive());
+    EXPECT_TRUE(router.isVoicePcmOpen());
+    EXPECT_FALSE(router.isBtScoPcmOpen());
+    EXPECT_EQ(router.activeVoiceCallRoute(), VoiceCallRoute::EARPIECE);
+    ASSERT_GE(eventLog.size(), 3u);
+    EXPECT_EQ(eventLog[0], "sitril_clock:1");
+    EXPECT_EQ(eventLog[1], "pcm_open:2:OUT:16000");
+    EXPECT_EQ(eventLog[2], "pcm_open:2:IN:16000");
+    EXPECT_EQ(mixer->enums["ES705 Route"], "Voice NB Handset");
+    EXPECT_EQ(mixer->ints["Earpiece Switch"], 1);
+    EXPECT_EQ(mixer->enums["EPOUT Input 1"], "AIF1RX1");
+    EXPECT_EQ(mixer->ints["Main Mic Switch"], 1);
+    EXPECT_EQ(mixer->enums["Headphone Path"], "WM8998");
+    ASSERT_FALSE(sitrilBackend->volumeCalls.empty());
+    EXPECT_EQ(sitrilBackend->volumeCalls.back(), 15);
+
+    // 2. Adjust voice volume mid-call on Earpiece -> CP level 8.
+    EXPECT_TRUE(router.setVoiceVolume(0.5f));
+    EXPECT_EQ(sitrilBackend->volumeCalls.back(), 8);
+
+    // 3. Switch to Speakerphone -> ISRC2 16k->48k + bit-exact AIF1RX1->AIF1TX1 AEC ref.
+    ASSERT_TRUE(router.setVoiceCallRoute(VoiceCallRoute::SPEAKER));
+    EXPECT_EQ(mixer->ints["Earpiece Switch"], 0);
+    EXPECT_EQ(mixer->enums["ES705 Route"], "Voice NB Speaker");
+    EXPECT_EQ(mixer->enums["ISRC2INT1 Input"], "AIF1RX1");
+    EXPECT_EQ(mixer->enums["AIF3TX1 Input 1"], "ISRC2INT1");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "AIF1RX1");
+    EXPECT_EQ(mixer->ints["Speaker Switch"], 1);
+    EXPECT_EQ(mixer->ints["Main Mic Switch"], 1);
+
+    // 4. Mid-call NB -> WB switch (AMR-WB) updates ES705 route seamlessly without reopening hw:0,2.
+    const size_t openCountBeforeWb = pcm->openHistory.size();
+    ASSERT_TRUE(router.setVoiceWideband(true));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "Voice WB Speaker");
+    EXPECT_EQ(pcm->openHistory.size(), openCountBeforeWb);
+
+    // 5. Switch to Wired Headphone (3-pole): dual-ear AIF1RX1, built-in mic, CP fixed 15, HPOUT scaled.
+    ASSERT_TRUE(router.setVoiceCallRoute(VoiceCallRoute::WIRED_HEADPHONE));
+    EXPECT_EQ(mixer->ints["Speaker Switch"], 0);
+    EXPECT_EQ(mixer->enums["ES705 Route"], "Voice WB Headphone");
+    EXPECT_EQ(mixer->enums["Headphone Path"], "WM8998");
+    EXPECT_EQ(mixer->enums["HPOUTL Input 1"], "AIF1RX1");
+    EXPECT_EQ(mixer->enums["HPOUTR Input 1"], "AIF1RX1");
+    EXPECT_EQ(mixer->ints["Headphone Switch"], 1);
+    EXPECT_EQ(mixer->ints["Main Mic Switch"], 1);
+    EXPECT_EQ(mixer->ints["Headset Mic Switch"], 0);
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "None");
+    EXPECT_EQ(sitrilBackend->volumeCalls.back(), 15);
+    const int expectedHpVol = computeWm8998DigitalVolume(0.5f);
+    EXPECT_EQ(mixer->int2s["HPOUT Digital Volume"], std::make_pair(expectedHpVol, expectedHpVol));
+
+    // 6. Switch to Wired Headset (4-pole): IN2B mic uplink + dual-ear AIF1RX1 downlink.
+    ASSERT_TRUE(router.setVoiceCallRoute(VoiceCallRoute::WIRED_HEADSET));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "Voice WB Headset");
+    EXPECT_EQ(mixer->ints["Headset Mic Switch"], 1);
+    EXPECT_EQ(mixer->ints["Main Mic Switch"], 0);
+    EXPECT_EQ(mixer->enums["IN2 Mux"], "B");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "IN2L");
+    EXPECT_EQ(mixer->enums["AIF1TX2 Input 1"], "IN2L");
+    EXPECT_EQ(sitrilBackend->volumeCalls.back(), 15);
+
+    // 7. Switch to BT-SCO (8 kHz NB SCO, NREC ON -> toggle NREC OFF & 16 kHz WB SCO).
+    ASSERT_TRUE(router.setBtScoConfig(/*enabled=*/true, /*nrecEnabled=*/true, /*wideband=*/false));
+    ASSERT_TRUE(router.setVoiceCallRoute(VoiceCallRoute::BT_SCO));
+    EXPECT_TRUE(router.isBtScoPcmOpen());
+    EXPECT_EQ(router.btScoActiveRateHz(), 8000u);
+    EXPECT_EQ(mixer->enums["ES705 Route"], "Voice WB BT");
+    EXPECT_EQ(mixer->enums["ISRC1DEC1 Input"], "AIF1RX1");
+    EXPECT_EQ(mixer->enums["AIF2TX1 Input 1"], "ISRC1DEC1");
+    EXPECT_EQ(mixer->enums["ISRC1INT1 Input"], "AIF2RX1");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "ISRC1INT1");
+    EXPECT_EQ(sitrilBackend->volumeCalls.back(), 15);
+
+    ASSERT_TRUE(router.setBtScoConfig(/*enabled=*/true, /*nrecEnabled=*/false, /*wideband=*/true));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "Voice WB BT NREC Off");
+    EXPECT_TRUE(router.isBtScoPcmOpen());
+    EXPECT_EQ(router.btScoActiveRateHz(), 16000u);
+
+    // 8. Mic mute forwards to CP SetMute(1); media route calls cannot clobber active voice call.
+    EXPECT_TRUE(router.setMicMute(true));
+    ASSERT_FALSE(sitrilBackend->muteCalls.empty());
+    EXPECT_EQ(sitrilBackend->muteCalls.back(), 1);
+    EXPECT_TRUE(router.enableOutputRoute(OutputRoute::HEADPHONE_HIFI));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "Voice WB BT NREC Off");
+    EXPECT_EQ(mixer->enums["Headphone Path"], "WM8998");
+
+    // 9. End voice call: hw:0,2 & hw:0,3 close BEFORE SetAudioClock(0); Hi-Fi 2.0 preserved!
+    eventLog.clear();
+    router.endVoiceCall();
+    EXPECT_FALSE(router.isVoiceCallActive());
+    EXPECT_FALSE(router.isVoicePcmOpen());
+    EXPECT_FALSE(router.isBtScoPcmOpen());
+    EXPECT_TRUE(pcm->activeHandles.empty());
+    EXPECT_EQ(mixer->enums["ES705 Route"], "DHWPT");
+    EXPECT_EQ(mixer->enums["AIF2TX1 Input 1"], "None");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "None");
+    EXPECT_EQ(sitrilBackend->muteCalls.back(), 0);
+    ASSERT_FALSE(eventLog.empty());
+    EXPECT_EQ(eventLog.back(), "sitril_clock:0");
+
+    // Hi-Fi 2.0 settings remain intact and resume cleanly after call ends.
+    EXPECT_TRUE(router.isHifiEnabled());
+    EXPECT_EQ(router.getHifiGainMode(), HifiGainMode::HIGH);
+    EXPECT_EQ(router.getHifiFilterMode(), HifiFilterMode::MIN_PHASE);
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::HEADPHONE_HIFI));
+    EXPECT_TRUE(router.isOutputRouteActive(OutputRoute::HEADPHONE_HIFI));
+}
+
+TEST(M86VoiceCallLifecycleTest, StandaloneBtScoVoipFullDuplexAndRateSwitch) {
+    auto mixerOwned = std::make_unique<MockMixerBackend>();
+    auto propsOwned = std::make_unique<MockPropertyStore>();
+    auto pcmOwned = std::make_unique<MockPcmSessionBackend>();
+    auto* mixer = mixerOwned.get();
+    auto* pcm = pcmOwned.get();
+
+    M86AudioRouter router(std::move(mixerOwned), std::move(propsOwned), std::move(pcmOwned),
+                          nullptr);
+    ASSERT_TRUE(router.init());
+
+    // WeChat/VoIP over BT-SCO (NB 8 kHz): output opens hw:0,3; input shares same hw:0,3 handle.
+    ASSERT_TRUE(router.setBtScoConfig(/*enabled=*/true, /*nrecEnabled=*/true, /*wideband=*/false));
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::BT_SCO));
+    EXPECT_TRUE(router.isBtScoPcmOpen());
+    EXPECT_EQ(router.btScoActiveRateHz(), 8000u);
+    EXPECT_EQ(pcm->activeHandles.size(), 2u);  // hw:0,3 OUT + IN
+    EXPECT_EQ(mixer->enums["ISRC1DEC1 Input"], "AIF1RX1");
+    EXPECT_EQ(mixer->enums["AIF2TX1 Input 1"], "ISRC1DEC1");
+
+    const size_t opensAfterOut = pcm->openHistory.size();
+    ASSERT_TRUE(router.enableInputRoute(InputRoute::BT_SCO_MIC));
+    EXPECT_EQ(pcm->openHistory.size(), opensAfterOut);  // Shared hw:0,3, zero duplicate opens!
+    EXPECT_EQ(mixer->enums["ES705 Route"], "DHWPT");
+    EXPECT_EQ(mixer->enums["ISRC1INT1 Input"], "AIF2RX1");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "ISRC1INT1");
+
+    // Live NB 8 kHz -> WB 16 kHz SCO mode switch reopens hw:0,3 cleanly at 16 kHz.
+    ASSERT_TRUE(router.setBtScoConfig(/*enabled=*/true, /*nrecEnabled=*/true, /*wideband=*/true));
+    EXPECT_TRUE(router.isBtScoPcmOpen());
+    EXPECT_EQ(router.btScoActiveRateHz(), 16000u);
+    EXPECT_EQ(pcm->activeHandles.size(), 2u);
+
+    // Stopping output alone keeps hw:0,3 open while BT-SCO mic is still capturing.
+    router.disableOutputRoute(OutputRoute::BT_SCO);
+    EXPECT_EQ(mixer->enums["AIF2TX1 Input 1"], "None");
+    EXPECT_TRUE(router.isBtScoPcmOpen());
+
+    // Stopping input closes hw:0,3 with zero leaked PCM handles.
+    router.disableInputRoute();
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "None");
+    EXPECT_FALSE(router.isBtScoPcmOpen());
+    EXPECT_TRUE(pcm->activeHandles.empty());
 }
 
 }  // namespace

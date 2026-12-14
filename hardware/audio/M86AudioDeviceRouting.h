@@ -15,6 +15,12 @@ namespace aidl::android::hardware::audio::core::m86 {
 
 bool isWiredHeadphoneDevice(
         const ::aidl::android::media::audio::common::AudioDeviceDescription& desc);
+bool isBtScoDevice(
+        const ::aidl::android::media::audio::common::AudioDeviceDescription& desc);
+bool isTelephonyTxDevice(
+        const ::aidl::android::media::audio::common::AudioDeviceDescription& desc);
+bool isTelephonyRxDevice(
+        const ::aidl::android::media::audio::common::AudioDeviceDescription& desc);
 bool isHeadphoneOutput(
         const std::vector<::aidl::android::media::audio::common::AudioDevice>& devices);
 OutputRoute resolveOutputRoute(
@@ -22,5 +28,8 @@ OutputRoute resolveOutputRoute(
         bool hifiEnabled);
 InputRoute resolveInputRoute(
         const std::vector<::aidl::android::media::audio::common::AudioDevice>& devices);
+VoiceCallRoute resolveVoiceCallRoute(
+        const std::vector<::aidl::android::media::audio::common::AudioDevice>& rxSinks,
+        const std::vector<::aidl::android::media::audio::common::AudioDevice>& txSources);
 
 }  // namespace aidl::android::hardware::audio::core::m86

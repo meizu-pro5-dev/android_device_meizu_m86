@@ -9,6 +9,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstring>
 #include <limits>
 #include <thread>
 
@@ -88,6 +89,81 @@ void M86StreamArbiter::registerOutputStream(OutputStreamRole role,
     mSlots[idx].active = false;
 }
 
+void M86StreamArbiter::registerInputStream(const std::shared_ptr<M86StreamIn>& stream) {
+    std::lock_guard<std::mutex> guard(mTransitionLock);
+    auto prev = mInputStream.lock();
+    if (prev != nullptr && prev.get() != stream.get()) {
+        prev->yieldInputHardwareForVoiceCall();
+    }
+    mInputStream = stream;
+    mInputOwner = static_cast<const M86Stream*>(stream.get());
+}
+
+void M86StreamArbiter::unregisterInputStream(const M86Stream* stream) {
+    std::lock_guard<std::mutex> guard(mTransitionLock);
+    if (mInputOwner == stream) {
+        mInputStream.reset();
+        mInputOwner = nullptr;
+    }
+}
+
+void M86StreamArbiter::setVoiceCallActive(bool active) {
+    std::lock_guard<std::mutex> guard(mTransitionLock);
+    if (mVoiceCallActive.load(std::memory_order_acquire) == active) {
+        return;
+    }
+    mVoiceCallActive.store(active, std::memory_order_release);
+
+    if (active) {
+        LOG(INFO) << "Voice call active: yielding all hw:0,0/hw:0,1 output & input streams";
+        mOverlayMixer.clearAll();
+        bool yieldedAnyHw = false;
+        for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
+            auto peer = mSlots[i].stream.lock();
+            if (peer != nullptr) {
+                yieldedAnyHw |= peer->yieldHardwareForArbitration(StreamPlaybackMode::SILENT_PREEMPT);
+            }
+        }
+        if (auto inStream = mInputStream.lock(); inStream != nullptr) {
+            yieldedAnyHw |= inStream->yieldInputHardwareForVoiceCall();
+        }
+        if (yieldedAnyHw) {
+            std::this_thread::sleep_for(kHifiSwitchSettleDelay);
+        }
+        return;
+    }
+
+    LOG(INFO) << "Voice call ended: releasing hw:0,0/hw:0,1 preemption for active streams";
+    std::array<std::shared_ptr<M86StreamOut>, kOutputStreamRoleCount> livePeers{};
+    std::array<StreamArbitrationInput, kOutputStreamRoleCount> arbIn{};
+    for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
+        auto peer = mSlots[i].stream.lock();
+        if (peer == nullptr) {
+            mSlots[i].active = false;
+            continue;
+        }
+        livePeers[i] = peer;
+        arbIn[i].active = mSlots[i].active;
+        arbIn[i].desiredRoute = peer->peekDesiredOutputRoute();
+    }
+    const auto decisions = arbitrateOutputStreams(arbIn);
+    for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
+        if (livePeers[i] != nullptr && arbIn[i].active &&
+            decisions[i].mode == StreamPlaybackMode::HARDWARE) {
+            livePeers[i]->requestReconcile();
+        }
+    }
+}
+
+OutputRoute M86StreamArbiter::peekPrimaryDesiredRoute() const {
+    std::lock_guard<std::mutex> guard(mTransitionLock);
+    const size_t primaryIdx = static_cast<size_t>(OutputStreamRole::PRIMARY);
+    if (auto primary = mSlots[primaryIdx].stream.lock(); primary != nullptr) {
+        return primary->peekDesiredOutputRoute();
+    }
+    return OutputRoute::EARPIECE;
+}
+
 void M86StreamArbiter::notifyAllHifiConfigChanged() {
     std::array<std::shared_ptr<M86StreamOut>, kOutputStreamRoleCount> streams{};
     {
@@ -112,6 +188,12 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
         return ::android::OK;
     }
     mSlots[callerIdx].active = true;
+
+    if (mVoiceCallActive.load(std::memory_order_acquire)) {
+        const OutputRoute targetRoute = caller->consumeDesiredOutputRoute();
+        mOverlayMixer.clearSlot(caller->role());
+        return caller->applyArbitratedStart(StreamPlaybackMode::SILENT_PREEMPT, targetRoute);
+    }
 
     std::array<std::shared_ptr<M86StreamOut>, kOutputStreamRoleCount> livePeers{};
     std::array<StreamArbitrationInput, kOutputStreamRoleCount> arbIn{};
@@ -207,6 +289,10 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
         mSlots[callerIdx].owner = nullptr;
     }
 
+    if (mVoiceCallActive.load(std::memory_order_acquire)) {
+        return status;
+    }
+
     // Recompute arbitration for remaining active peers so any preempted/overlay stream
     // immediately transitions back to HARDWARE on its next transfer().
     std::array<std::shared_ptr<M86StreamOut>, kOutputStreamRoleCount> livePeers{};
@@ -264,8 +350,12 @@ M86Stream::M86Stream(StreamContext* context, const Metadata& metadata,
 
 M86Stream::~M86Stream() {
     cleanupWorker();
-    if (!mIsInput && mArbiter != nullptr) {
-        mArbiter->deactivateAndReconcile(this, /*isShutdown=*/true);
+    if (mArbiter != nullptr) {
+        if (mIsInput) {
+            mArbiter->unregisterInputStream(this);
+        } else {
+            mArbiter->deactivateAndReconcile(this, /*isShutdown=*/true);
+        }
     }
 }
 
@@ -367,6 +457,23 @@ bool M86Stream::yieldHardwareForArbitration(StreamPlaybackMode newMode) {
     mPaceResetRequested.store(true, std::memory_order_release);
     publishHwStateLocked();
     return hadHardware;
+}
+
+bool M86Stream::yieldInputHardwareForVoiceCall() {
+    if (!mIsInput) return false;
+    std::lock_guard<std::mutex> ioGuard(mStreamIoLock);
+    const bool hadHardware =
+            (!mAlsaDeviceProxies.empty() || mActiveInputRoute != InputRoute::NONE);
+    if (!hadHardware) {
+        return false;
+    }
+    LOG(INFO) << "Yielding input capture hardware hw:0,0 for active cellular voice call (was "
+              << toString(mActiveInputRoute) << ")";
+    StreamAlsa::shutdown();
+    mRouter->disableInputRoute();
+    mActiveInputRoute = InputRoute::NONE;
+    mPaceResetRequested.store(true, std::memory_order_release);
+    return true;
 }
 
 ::android::status_t M86Stream::applyArbitratedStart(StreamPlaybackMode newMode,
@@ -650,6 +757,10 @@ std::vector<alsa::DeviceProfile> M86Stream::getDeviceProfiles() {
 
 ::android::status_t M86Stream::start() {
     if (mIsInput) {
+        if (mArbiter != nullptr && mArbiter->isVoiceCallActive()) {
+            mPaceResetRequested.store(true, std::memory_order_release);
+            return ::android::OK;
+        }
         std::lock_guard<std::mutex> ioGuard(mStreamIoLock);
         return startInputLocked();
     }
@@ -822,6 +933,23 @@ void M86Stream::paceNonHardwareTransfer(size_t frameCount, bool isOverlay,
 ::android::status_t M86Stream::transfer(void* buffer, size_t frameCount, size_t* actualFrameCount,
                                         int32_t* latencyMs) {
     if (mIsInput) {
+        if (mArbiter != nullptr && mArbiter->isVoiceCallActive()) {
+            {
+                std::lock_guard<std::mutex> ioGuard(mStreamIoLock);
+                if (!mAlsaDeviceProxies.empty() || mActiveInputRoute != InputRoute::NONE) {
+                    StreamAlsa::shutdown();
+                    mRouter->disableInputRoute();
+                    mActiveInputRoute = InputRoute::NONE;
+                }
+            }
+            if (buffer != nullptr && frameCount > 0) {
+                std::memset(buffer, 0, frameCount * mFrameSizeBytes);
+            }
+            paceNonHardwareTransfer(frameCount, /*isOverlay=*/false, 0);
+            *actualFrameCount = frameCount;
+            *latencyMs = kNonHwPacedLatencyMs;
+            return ::android::OK;
+        }
         std::lock_guard<std::mutex> ioGuard(mStreamIoLock);
         if (mRouteDirty.exchange(false, std::memory_order_acq_rel)) {
             if (::android::status_t status = reopenInputForRouteChangeLocked();
@@ -967,9 +1095,10 @@ void M86Stream::shutdown() {
 
 M86StreamIn::M86StreamIn(StreamContext&& context, const SinkMetadata& sinkMetadata,
                          const std::vector<MicrophoneInfo>& microphones,
-                         std::shared_ptr<M86AudioRouter> router)
+                         std::shared_ptr<M86AudioRouter> router,
+                         std::shared_ptr<M86StreamArbiter> arbiter)
     : StreamIn(std::move(context), microphones),
-      M86Stream(&mContextInstance, sinkMetadata, std::move(router)) {}
+      M86Stream(&mContextInstance, sinkMetadata, std::move(router), std::move(arbiter)) {}
 
 M86StreamOut::M86StreamOut(StreamContext&& context, const SourceMetadata& sourceMetadata,
                            const std::optional<AudioOffloadInfo>& offloadInfo,

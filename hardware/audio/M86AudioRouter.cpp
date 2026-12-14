@@ -8,7 +8,9 @@
 #include "M86AudioRouter.h"
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
+#include <thread>
 
 #include <android-base/logging.h>
 
@@ -26,6 +28,8 @@ const char* toString(OutputRoute route) {
             return "HEADPHONE_WM8998";
         case OutputRoute::HEADPHONE_HIFI:
             return "HEADPHONE_HIFI";
+        case OutputRoute::BT_SCO:
+            return "BT_SCO";
     }
     return "UNKNOWN";
 }
@@ -54,6 +58,40 @@ const char* toString(InputRoute route) {
             return "BACK_MIC";
         case InputRoute::HEADSET_MIC:
             return "HEADSET_MIC";
+        case InputRoute::BT_SCO_MIC:
+            return "BT_SCO_MIC";
+    }
+    return "UNKNOWN";
+}
+
+const char* toString(VoiceCallRoute route) {
+    switch (route) {
+        case VoiceCallRoute::NONE:
+            return "NONE";
+        case VoiceCallRoute::EARPIECE:
+            return "EARPIECE";
+        case VoiceCallRoute::SPEAKER:
+            return "SPEAKER";
+        case VoiceCallRoute::WIRED_HEADPHONE:
+            return "WIRED_HEADPHONE";
+        case VoiceCallRoute::WIRED_HEADSET:
+            return "WIRED_HEADSET";
+        case VoiceCallRoute::BT_SCO:
+            return "BT_SCO";
+    }
+    return "UNKNOWN";
+}
+
+const char* toString(M86AudioMode mode) {
+    switch (mode) {
+        case M86AudioMode::NORMAL:
+            return "NORMAL";
+        case M86AudioMode::RINGTONE:
+            return "RINGTONE";
+        case M86AudioMode::IN_CALL:
+            return "IN_CALL";
+        case M86AudioMode::IN_COMMUNICATION:
+            return "IN_COMMUNICATION";
     }
     return "UNKNOWN";
 }
@@ -98,6 +136,27 @@ const char* filterAlsaEnumName(HifiFilterMode mode) {
             return "Meizu Custom FIR";
     }
     return "Meizu Custom FIR";
+}
+
+const char* es705VoiceRouteName(VoiceCallRoute route, bool wideband, bool btNrecEnabled) {
+    switch (route) {
+        case VoiceCallRoute::EARPIECE:
+            return wideband ? "Voice WB Handset" : "Voice NB Handset";
+        case VoiceCallRoute::SPEAKER:
+            return wideband ? "Voice WB Speaker" : "Voice NB Speaker";
+        case VoiceCallRoute::WIRED_HEADPHONE:
+            return wideband ? "Voice WB Headphone" : "Voice NB Headphone";
+        case VoiceCallRoute::WIRED_HEADSET:
+            return wideband ? "Voice WB Headset" : "Voice NB Headset";
+        case VoiceCallRoute::BT_SCO:
+            if (wideband) {
+                return btNrecEnabled ? "Voice WB BT" : "Voice WB BT NREC Off";
+            }
+            return btNrecEnabled ? "Voice NB BT" : "Voice NB BT NREC Off";
+        case VoiceCallRoute::NONE:
+            return "DHWPT";
+    }
+    return "DHWPT";
 }
 
 bool parseHifiGainMode(std::string_view value, HifiGainMode* out) {
@@ -148,6 +207,11 @@ OutputRoute resolveOutputRouteFromKinds(const std::vector<AudioDeviceKind>& devi
         return OutputRoute::SPEAKER;
     }
     for (AudioDeviceKind kind : devices) {
+        if (kind == AudioDeviceKind::BT_SCO_OUT) {
+            return OutputRoute::BT_SCO;
+        }
+    }
+    for (AudioDeviceKind kind : devices) {
         if (kind == AudioDeviceKind::WIRED_HEADPHONE || kind == AudioDeviceKind::WIRED_HEADSET) {
             return hifiEnabled ? OutputRoute::HEADPHONE_HIFI : OutputRoute::HEADPHONE_WM8998;
         }
@@ -162,6 +226,11 @@ OutputRoute resolveOutputRouteFromKinds(const std::vector<AudioDeviceKind>& devi
 
 InputRoute resolveInputRouteFromKinds(const std::vector<AudioDeviceKind>& devices) {
     for (AudioDeviceKind kind : devices) {
+        if (kind == AudioDeviceKind::BT_SCO_MIC) {
+            return InputRoute::BT_SCO_MIC;
+        }
+    }
+    for (AudioDeviceKind kind : devices) {
         if (kind == AudioDeviceKind::HEADSET_MIC) {
             return InputRoute::HEADSET_MIC;
         }
@@ -172,6 +241,64 @@ InputRoute resolveInputRouteFromKinds(const std::vector<AudioDeviceKind>& device
         }
     }
     return InputRoute::MAIN_MIC;
+}
+
+VoiceCallRoute resolveVoiceCallRouteFromKinds(const std::vector<AudioDeviceKind>& rxSinks,
+                                              const std::vector<AudioDeviceKind>& txSources) {
+    auto contains = [](const std::vector<AudioDeviceKind>& list, AudioDeviceKind k) {
+        return std::find(list.begin(), list.end(), k) != list.end();
+    };
+
+    if (contains(rxSinks, AudioDeviceKind::BT_SCO_OUT)) {
+        return VoiceCallRoute::BT_SCO;
+    }
+    if (contains(rxSinks, AudioDeviceKind::WIRED_HEADSET)) {
+        const bool txForcesBuiltinMic =
+                (contains(txSources, AudioDeviceKind::BUILTIN_MIC) ||
+                 contains(txSources, AudioDeviceKind::BACK_MIC)) &&
+                !contains(txSources, AudioDeviceKind::HEADSET_MIC);
+        return txForcesBuiltinMic ? VoiceCallRoute::WIRED_HEADPHONE
+                                  : VoiceCallRoute::WIRED_HEADSET;
+    }
+    if (contains(rxSinks, AudioDeviceKind::WIRED_HEADPHONE)) {
+        return VoiceCallRoute::WIRED_HEADPHONE;
+    }
+    if (contains(rxSinks, AudioDeviceKind::SPEAKER)) {
+        return VoiceCallRoute::SPEAKER;
+    }
+    if (contains(rxSinks, AudioDeviceKind::EARPIECE)) {
+        return VoiceCallRoute::EARPIECE;
+    }
+
+    if (contains(txSources, AudioDeviceKind::BT_SCO_MIC)) {
+        return VoiceCallRoute::BT_SCO;
+    }
+    if (contains(txSources, AudioDeviceKind::HEADSET_MIC)) {
+        return VoiceCallRoute::WIRED_HEADSET;
+    }
+    return VoiceCallRoute::NONE;
+}
+
+VoiceCallRoute voiceCallRouteFromOutputRoute(OutputRoute outputRoute) {
+    switch (outputRoute) {
+        case OutputRoute::BT_SCO:
+            return VoiceCallRoute::BT_SCO;
+        case OutputRoute::SPEAKER:
+            return VoiceCallRoute::SPEAKER;
+        case OutputRoute::HEADPHONE_WM8998:
+        case OutputRoute::HEADPHONE_HIFI:
+            return VoiceCallRoute::WIRED_HEADPHONE;
+        case OutputRoute::EARPIECE:
+        case OutputRoute::NONE:
+            return VoiceCallRoute::EARPIECE;
+    }
+    return VoiceCallRoute::EARPIECE;
+}
+
+bool isFixedMaxCpVolumeRoute(VoiceCallRoute route) {
+    return route == VoiceCallRoute::WIRED_HEADPHONE ||
+           route == VoiceCallRoute::WIRED_HEADSET ||
+           route == VoiceCallRoute::BT_SCO;
 }
 
 bool isPdmInputRoute(InputRoute route) {
@@ -296,64 +423,85 @@ int computeWm8998DigitalVolume(float linearVol) {
 }
 
 M86AudioRouter::M86AudioRouter(std::unique_ptr<MixerBackend> mixerBackend,
-                               std::unique_ptr<PropertyStore> propStore)
-    : mMixer(std::move(mixerBackend)), mProps(std::move(propStore)) {}
+                               std::unique_ptr<PropertyStore> propStore,
+                               std::unique_ptr<PcmSessionBackend> pcmBackend,
+                               std::shared_ptr<SitrilAudioBridge> sitrilBridge)
+    : mMixer(std::move(mixerBackend)),
+      mProps(std::move(propStore)),
+      mPcm(std::move(pcmBackend)),
+      mSitril(std::move(sitrilBridge)) {}
 
 M86AudioRouter::~M86AudioRouter() {
+    endVoiceCall();
     std::lock_guard<std::mutex> guard(mLock);
     if (mMixer != nullptr && mMixer->isOpen()) {
         disableOutputRouteLocked();
         disableInputRouteLocked();
+        closeBtScoPcmLocked();
+        closeVoicePcmLocked();
         mMixer->close();
+    } else {
+        closeBtScoPcmLocked();
+        closeVoicePcmLocked();
     }
 }
 
 bool M86AudioRouter::init() {
-    std::lock_guard<std::mutex> guard(mLock);
+    bool mixerOk = false;
+    {
+        std::lock_guard<std::mutex> guard(mLock);
 
-    const bool enabled = mProps ? mProps->getBool(kPropHifiEnabled, false) : false;
-    const std::string gainProp = mProps ? mProps->get(kPropHifiGain, "auto") : "auto";
-    HifiGainMode gainMode = HifiGainMode::AUTO;
-    if (!parseHifiGainMode(gainProp, &gainMode)) {
-        gainMode = HifiGainMode::AUTO;
-    }
-    // Safety rule: never persist or restore Line Out across boots.
-    if (gainMode == HifiGainMode::LINEOUT) {
-        LOG(INFO) << "Auto-resetting persisted Hi-Fi gain from lineout to auto at boot";
-        gainMode = HifiGainMode::AUTO;
-        if (mProps) {
-            mProps->set(kPropHifiGain, toString(gainMode));
+        const bool enabled = mProps ? mProps->getBool(kPropHifiEnabled, false) : false;
+        const std::string gainProp = mProps ? mProps->get(kPropHifiGain, "auto") : "auto";
+        HifiGainMode gainMode = HifiGainMode::AUTO;
+        if (!parseHifiGainMode(gainProp, &gainMode)) {
+            gainMode = HifiGainMode::AUTO;
+        }
+        // Safety rule: never persist or restore Line Out across boots.
+        if (gainMode == HifiGainMode::LINEOUT) {
+            LOG(INFO) << "Auto-resetting persisted Hi-Fi gain from lineout to auto at boot";
+            gainMode = HifiGainMode::AUTO;
+            if (mProps) {
+                mProps->set(kPropHifiGain, toString(gainMode));
+            }
+        }
+
+        const std::string filterProp = mProps ? mProps->get(kPropHifiFilter, "custom") : "custom";
+        HifiFilterMode filterMode = HifiFilterMode::CUSTOM;
+        if (!parseHifiFilterMode(filterProp, &filterMode)) {
+            filterMode = HifiFilterMode::CUSTOM;
+        }
+
+        mHifiEnabled.store(enabled, std::memory_order_release);
+        mHifiGainMode.store(gainMode, std::memory_order_release);
+        mHifiFilterMode.store(filterMode, std::memory_order_release);
+        mHifiActiveMask.store(0, std::memory_order_release);
+        mActivePrimaryPcmRoute = OutputRoute::NONE;
+        mHifiRouteActive = false;
+        mDirectOutputActive = false;
+        mDirectHwVolL = 1.0f;
+        mDirectHwVolR = 1.0f;
+        mLastRawImpedanceOhms = 0;
+        mLastGainDecision = computeHifiGainDecision(gainMode, 0);
+
+        if (!ensureMixerLocked()) {
+            LOG(ERROR) << "Failed to open ALSA mixer card " << kAlsaCard;
+            mixerOk = false;
+        } else {
+            LOG(INFO) << "M86AudioRouter initialized: hifi_enabled=" << enabled
+                      << " hifi_gain=" << toString(gainMode)
+                      << " hifi_filter=" << toString(filterMode)
+                      << " eff_imp=" << mLastGainDecision.effectiveImpedanceOhms;
+            mixerOk = true;
         }
     }
 
-    const std::string filterProp = mProps ? mProps->get(kPropHifiFilter, "custom") : "custom";
-    HifiFilterMode filterMode = HifiFilterMode::CUSTOM;
-    if (!parseHifiFilterMode(filterProp, &filterMode)) {
-        filterMode = HifiFilterMode::CUSTOM;
+    // Best-effort Shannon 333 RIL-CLIENT audio bridge warmup (never gates audio boot).
+    if (mSitril != nullptr) {
+        std::lock_guard<std::mutex> voiceGuard(mVoiceLock);
+        (void)mSitril->init();
     }
-
-    mHifiEnabled.store(enabled, std::memory_order_release);
-    mHifiGainMode.store(gainMode, std::memory_order_release);
-    mHifiFilterMode.store(filterMode, std::memory_order_release);
-    mHifiActiveMask.store(0, std::memory_order_release);
-    mActivePrimaryPcmRoute = OutputRoute::NONE;
-    mHifiRouteActive = false;
-    mDirectOutputActive = false;
-    mDirectHwVolL = 1.0f;
-    mDirectHwVolR = 1.0f;
-    mLastRawImpedanceOhms = 0;
-    mLastGainDecision = computeHifiGainDecision(gainMode, 0);
-
-    if (!ensureMixerLocked()) {
-        LOG(ERROR) << "Failed to open ALSA mixer card " << kAlsaCard;
-        return false;
-    }
-
-    LOG(INFO) << "M86AudioRouter initialized: hifi_enabled=" << enabled
-              << " hifi_gain=" << toString(gainMode)
-              << " hifi_filter=" << toString(filterMode)
-              << " eff_imp=" << mLastGainDecision.effectiveImpedanceOhms;
-    return true;
+    return mixerOk;
 }
 
 bool M86AudioRouter::ensureMixerLocked() {
@@ -460,6 +608,22 @@ void M86AudioRouter::applyBootSequenceLocked() {
     setCtlIntLocked("IN2 Volume", kHeadsetMicPgaVolume);
     setCtlIntLocked("IN2 Digital Volume", kWm8998Digital0dB);
     setCtlIntLocked("IN2 HPF Switch", 1);
+
+    // BT-SCO (ISRC1 <-> AIF2) and Voice Speaker (ISRC2 <-> AIF3) clean idle defaults.
+    setCtlEnumLocked("ISRC1 FSH", "SYNCCLK rate 1");
+    setCtlEnumLocked("ISRC1 FSL", "SYNCCLK rate 3");
+    setCtlEnumLocked("ISRC2 FSH", "SYNCCLK rate 2");
+    setCtlEnumLocked("ISRC2 FSL", "SYNCCLK rate 1");
+    setCtlEnumLocked("ISRC1DEC1 Input", "None");
+    setCtlEnumLocked("ISRC1DEC2 Input", "None");
+    setCtlEnumLocked("ISRC1INT1 Input", "None");
+    setCtlEnumLocked("ISRC1INT2 Input", "None");
+    setCtlEnumLocked("ISRC2INT1 Input", "None");
+    setCtlEnumLocked("ISRC2INT2 Input", "None");
+    setCtlEnumLocked("AIF2TX1 Input 1", "None");
+    setCtlEnumLocked("AIF2TX2 Input 1", "None");
+    setCtlIntLocked("AIF2TX1 Input 1 Volume", kWm8998Mixer0dB);
+    setCtlIntLocked("AIF2TX2 Input 1 Volume", kWm8998Mixer0dB);
 }
 
 void M86AudioRouter::clearSpeakerDspLocked() {
@@ -470,6 +634,171 @@ void M86AudioRouter::clearSpeakerDspLocked() {
     setCtlEnumLocked("EQ3 Input", "None");
     setCtlEnumLocked("LHPF1 Input 1", "None");
     setCtlEnumLocked("LHPF1 Input 2", "None");
+}
+
+void M86AudioRouter::enableBtScoDownlinkMixerLocked() {
+    setCtlEnumLocked("ISRC1 FSH", "SYNCCLK rate 1");
+    setCtlEnumLocked("ISRC1 FSL", "SYNCCLK rate 3");
+    setCtlEnumLocked("ISRC1DEC1 Input", "AIF1RX1");
+    setCtlEnumLocked("ISRC1DEC2 Input", "AIF1RX2");
+    setCtlEnumLocked("AIF2TX1 Input 1", "ISRC1DEC1");
+    setCtlEnumLocked("AIF2TX2 Input 1", "ISRC1DEC2");
+    setCtlIntLocked("AIF2TX1 Input 1 Volume", kWm8998Mixer0dB);
+    setCtlIntLocked("AIF2TX2 Input 1 Volume", kWm8998Mixer0dB);
+}
+
+void M86AudioRouter::clearBtScoDownlinkMixerLocked() {
+    setCtlEnumLocked("AIF2TX1 Input 1", "None");
+    setCtlEnumLocked("AIF2TX2 Input 1", "None");
+    setCtlEnumLocked("ISRC1DEC1 Input", "None");
+    setCtlEnumLocked("ISRC1DEC2 Input", "None");
+}
+
+void M86AudioRouter::enableBtScoUplinkMixerLocked() {
+    setCtlEnumLocked("ISRC1 FSH", "SYNCCLK rate 1");
+    setCtlEnumLocked("ISRC1 FSL", "SYNCCLK rate 3");
+    setCtlEnumLocked("ISRC1INT1 Input", "AIF2RX1");
+    setCtlEnumLocked("ISRC1INT2 Input", "AIF2RX2");
+    setCtlEnumLocked("AIF1TX1 Input 1", "ISRC1INT1");
+    setCtlEnumLocked("AIF1TX2 Input 1", "ISRC1INT2");
+    setCtlIntLocked("AIF1TX1 Input 1 Volume", kWm8998Mixer0dB);
+    setCtlIntLocked("AIF1TX2 Input 1 Volume", kWm8998Mixer0dB);
+}
+
+void M86AudioRouter::clearBtScoUplinkMixerLocked() {
+    setCtlEnumLocked("AIF1TX1 Input 1", "None");
+    setCtlEnumLocked("AIF1TX2 Input 1", "None");
+    setCtlEnumLocked("ISRC1INT1 Input", "None");
+    setCtlEnumLocked("ISRC1INT2 Input", "None");
+}
+
+bool M86AudioRouter::openVoicePcmLocked() {
+    if (mPcm == nullptr) {
+        return true;
+    }
+    if (mVoicePcmOut != PcmSessionBackend::kInvalidHandle &&
+        mVoicePcmIn != PcmSessionBackend::kInvalidHandle) {
+        return true;
+    }
+    closeVoicePcmLocked();
+
+    const PcmSessionConfig cfg{
+            .channels = kVoicePcmChannels,
+            .rate = kVoicePcmRateHz,
+            .periodSize = kVoicePcmPeriodSize,
+            .periodCount = kVoicePcmPeriodCount,
+    };
+    const PcmSessionBackend::Handle outHandle =
+            mPcm->openAndPrepare(kAlsaCard, kVoicePcmDevice, /*isCapture=*/false, cfg);
+    if (outHandle == PcmSessionBackend::kInvalidHandle) {
+        LOG(ERROR) << "Failed to open/prepare Voice PCM OUT hw:0," << kVoicePcmDevice;
+        return false;
+    }
+    const PcmSessionBackend::Handle inHandle =
+            mPcm->openAndPrepare(kAlsaCard, kVoicePcmDevice, /*isCapture=*/true, cfg);
+    if (inHandle == PcmSessionBackend::kInvalidHandle) {
+        LOG(ERROR) << "Failed to open/prepare Voice PCM IN hw:0," << kVoicePcmDevice;
+        mPcm->stopAndClose(outHandle);
+        return false;
+    }
+    mVoicePcmOut = outHandle;
+    mVoicePcmIn = inHandle;
+    LOG(INFO) << "Opened Voice Call PCM hw:0," << kVoicePcmDevice << " (OUT+IN, " << cfg.rate
+              << " Hz, " << cfg.channels << " ch)";
+    return true;
+}
+
+void M86AudioRouter::closeVoicePcmLocked() {
+    if (mPcm != nullptr) {
+        if (mVoicePcmOut != PcmSessionBackend::kInvalidHandle) {
+            mPcm->stopAndClose(mVoicePcmOut);
+        }
+        if (mVoicePcmIn != PcmSessionBackend::kInvalidHandle) {
+            mPcm->stopAndClose(mVoicePcmIn);
+        }
+    }
+    if (mVoicePcmOut != PcmSessionBackend::kInvalidHandle ||
+        mVoicePcmIn != PcmSessionBackend::kInvalidHandle) {
+        LOG(INFO) << "Closed Voice Call PCM hw:0," << kVoicePcmDevice;
+    }
+    mVoicePcmOut = PcmSessionBackend::kInvalidHandle;
+    mVoicePcmIn = PcmSessionBackend::kInvalidHandle;
+}
+
+void M86AudioRouter::closeBtScoPcmLocked() {
+    if (mPcm != nullptr) {
+        if (mBtScoPcmOut != PcmSessionBackend::kInvalidHandle) {
+            mPcm->stopAndClose(mBtScoPcmOut);
+        }
+        if (mBtScoPcmIn != PcmSessionBackend::kInvalidHandle) {
+            mPcm->stopAndClose(mBtScoPcmIn);
+        }
+    }
+    if (mBtScoPcmOut != PcmSessionBackend::kInvalidHandle ||
+        mBtScoPcmIn != PcmSessionBackend::kInvalidHandle) {
+        LOG(INFO) << "Closed BT-SCO PCM hw:0," << kBtScoPcmDevice;
+    }
+    mBtScoPcmOut = PcmSessionBackend::kInvalidHandle;
+    mBtScoPcmIn = PcmSessionBackend::kInvalidHandle;
+    mBtScoActiveRateHz = 0;
+}
+
+bool M86AudioRouter::syncBtScoPcmLocked() {
+    const bool needed =
+            (mVoiceCallActive.load(std::memory_order_acquire) &&
+             mActiveVoiceRoute == VoiceCallRoute::BT_SCO) ||
+            (mActivePrimaryPcmRoute == OutputRoute::BT_SCO) ||
+            (mActiveInput == InputRoute::BT_SCO_MIC);
+    if (!needed) {
+        closeBtScoPcmLocked();
+        return true;
+    }
+
+    const unsigned int desiredRate = mBtScoWideband ? kBtScoWbRateHz : kBtScoNbRateHz;
+    if (mPcm == nullptr) {
+        mBtScoActiveRateHz = desiredRate;
+        return true;
+    }
+
+    const bool isOpen = (mBtScoPcmOut != PcmSessionBackend::kInvalidHandle &&
+                         mBtScoPcmIn != PcmSessionBackend::kInvalidHandle);
+    if (isOpen && mBtScoActiveRateHz == desiredRate) {
+        return true;
+    }
+    if (isOpen) {
+        LOG(INFO) << "Reconfiguring BT-SCO PCM hw:0," << kBtScoPcmDevice << " rate: "
+                  << mBtScoActiveRateHz << " -> " << desiredRate << " Hz";
+        closeBtScoPcmLocked();
+    }
+
+    const PcmSessionConfig cfg{
+            .channels = kBtScoPcmChannels,
+            .rate = desiredRate,
+            .periodSize = kBtScoPcmPeriodSize,
+            .periodCount = kBtScoPcmPeriodCount,
+    };
+    const PcmSessionBackend::Handle outHandle =
+            mPcm->openAndPrepare(kAlsaCard, kBtScoPcmDevice, /*isCapture=*/false, cfg);
+    if (outHandle == PcmSessionBackend::kInvalidHandle) {
+        LOG(ERROR) << "Failed to open/prepare BT-SCO PCM OUT hw:0," << kBtScoPcmDevice
+                   << " at " << desiredRate << " Hz";
+        return false;
+    }
+    const PcmSessionBackend::Handle inHandle =
+            mPcm->openAndPrepare(kAlsaCard, kBtScoPcmDevice, /*isCapture=*/true, cfg);
+    if (inHandle == PcmSessionBackend::kInvalidHandle) {
+        LOG(ERROR) << "Failed to open/prepare BT-SCO PCM IN hw:0," << kBtScoPcmDevice
+                   << " at " << desiredRate << " Hz";
+        mPcm->stopAndClose(outHandle);
+        return false;
+    }
+
+    mBtScoPcmOut = outHandle;
+    mBtScoPcmIn = inHandle;
+    mBtScoActiveRateHz = desiredRate;
+    LOG(INFO) << "Opened BT-SCO PCM hw:0," << kBtScoPcmDevice << " (OUT+IN, " << desiredRate
+              << " Hz, " << cfg.channels << " ch)";
+    return true;
 }
 
 bool M86AudioRouter::enableSpeakerDspLocked() {
@@ -549,6 +878,11 @@ bool M86AudioRouter::applyWm8998HeadphoneVolumeLocked() {
 }
 
 void M86AudioRouter::disablePrimaryPcmRouteLocked() {
+    if (mVoiceCallActive.load(std::memory_order_acquire)) {
+        // Never tear down active cellular voice call WM8998 switches from a media stream standby.
+        mActivePrimaryPcmRoute = OutputRoute::NONE;
+        return;
+    }
     switch (mActivePrimaryPcmRoute) {
         case OutputRoute::SPEAKER:
             setCtlIntLocked("Speaker Switch", 0);
@@ -567,6 +901,11 @@ void M86AudioRouter::disablePrimaryPcmRouteLocked() {
             setCtlEnumLocked("HPOUTL Input 1", "None");
             setCtlEnumLocked("HPOUTR Input 1", "None");
             break;
+        case OutputRoute::BT_SCO:
+            clearBtScoDownlinkMixerLocked();
+            mActivePrimaryPcmRoute = OutputRoute::NONE;
+            syncBtScoPcmLocked();
+            return;
         case OutputRoute::HEADPHONE_HIFI:
         case OutputRoute::NONE:
             break;
@@ -601,9 +940,16 @@ bool M86AudioRouter::enableOutputRoute(OutputRoute route) {
         return true;
     }
 
+    if (mVoiceCallActive.load(std::memory_order_acquire)) {
+        // Cellular voice call owns wm8998-aif1, ES705 voice routing, and headphone path.
+        LOG(DEBUG) << "Ignoring media output route " << toString(route)
+                   << " while cellular voice call is active";
+        return true;
+    }
+
     if (route == OutputRoute::HEADPHONE_HIFI) {
         // HEADPHONE_HIFI shares the 3.5mm jack analog switch with HEADPHONE_WM8998,
-        // so tear down HEADPHONE_WM8998 if active, while leaving SPEAKER / EARPIECE untouched.
+        // so tear down HEADPHONE_WM8998 if active, while leaving SPEAKER / EARPIECE / BT_SCO untouched.
         if (mActivePrimaryPcmRoute == OutputRoute::HEADPHONE_WM8998) {
             disablePrimaryPcmRouteLocked();
         }
@@ -626,7 +972,7 @@ bool M86AudioRouter::enableOutputRoute(OutputRoute route) {
         return true;
     }
 
-    // Primary PCM (hw:0,0) routes: SPEAKER, EARPIECE, HEADPHONE_WM8998.
+    // Primary PCM (hw:0,0) routes: SPEAKER, EARPIECE, HEADPHONE_WM8998, BT_SCO.
     // Only HEADPHONE_WM8998 conflicts with HEADPHONE_HIFI (shared 3.5mm analog switch).
     if (route == OutputRoute::HEADPHONE_WM8998 && mHifiRouteActive) {
         disableHifiRouteLocked();
@@ -635,6 +981,8 @@ bool M86AudioRouter::enableOutputRoute(OutputRoute route) {
     if (mActivePrimaryPcmRoute == route) {
         if (route == OutputRoute::HEADPHONE_WM8998) {
             applyWm8998HeadphoneVolumeLocked();
+        } else if (route == OutputRoute::BT_SCO) {
+            syncBtScoPcmLocked();
         }
         return true;
     }
@@ -677,6 +1025,21 @@ bool M86AudioRouter::enableOutputRoute(OutputRoute route) {
             setCtlInt2Locked("HPOUT Digital Switch", 1, 1);
             setCtlIntLocked("Headphone Switch", 1);
             break;
+        case OutputRoute::BT_SCO:
+            // Standalone BT-SCO playback/VoIP downlink: hw:0,0 (48 kHz) -> ES705 DHWPT ->
+            // WM8998 AIF1 -> ISRC1DEC -> AIF2TX (8 kHz NB or 16 kHz WB via hw:0,3).
+            if (!isPdmInputRoute(mActiveInput)) {
+                setCtlEnumLocked("ES705 Route", "DHWPT");
+            }
+            enableBtScoDownlinkMixerLocked();
+            mActivePrimaryPcmRoute = OutputRoute::BT_SCO;
+            if (!syncBtScoPcmLocked()) {
+                LOG(ERROR) << "Failed to start BT-SCO PCM for OutputRoute::BT_SCO; rolling back";
+                clearBtScoDownlinkMixerLocked();
+                mActivePrimaryPcmRoute = OutputRoute::NONE;
+                return false;
+            }
+            return true;
         case OutputRoute::HEADPHONE_HIFI:
         case OutputRoute::NONE:
             break;
@@ -701,6 +1064,11 @@ void M86AudioRouter::disableOutputRoute(OutputRoute route) {
 }
 
 void M86AudioRouter::disableInputRouteLocked() {
+    if (mVoiceCallActive.load(std::memory_order_acquire)) {
+        // Never disturb active cellular voice call mic/ES705/AIF2 state from capture standby.
+        mActiveInput = InputRoute::NONE;
+        return;
+    }
     switch (mActiveInput) {
         case InputRoute::MAIN_MIC:
         case InputRoute::BACK_MIC:
@@ -715,6 +1083,12 @@ void M86AudioRouter::disableInputRouteLocked() {
             setCtlEnumLocked("AIF1TX2 Input 1", "None");
             setCtlEnumLocked("ES705 Route", "DHWPT");
             break;
+        case InputRoute::BT_SCO_MIC:
+            clearBtScoUplinkMixerLocked();
+            setCtlEnumLocked("ES705 Route", "DHWPT");
+            mActiveInput = InputRoute::NONE;
+            syncBtScoPcmLocked();
+            return;
         case InputRoute::NONE:
             break;
     }
@@ -727,7 +1101,15 @@ bool M86AudioRouter::enableInputRoute(InputRoute route) {
         LOG(ERROR) << __func__ << ": mixer unavailable";
         return false;
     }
+    if (mVoiceCallActive.load(std::memory_order_acquire)) {
+        LOG(DEBUG) << "Ignoring capture input route " << toString(route)
+                   << " while cellular voice call is active";
+        return true;
+    }
     if (mActiveInput == route) {
+        if (route == InputRoute::BT_SCO_MIC) {
+            syncBtScoPcmLocked();
+        }
         return true;
     }
 
@@ -788,6 +1170,22 @@ bool M86AudioRouter::enableInputRoute(InputRoute route) {
                 return false;
             }
             break;
+        }
+        case InputRoute::BT_SCO_MIC: {
+            // Standalone BT-SCO VoIP mic uplink: BCM43455 BT PCM (8/16 kHz via hw:0,3) ->
+            // WM8998 AIF2RX -> ISRC1INT -> AIF1TX (48 kHz) -> ES705 DHWPT -> hw:0,0 capture.
+            setCtlIntLocked("Main Mic Switch", 0);
+            setCtlIntLocked("Headset Mic Switch", 0);
+            setCtlEnumLocked("ES705 Route", "DHWPT");
+            enableBtScoUplinkMixerLocked();
+            mActiveInput = InputRoute::BT_SCO_MIC;
+            if (!syncBtScoPcmLocked()) {
+                LOG(ERROR) << "Failed to start BT-SCO PCM for InputRoute::BT_SCO_MIC; rolling back";
+                clearBtScoUplinkMixerLocked();
+                mActiveInput = InputRoute::NONE;
+                return false;
+            }
+            return true;
         }
         case InputRoute::NONE:
             break;
@@ -959,6 +1357,508 @@ bool M86AudioRouter::isOutputRouteActive(OutputRoute route) const {
 InputRoute M86AudioRouter::activeInputRoute() const {
     std::lock_guard<std::mutex> guard(mLock);
     return mActiveInput;
+}
+
+bool M86AudioRouter::applyVoiceHeadphoneVolumeLocked() {
+    if (mActiveVoiceRoute != VoiceCallRoute::WIRED_HEADPHONE &&
+        mActiveVoiceRoute != VoiceCallRoute::WIRED_HEADSET) {
+        return true;
+    }
+    const int vol = computeWm8998DigitalVolume(mVoiceVolume);
+    return setCtlInt2Locked("HPOUT Digital Volume", vol, vol);
+}
+
+void M86AudioRouter::applyVoiceVolumeToModemLocked() {
+    if (mSitril == nullptr) {
+        return;
+    }
+    VoiceCallRoute route = VoiceCallRoute::NONE;
+    float vol = 1.0f;
+    {
+        std::lock_guard<std::mutex> guard(mLock);
+        if (!mVoiceCallActive.load(std::memory_order_acquire)) {
+            return;
+        }
+        route = mActiveVoiceRoute;
+        vol = mVoiceVolume;
+    }
+    const bool fixedMax = isFixedMaxCpVolumeRoute(route);
+    (void)mSitril->setVoiceVolume(vol, fixedMax);
+}
+
+void M86AudioRouter::clearVoiceCallRouteLocked() {
+    const VoiceCallRoute prev = mActiveVoiceRoute;
+    if (prev == VoiceCallRoute::NONE) {
+        return;
+    }
+
+    setCtlEnumLocked("ES705 Route", "DHWPT");
+    switch (prev) {
+        case VoiceCallRoute::EARPIECE:
+            setCtlIntLocked("Earpiece Switch", 0);
+            setCtlIntLocked("EPOUT Digital Switch", 0);
+            setCtlEnumLocked("EPOUT Input 1", "None");
+            setCtlEnumLocked("EPOUT Input 2", "None");
+            setCtlIntLocked("EPOUT Input 1 Volume", kWm8998MixerMinus6dB);
+            setCtlIntLocked("EPOUT Input 2 Volume", kWm8998MixerMinus6dB);
+            setCtlIntLocked("Main Mic Switch", 0);
+            setCtlEnumLocked("AIF1TX1 Input 1", "None");
+            setCtlEnumLocked("AIF1TX2 Input 1", "None");
+            break;
+        case VoiceCallRoute::SPEAKER:
+            setCtlIntLocked("Speaker Switch", 0);
+            setCtlIntLocked("Main Mic Switch", 0);
+            setCtlEnumLocked("AIF3TX1 Input 1", "None");
+            setCtlEnumLocked("AIF3TX2 Input 1", "None");
+            setCtlEnumLocked("ISRC2INT1 Input", "None");
+            setCtlEnumLocked("ISRC2INT2 Input", "None");
+            setCtlEnumLocked("AIF1TX1 Input 1", "None");
+            setCtlEnumLocked("AIF1TX2 Input 1", "None");
+            break;
+        case VoiceCallRoute::WIRED_HEADPHONE:
+            setCtlIntLocked("Headphone Switch", 0);
+            setCtlInt2Locked("HPOUT Digital Switch", 0, 0);
+            setCtlInt2Locked("HPOUT Digital Volume", kWm8998Digital0dB, kWm8998Digital0dB);
+            setCtlEnumLocked("HPOUTL Input 1", "None");
+            setCtlEnumLocked("HPOUTR Input 1", "None");
+            setCtlIntLocked("Main Mic Switch", 0);
+            setCtlEnumLocked("AIF1TX1 Input 1", "None");
+            setCtlEnumLocked("AIF1TX2 Input 1", "None");
+            break;
+        case VoiceCallRoute::WIRED_HEADSET:
+            setCtlIntLocked("Headphone Switch", 0);
+            setCtlInt2Locked("HPOUT Digital Switch", 0, 0);
+            setCtlInt2Locked("HPOUT Digital Volume", kWm8998Digital0dB, kWm8998Digital0dB);
+            setCtlEnumLocked("HPOUTL Input 1", "None");
+            setCtlEnumLocked("HPOUTR Input 1", "None");
+            setCtlIntLocked("Headset Mic Switch", 0);
+            setCtlEnumLocked("AIF1TX1 Input 1", "None");
+            setCtlEnumLocked("AIF1TX2 Input 1", "None");
+            break;
+        case VoiceCallRoute::BT_SCO:
+            clearBtScoDownlinkMixerLocked();
+            clearBtScoUplinkMixerLocked();
+            break;
+        case VoiceCallRoute::NONE:
+            break;
+    }
+
+    mActiveVoiceRoute = VoiceCallRoute::NONE;
+    syncBtScoPcmLocked();
+}
+
+bool M86AudioRouter::applyVoiceCallRouteLocked(VoiceCallRoute route) {
+    if (route == VoiceCallRoute::NONE) {
+        route = VoiceCallRoute::EARPIECE;
+    }
+    if (!ensureMixerLocked()) {
+        LOG(ERROR) << __func__ << ": mixer unavailable";
+        return false;
+    }
+
+    if (mActiveVoiceRoute == route) {
+        setCtlEnumLocked("ES705 Route",
+                         es705VoiceRouteName(route, mVoiceWideband, mBtScoNrecEnabled));
+        if (route == VoiceCallRoute::WIRED_HEADPHONE || route == VoiceCallRoute::WIRED_HEADSET) {
+            applyVoiceHeadphoneVolumeLocked();
+        } else if (route == VoiceCallRoute::BT_SCO) {
+            syncBtScoPcmLocked();
+        }
+        return true;
+    }
+
+    if (mActiveVoiceRoute != VoiceCallRoute::NONE) {
+        clearVoiceCallRouteLocked();
+    }
+
+    const char* es705Route = es705VoiceRouteName(route, mVoiceWideband, mBtScoNrecEnabled);
+    LOG(INFO) << "Enabling cellular voice route: " << toString(route)
+              << " (es705='" << es705Route << "', wb=" << mVoiceWideband
+              << ", btNrec=" << mBtScoNrecEnabled << ", btWb=" << mBtScoWideband << ")";
+
+    switch (route) {
+        case VoiceCallRoute::EARPIECE:
+            setCtlIntLocked("Headset Mic Switch", 0);
+            setCtlEnumLocked("AIF1TX1 Input 1", "None");
+            setCtlEnumLocked("AIF1TX2 Input 1", "None");
+            setCtlEnumLocked("EPOUT Input 1", "AIF1RX1");
+            setCtlEnumLocked("EPOUT Input 2", "None");
+            setCtlIntLocked("EPOUT Input 1 Volume", kWm8998Mixer0dB);
+            setCtlIntLocked("EPOUT Digital Volume", kWm8998Digital0dB);
+            setCtlIntLocked("EPOUT Digital Switch", 1);
+            setCtlIntLocked("Earpiece Switch", 1);
+            setCtlIntLocked("Main Mic Switch", 1);
+            setCtlEnumLocked("ES705 Route", es705Route);
+            mActiveVoiceRoute = VoiceCallRoute::EARPIECE;
+            break;
+
+        case VoiceCallRoute::SPEAKER:
+            // Cellular speakerphone (16 kHz AIF1 -> ISRC2INT -> 48 kHz AIF3 -> TFA9890).
+            // TFA9890 CoolFlux is playback-only, so feed 16 kHz AIF1RX1 back on AIF1TX1
+            // as the bit-exact acoustic echo cancellation (AEC) reference for ES705 FT.
+            clearSpeakerDspLocked();
+            setCtlIntLocked("Headset Mic Switch", 0);
+            setCtlEnumLocked("ISRC2 FSH", "SYNCCLK rate 2");
+            setCtlEnumLocked("ISRC2 FSL", "SYNCCLK rate 1");
+            setCtlEnumLocked("ISRC2INT1 Input", "AIF1RX1");
+            setCtlEnumLocked("ISRC2INT2 Input", "AIF1RX2");
+            setCtlEnumLocked("AIF3TX1 Input 1", "ISRC2INT1");
+            setCtlIntLocked("AIF3TX1 Input 1 Volume", kWm8998Mixer0dB);
+            setCtlEnumLocked("AIF3TX2 Input 1", "ISRC2INT2");
+            setCtlIntLocked("AIF3TX2 Input 1 Volume", kWm8998Mixer0dB);
+            setCtlEnumLocked("Amp Input", "Left");
+            setCtlIntLocked("Speaker Switch", 1);
+            setCtlEnumLocked("AIF1TX1 Input 1", "AIF1RX1");
+            setCtlIntLocked("AIF1TX1 Input 1 Volume", kWm8998Mixer0dB);
+            setCtlEnumLocked("AIF1TX2 Input 1", "None");
+            setCtlIntLocked("Main Mic Switch", 1);
+            setCtlEnumLocked("ES705 Route", es705Route);
+            mActiveVoiceRoute = VoiceCallRoute::SPEAKER;
+            break;
+
+        case VoiceCallRoute::WIRED_HEADPHONE:
+            // 3-pole wired headphone: mono ES705 voice on AIF1RX1 routed to both L/R ears
+            // over WM8998 HPOUT, with built-in PDM microphone uplink.
+            setCtlEnumLocked("Headphone Path", "WM8998");
+            setCtlIntLocked("HiFi DAC Power Switch", 0);
+            setCtlIntLocked("Headset Mic Switch", 0);
+            setCtlEnumLocked("AIF1TX1 Input 1", "None");
+            setCtlEnumLocked("AIF1TX2 Input 1", "None");
+            setCtlEnumLocked("HPOUTL Input 1", "AIF1RX1");
+            setCtlEnumLocked("HPOUTR Input 1", "AIF1RX1");
+            setCtlIntLocked("HPOUTL Input 1 Volume", kWm8998Mixer0dB);
+            setCtlIntLocked("HPOUTR Input 1 Volume", kWm8998Mixer0dB);
+            mActiveVoiceRoute = VoiceCallRoute::WIRED_HEADPHONE;
+            applyVoiceHeadphoneVolumeLocked();
+            setCtlInt2Locked("HPOUT Digital Switch", 1, 1);
+            setCtlIntLocked("Headphone Switch", 1);
+            setCtlIntLocked("Main Mic Switch", 1);
+            setCtlEnumLocked("ES705 Route", es705Route);
+            break;
+
+        case VoiceCallRoute::WIRED_HEADSET:
+            // 4-pole CTIA wired headset: mono voice on AIF1RX1 to both ears + IN2B mic uplink.
+            setCtlEnumLocked("Headphone Path", "WM8998");
+            setCtlIntLocked("HiFi DAC Power Switch", 0);
+            setCtlIntLocked("Main Mic Switch", 0);
+            setCtlEnumLocked("HPOUTL Input 1", "AIF1RX1");
+            setCtlEnumLocked("HPOUTR Input 1", "AIF1RX1");
+            setCtlIntLocked("HPOUTL Input 1 Volume", kWm8998Mixer0dB);
+            setCtlIntLocked("HPOUTR Input 1 Volume", kWm8998Mixer0dB);
+            mActiveVoiceRoute = VoiceCallRoute::WIRED_HEADSET;
+            applyVoiceHeadphoneVolumeLocked();
+            setCtlInt2Locked("HPOUT Digital Switch", 1, 1);
+            setCtlIntLocked("Headphone Switch", 1);
+            setCtlEnumLocked("IN2 Mux", "B");
+            setCtlIntLocked("IN2 Volume", kHeadsetMicPgaVolume);
+            setCtlIntLocked("IN2 Digital Volume", kWm8998Digital0dB);
+            setCtlIntLocked("IN2 HPF Switch", 1);
+            setCtlEnumLocked("AIF1TX1 Input 1", "IN2L");
+            setCtlEnumLocked("AIF1TX2 Input 1", "IN2L");
+            setCtlIntLocked("AIF1TX1 Input 1 Volume", kWm8998Mixer0dB);
+            setCtlIntLocked("AIF1TX2 Input 1 Volume", kWm8998Mixer0dB);
+            setCtlIntLocked("Headset Mic Switch", 1);
+            setCtlEnumLocked("ES705 Route", es705Route);
+            break;
+
+        case VoiceCallRoute::BT_SCO:
+            // Cellular voice over BT-SCO: ES705 Port D (16 kHz) <-> WM8998 AIF1 <-> ISRC1 <->
+            // WM8998 AIF2 (8 kHz CVSD or 16 kHz mSBC via hw:0,3) <-> BCM43455 BT PCM.
+            setCtlIntLocked("Main Mic Switch", 0);
+            setCtlIntLocked("Headset Mic Switch", 0);
+            enableBtScoDownlinkMixerLocked();
+            enableBtScoUplinkMixerLocked();
+            setCtlEnumLocked("ES705 Route", es705Route);
+            mActiveVoiceRoute = VoiceCallRoute::BT_SCO;
+            if (!syncBtScoPcmLocked()) {
+                LOG(ERROR) << "Failed to open BT-SCO PCM hw:0," << kBtScoPcmDevice
+                           << " for cellular voice BT-SCO; rolling back route";
+                clearVoiceCallRouteLocked();
+                return false;
+            }
+            break;
+
+        case VoiceCallRoute::NONE:
+            break;
+    }
+
+    return true;
+}
+
+void M86AudioRouter::setAudioMode(M86AudioMode mode) {
+    mAudioMode.store(mode, std::memory_order_release);
+}
+
+bool M86AudioRouter::startVoiceCall(VoiceCallRoute initialRoute) {
+    std::lock_guard<std::mutex> voiceGuard(mVoiceLock);
+    mAudioMode.store(M86AudioMode::IN_CALL, std::memory_order_release);
+
+    if (mVoiceCallActive.load(std::memory_order_acquire)) {
+        if (initialRoute != VoiceCallRoute::NONE) {
+            bool changed = false;
+            {
+                std::lock_guard<std::mutex> guard(mLock);
+                mRequestedVoiceRoute = initialRoute;
+                if (mActiveVoiceRoute != initialRoute) {
+                    if (!applyVoiceCallRouteLocked(initialRoute)) {
+                        return false;
+                    }
+                    changed = true;
+                }
+            }
+            if (changed) {
+                applyVoiceVolumeToModemLocked();
+            }
+        }
+        return true;
+    }
+
+    // Seed initial WB-AMR state from RIL system property (set by RilBridge on unsol 6004).
+    const bool propWb = mProps ? mProps->getBool(kPropVoiceCallWb, false) : false;
+
+    // Step 1: Enable Shannon 333 CP voice I2S clock BEFORE opening hw:0,2 (Flyme 8 sequence).
+    bool cpClockStarted = false;
+    if (mSitril != nullptr) {
+        cpClockStarted = mSitril->setAudioClock(true);
+        if (cpClockStarted && mClockSettleDelayMs > 0) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(mClockSettleDelayMs));
+        }
+    }
+
+    // Step 2: Tear down any lingering media routes, open hw:0,2 Voice PCM, and program route.
+    VoiceCallRoute targetRoute = VoiceCallRoute::EARPIECE;
+    bool micMuted = false;
+    bool hwStarted = false;
+    {
+        std::lock_guard<std::mutex> guard(mLock);
+        if (!ensureMixerLocked()) {
+            LOG(ERROR) << __func__ << ": mixer unavailable";
+        } else {
+            // Defensively clear any remaining media/Hi-Fi routes (keeps Headphone Path on WM8998).
+            disableOutputRouteLocked();
+            disableInputRouteLocked();
+
+            if (mProps != nullptr) {
+                mVoiceWideband = propWb;
+            }
+            if (initialRoute != VoiceCallRoute::NONE) {
+                mRequestedVoiceRoute = initialRoute;
+            }
+            targetRoute = (mRequestedVoiceRoute != VoiceCallRoute::NONE) ? mRequestedVoiceRoute
+                                                                         : VoiceCallRoute::EARPIECE;
+
+            if (!openVoicePcmLocked()) {
+                LOG(ERROR) << __func__ << ": failed to open Voice Call PCM hw:0,"
+                           << kVoicePcmDevice;
+            } else {
+                mVoiceCallActive.store(true, std::memory_order_release);
+                if (!applyVoiceCallRouteLocked(targetRoute)) {
+                    mVoiceCallActive.store(false, std::memory_order_release);
+                    closeVoicePcmLocked();
+                } else {
+                    micMuted = mMicMuted;
+                    hwStarted = true;
+                }
+            }
+        }
+    }
+
+    if (!hwStarted) {
+        if (cpClockStarted && mSitril != nullptr) {
+            (void)mSitril->setAudioClock(false);
+        }
+        return false;
+    }
+
+    // Step 3: Apply CP voice volume & mute state outside mLock.
+    applyVoiceVolumeToModemLocked();
+    if (micMuted && mSitril != nullptr) {
+        (void)mSitril->setMute(true);
+    }
+    LOG(INFO) << "Cellular voice call STARTED (route=" << toString(targetRoute)
+              << ", wb=" << isVoiceWideband() << ", cpClock=" << cpClockStarted << ")";
+    return true;
+}
+
+void M86AudioRouter::endVoiceCall() {
+    std::lock_guard<std::mutex> voiceGuard(mVoiceLock);
+    bool wasActive = false;
+    bool wasMuted = false;
+    {
+        std::lock_guard<std::mutex> guard(mLock);
+        wasActive = mVoiceCallActive.load(std::memory_order_acquire);
+        if (!wasActive) {
+            closeVoicePcmLocked();
+            return;
+        }
+        wasMuted = mMicMuted;
+        clearVoiceCallRouteLocked();
+        mVoiceCallActive.store(false, std::memory_order_release);
+        closeVoicePcmLocked();
+        syncBtScoPcmLocked();
+    }
+
+    if (mSitril != nullptr) {
+        if (wasMuted) {
+            (void)mSitril->setMute(false);
+        }
+        (void)mSitril->setAudioClock(false);
+    }
+    LOG(INFO) << "Cellular voice call ENDED";
+}
+
+bool M86AudioRouter::setVoiceCallRoute(VoiceCallRoute route) {
+    std::lock_guard<std::mutex> voiceGuard(mVoiceLock);
+    bool switchedActiveCall = false;
+    {
+        std::lock_guard<std::mutex> guard(mLock);
+        if (route == VoiceCallRoute::NONE) {
+            if (!mVoiceCallActive.load(std::memory_order_acquire)) {
+                mRequestedVoiceRoute = VoiceCallRoute::NONE;
+            }
+            return true;
+        }
+        mRequestedVoiceRoute = route;
+        if (!mVoiceCallActive.load(std::memory_order_acquire)) {
+            return true;
+        }
+        if (mActiveVoiceRoute == route) {
+            return true;
+        }
+        if (!applyVoiceCallRouteLocked(route)) {
+            return false;
+        }
+        switchedActiveCall = true;
+    }
+
+    if (switchedActiveCall) {
+        applyVoiceVolumeToModemLocked();
+    }
+    return true;
+}
+
+bool M86AudioRouter::setVoiceVolume(float linearVol) {
+    const float clamped =
+            std::isfinite(linearVol) ? std::clamp(linearVol, 0.0f, 1.0f) : 1.0f;
+    std::lock_guard<std::mutex> voiceGuard(mVoiceLock);
+    bool active = false;
+    {
+        std::lock_guard<std::mutex> guard(mLock);
+        mVoiceVolume = clamped;
+        active = mVoiceCallActive.load(std::memory_order_acquire);
+        if (active) {
+            applyVoiceHeadphoneVolumeLocked();
+        }
+    }
+    if (active) {
+        applyVoiceVolumeToModemLocked();
+    }
+    return true;
+}
+
+bool M86AudioRouter::setVoiceWideband(bool wideband) {
+    std::lock_guard<std::mutex> voiceGuard(mVoiceLock);
+    std::lock_guard<std::mutex> guard(mLock);
+    if (mVoiceWideband == wideband) {
+        return true;
+    }
+    mVoiceWideband = wideband;
+    LOG(INFO) << "Cellular voice codec bandwidth updated: " << (wideband ? "WB (AMR-WB)" : "NB (AMR-NB)");
+    if (mVoiceCallActive.load(std::memory_order_acquire) &&
+        mActiveVoiceRoute != VoiceCallRoute::NONE) {
+        return setCtlEnumLocked(
+                "ES705 Route",
+                es705VoiceRouteName(mActiveVoiceRoute, mVoiceWideband, mBtScoNrecEnabled));
+    }
+    return true;
+}
+
+bool M86AudioRouter::setMicMute(bool muted) {
+    std::lock_guard<std::mutex> voiceGuard(mVoiceLock);
+    bool active = false;
+    {
+        std::lock_guard<std::mutex> guard(mLock);
+        mMicMuted = muted;
+        active = mVoiceCallActive.load(std::memory_order_acquire);
+    }
+    LOG(INFO) << "Mic mute set to " << (muted ? "1" : "0") << " (inCall=" << active << ")";
+    if (active && mSitril != nullptr) {
+        return mSitril->setMute(muted);
+    }
+    return true;
+}
+
+bool M86AudioRouter::setBtScoConfig(bool enabled, bool nrecEnabled, bool wideband) {
+    std::lock_guard<std::mutex> voiceGuard(mVoiceLock);
+    std::lock_guard<std::mutex> guard(mLock);
+    const bool nrecChanged = (mBtScoNrecEnabled != nrecEnabled);
+    const bool wbChanged = (mBtScoWideband != wideband);
+    mBtScoEnabled = enabled;
+    mBtScoNrecEnabled = nrecEnabled;
+    mBtScoWideband = wideband;
+
+    LOG(INFO) << "BT-SCO config updated: enabled=" << enabled << " nrec=" << nrecEnabled
+              << " wb=" << wideband << " (rate=" << (wideband ? kBtScoWbRateHz : kBtScoNbRateHz)
+              << " Hz)";
+
+    bool ok = true;
+    if (mVoiceCallActive.load(std::memory_order_acquire) &&
+        mActiveVoiceRoute == VoiceCallRoute::BT_SCO && nrecChanged) {
+        ok &= setCtlEnumLocked(
+                "ES705 Route",
+                es705VoiceRouteName(VoiceCallRoute::BT_SCO, mVoiceWideband, mBtScoNrecEnabled));
+    }
+    if (wbChanged || mBtScoPcmOut != PcmSessionBackend::kInvalidHandle) {
+        ok &= syncBtScoPcmLocked();
+    }
+    return ok;
+}
+
+void M86AudioRouter::setClockSettleDelayMs(int delayMs) {
+    std::lock_guard<std::mutex> voiceGuard(mVoiceLock);
+    mClockSettleDelayMs = std::max(0, delayMs);
+}
+
+VoiceCallRoute M86AudioRouter::activeVoiceCallRoute() const {
+    std::lock_guard<std::mutex> guard(mLock);
+    return mActiveVoiceRoute;
+}
+
+bool M86AudioRouter::isVoiceWideband() const {
+    std::lock_guard<std::mutex> guard(mLock);
+    return mVoiceWideband;
+}
+
+bool M86AudioRouter::isBtScoWideband() const {
+    std::lock_guard<std::mutex> guard(mLock);
+    return mBtScoWideband;
+}
+
+bool M86AudioRouter::isBtScoNrecEnabled() const {
+    std::lock_guard<std::mutex> guard(mLock);
+    return mBtScoNrecEnabled;
+}
+
+bool M86AudioRouter::isMicMuted() const {
+    std::lock_guard<std::mutex> guard(mLock);
+    return mMicMuted;
+}
+
+bool M86AudioRouter::isVoicePcmOpen() const {
+    std::lock_guard<std::mutex> guard(mLock);
+    return mVoicePcmOut != PcmSessionBackend::kInvalidHandle &&
+           mVoicePcmIn != PcmSessionBackend::kInvalidHandle;
+}
+
+bool M86AudioRouter::isBtScoPcmOpen() const {
+    std::lock_guard<std::mutex> guard(mLock);
+    return mBtScoPcmOut != PcmSessionBackend::kInvalidHandle &&
+           mBtScoPcmIn != PcmSessionBackend::kInvalidHandle;
+}
+
+unsigned int M86AudioRouter::btScoActiveRateHz() const {
+    std::lock_guard<std::mutex> guard(mLock);
+    return mBtScoActiveRateHz;
 }
 
 }  // namespace aidl::android::hardware::audio::core::m86

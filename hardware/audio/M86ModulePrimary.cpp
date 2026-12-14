@@ -7,28 +7,49 @@
 
 #include "M86ModulePrimary.h"
 
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <condition_variable>
+#include <cstring>
+#include <functional>
+#include <thread>
+#include <vector>
+
+#include <sys/system_properties.h>
+
 #include <Utils.h>
+#include <aidl/android/hardware/audio/core/BnBluetooth.h>
+#include <aidl/android/hardware/audio/core/BnTelephony.h>
+#include <aidl/android/media/audio/common/AudioDevice.h>
 #include <aidl/android/media/audio/common/AudioIoFlags.h>
+#include <aidl/android/media/audio/common/AudioMode.h>
 #include <aidl/android/media/audio/common/AudioOutputFlags.h>
 #include <aidl/android/media/audio/common/Boolean.h>
+#include <aidl/android/media/audio/common/Float.h>
 #include <aidl/android/media/audio/common/Int.h>
 #include <android-base/logging.h>
+#include <android-base/properties.h>
 
 #include "M86AudioDeviceRouting.h"
 #include "M86AudioDsp.h"
-#include "core-impl/Telephony.h"
+#include "SitrilAudioBridge.h"
 
 using aidl::android::hardware::audio::common::isBitPositionFlagSet;
+using aidl::android::hardware::audio::common::isValidAudioMode;
 using aidl::android::hardware::audio::common::SinkMetadata;
 using aidl::android::hardware::audio::common::SourceMetadata;
+using aidl::android::media::audio::common::AudioDevice;
 using aidl::android::media::audio::common::AudioDeviceDescription;
 using aidl::android::media::audio::common::AudioIoFlags;
+using aidl::android::media::audio::common::AudioMode;
 using aidl::android::media::audio::common::AudioOffloadInfo;
 using aidl::android::media::audio::common::AudioOutputFlags;
 using aidl::android::media::audio::common::AudioPort;
 using aidl::android::media::audio::common::AudioPortConfig;
 using aidl::android::media::audio::common::AudioPortExt;
 using aidl::android::media::audio::common::Boolean;
+using aidl::android::media::audio::common::Float;
 using aidl::android::media::audio::common::Int;
 using aidl::android::media::audio::common::MicrophoneInfo;
 
@@ -51,20 +72,552 @@ bool hasPrimaryOutputFlag(const AudioIoFlags& flags) {
            isBitPositionFlagSet(flags.get<AudioIoFlags::Tag::output>(), AudioOutputFlags::PRIMARY);
 }
 
+M86AudioMode toRouterAudioMode(AudioMode mode) {
+    switch (mode) {
+        case AudioMode::RINGTONE:
+            return M86AudioMode::RINGTONE;
+        case AudioMode::IN_CALL:
+            return M86AudioMode::IN_CALL;
+        case AudioMode::IN_COMMUNICATION:
+            return M86AudioMode::IN_COMMUNICATION;
+        default:
+            return M86AudioMode::NORMAL;
+    }
+}
+
+const AudioPortConfig* findPortConfigById(const std::vector<AudioPortConfig>& configs,
+                                          int32_t id) {
+    for (const auto& cfg : configs) {
+        if (cfg.id == id) {
+            return &cfg;
+        }
+    }
+    return nullptr;
+}
+
 }  // namespace
+
+// -----------------------------------------------------------------------------
+// M86Telephony (ITelephony AIDL implementation for Shannon 333 CS voice calls)
+// -----------------------------------------------------------------------------
+
+class M86Telephony final : public BnTelephony {
+  public:
+    using AudioModeHandler = std::function<void(AudioMode)>;
+
+    M86Telephony(std::shared_ptr<M86AudioRouter> router, AudioModeHandler onModeChanged)
+        : mRouter(std::move(router)), mOnModeChanged(std::move(onModeChanged)) {
+        mTelecomConfig.voiceVolume = Float{static_cast<float>(TelecomConfig::VOICE_VOLUME_MAX)};
+        mTelecomConfig.ttyMode = TelecomConfig::TtyMode::OFF;
+        mTelecomConfig.isHacEnabled = Boolean{false};
+    }
+
+    void detach() {
+        std::lock_guard<std::mutex> guard(mLock);
+        mOnModeChanged = nullptr;
+    }
+
+    ndk::ScopedAStatus getSupportedAudioModes(std::vector<AudioMode>* _aidl_return) override {
+        if (_aidl_return == nullptr) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+        *_aidl_return = mSupportedAudioModes;
+        return ndk::ScopedAStatus::ok();
+    }
+
+    ndk::ScopedAStatus switchAudioMode(AudioMode in_mode) override {
+        if (!isValidAudioMode(in_mode)) {
+            LOG(ERROR) << __func__ << ": invalid audio mode " << toString(in_mode);
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+        if (std::find(mSupportedAudioModes.begin(), mSupportedAudioModes.end(), in_mode) ==
+            mSupportedAudioModes.end()) {
+            LOG(ERROR) << __func__ << ": unsupported audio mode " << toString(in_mode);
+            return ndk::ScopedAStatus::fromExceptionCode(EX_UNSUPPORTED_OPERATION);
+        }
+
+        AudioModeHandler handler;
+        {
+            std::lock_guard<std::mutex> guard(mLock);
+            mCurrentMode = in_mode;
+            handler = mOnModeChanged;
+        }
+
+        LOG(INFO) << "ITelephony::switchAudioMode -> " << toString(in_mode);
+        if (handler) {
+            handler(in_mode);
+        }
+        return ndk::ScopedAStatus::ok();
+    }
+
+    ndk::ScopedAStatus setTelecomConfig(const TelecomConfig& in_config,
+                                        TelecomConfig* _aidl_return) override {
+        if (_aidl_return == nullptr) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+        if (in_config.voiceVolume.has_value()) {
+            const float vol = in_config.voiceVolume->value;
+            if (!std::isfinite(vol) ||
+                vol < static_cast<float>(TelecomConfig::VOICE_VOLUME_MIN) ||
+                vol > static_cast<float>(TelecomConfig::VOICE_VOLUME_MAX)) {
+                LOG(ERROR) << __func__ << ": invalid voice volume " << vol;
+                return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+            }
+        }
+
+        std::optional<float> updatedVolume;
+        {
+            std::lock_guard<std::mutex> guard(mLock);
+            if (in_config.voiceVolume.has_value()) {
+                mTelecomConfig.voiceVolume = in_config.voiceVolume;
+                updatedVolume = in_config.voiceVolume->value;
+            }
+            if (in_config.ttyMode != TelecomConfig::TtyMode::UNSPECIFIED) {
+                mTelecomConfig.ttyMode = in_config.ttyMode;
+            }
+            if (in_config.isHacEnabled.has_value()) {
+                mTelecomConfig.isHacEnabled = in_config.isHacEnabled;
+            }
+            *_aidl_return = mTelecomConfig;
+        }
+
+        if (updatedVolume.has_value() && mRouter != nullptr) {
+            LOG(INFO) << "ITelephony::setTelecomConfig voiceVolume=" << *updatedVolume;
+            mRouter->setVoiceVolume(*updatedVolume);
+        }
+        return ndk::ScopedAStatus::ok();
+    }
+
+  private:
+    const std::vector<AudioMode> mSupportedAudioModes = {
+            AudioMode::NORMAL,
+            AudioMode::RINGTONE,
+            AudioMode::IN_CALL,
+            AudioMode::IN_COMMUNICATION,
+    };
+
+    std::shared_ptr<M86AudioRouter> mRouter;
+    std::mutex mLock;
+    AudioModeHandler mOnModeChanged GUARDED_BY(mLock);
+    TelecomConfig mTelecomConfig GUARDED_BY(mLock);
+    AudioMode mCurrentMode GUARDED_BY(mLock) = AudioMode::NORMAL;
+};
+
+// -----------------------------------------------------------------------------
+// M86Bluetooth (IBluetooth AIDL implementation for BT-SCO NB/WB & NREC)
+// -----------------------------------------------------------------------------
+
+class M86Bluetooth final : public BnBluetooth {
+  public:
+    using ParamsUpdatedHandler = std::function<void()>;
+
+    M86Bluetooth(std::shared_ptr<M86AudioRouter> router, ParamsUpdatedHandler onParamsUpdated)
+        : mRouter(std::move(router)), mOnParamsUpdated(std::move(onParamsUpdated)) {
+        mScoConfig.isEnabled = Boolean{false};
+        mScoConfig.isNrecEnabled = Boolean{true};
+        mScoConfig.mode = ScoConfig::Mode::SCO;
+
+        mHfpConfig.isEnabled = Boolean{false};
+        mHfpConfig.sampleRate = Int{static_cast<int32_t>(M86AudioRouter::kBtScoWbRateHz)};
+        mHfpConfig.volume = Float{static_cast<float>(HfpConfig::VOLUME_MAX)};
+    }
+
+    void detach() {
+        std::lock_guard<std::mutex> guard(mLock);
+        mOnParamsUpdated = nullptr;
+    }
+
+    ndk::ScopedAStatus setScoConfig(const ScoConfig& in_config, ScoConfig* _aidl_return) override {
+        if (_aidl_return == nullptr) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+
+        bool updated = false;
+        bool enabled = false;
+        bool nrecEnabled = true;
+        bool wideband = false;
+        ParamsUpdatedHandler handler;
+        {
+            std::lock_guard<std::mutex> guard(mLock);
+            if (in_config.isEnabled.has_value()) {
+                mScoConfig.isEnabled = in_config.isEnabled;
+                updated = true;
+            }
+            if (in_config.isNrecEnabled.has_value()) {
+                mScoConfig.isNrecEnabled = in_config.isNrecEnabled;
+                updated = true;
+            }
+            if (in_config.mode != ScoConfig::Mode::UNSPECIFIED) {
+                mScoConfig.mode = in_config.mode;
+                updated = true;
+            }
+            if (in_config.debugName.has_value()) {
+                mScoConfig.debugName = in_config.debugName;
+                updated = true;
+            }
+            enabled = mScoConfig.isEnabled.has_value() && mScoConfig.isEnabled->value;
+            nrecEnabled = !mScoConfig.isNrecEnabled.has_value() || mScoConfig.isNrecEnabled->value;
+            wideband = (mScoConfig.mode == ScoConfig::Mode::SCO_WB ||
+                        mScoConfig.mode == ScoConfig::Mode::SCO_SWB);
+            handler = mOnParamsUpdated;
+            *_aidl_return = mScoConfig;
+        }
+
+        if (updated) {
+            LOG(INFO) << "IBluetooth::setScoConfig enabled=" << enabled << " nrec=" << nrecEnabled
+                      << " wb=" << wideband;
+            if (mRouter != nullptr) {
+                mRouter->setBtScoConfig(enabled, nrecEnabled, wideband);
+            }
+            if (handler) {
+                handler();
+            }
+        }
+        return ndk::ScopedAStatus::ok();
+    }
+
+    ndk::ScopedAStatus setHfpConfig(const HfpConfig& in_config, HfpConfig* _aidl_return) override {
+        if (_aidl_return == nullptr) {
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+        if (in_config.sampleRate.has_value() && in_config.sampleRate->value <= 0) {
+            LOG(ERROR) << __func__ << ": invalid HFP sample rate " << in_config.sampleRate->value;
+            return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+        }
+        if (in_config.volume.has_value()) {
+            const float vol = in_config.volume->value;
+            if (!std::isfinite(vol) || vol < static_cast<float>(HfpConfig::VOLUME_MIN) ||
+                vol > static_cast<float>(HfpConfig::VOLUME_MAX)) {
+                LOG(ERROR) << __func__ << ": invalid HFP volume " << vol;
+                return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
+            }
+        }
+
+        bool updated = false;
+        ParamsUpdatedHandler handler;
+        {
+            std::lock_guard<std::mutex> guard(mLock);
+            if (in_config.isEnabled.has_value()) {
+                mHfpConfig.isEnabled = in_config.isEnabled;
+                updated = true;
+            }
+            if (in_config.sampleRate.has_value()) {
+                mHfpConfig.sampleRate = in_config.sampleRate;
+                updated = true;
+            }
+            if (in_config.volume.has_value()) {
+                mHfpConfig.volume = in_config.volume;
+                updated = true;
+            }
+            handler = mOnParamsUpdated;
+            *_aidl_return = mHfpConfig;
+        }
+
+        if (updated && handler) {
+            handler();
+        }
+        return ndk::ScopedAStatus::ok();
+    }
+
+  private:
+    std::shared_ptr<M86AudioRouter> mRouter;
+    std::mutex mLock;
+    ParamsUpdatedHandler mOnParamsUpdated GUARDED_BY(mLock);
+    ScoConfig mScoConfig GUARDED_BY(mLock);
+    HfpConfig mHfpConfig GUARDED_BY(mLock);
+};
+
+// -----------------------------------------------------------------------------
+// WbAmrPropertyWatcher: watches vendor.audio.voice_call_wb ONLY while IN_CALL
+// (0 background threads / 0 timers / 0 wakeups during idle and S2R).
+// -----------------------------------------------------------------------------
+
+class WbAmrPropertyWatcher final {
+  public:
+    explicit WbAmrPropertyWatcher(std::shared_ptr<M86AudioRouter> router)
+        : mRouter(std::move(router)) {}
+
+    ~WbAmrPropertyWatcher() { stop(); }
+
+    void start() {
+        std::lock_guard<std::mutex> guard(mLifecycleLock);
+        if (mThread.joinable()) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> waitGuard(mWaitLock);
+            mStopRequested.store(false, std::memory_order_release);
+        }
+        // Apply current property state synchronously before returning.
+        const bool initialWb =
+                ::android::base::GetBoolProperty(M86AudioRouter::kPropVoiceCallWb, false);
+        if (mRouter != nullptr) {
+            mRouter->setVoiceWideband(initialWb);
+        }
+        mThread = std::thread(&WbAmrPropertyWatcher::watchLoop, this);
+    }
+
+    void stop() {
+        std::lock_guard<std::mutex> guard(mLifecycleLock);
+        if (!mThread.joinable()) {
+            return;
+        }
+        {
+            std::lock_guard<std::mutex> waitGuard(mWaitLock);
+            mStopRequested.store(true, std::memory_order_release);
+        }
+        mCv.notify_all();
+        mThread.join();
+    }
+
+  private:
+    struct PropReadCtx {
+        bool wb = false;
+        uint32_t serial = 0;
+    };
+
+    static void readProperty(const prop_info* info, PropReadCtx* out) {
+        __system_property_read_callback(
+                info,
+                [](void* cookie, const char* /*name*/, const char* value, uint32_t serial) {
+                    auto* ctx = static_cast<PropReadCtx*>(cookie);
+                    ctx->serial = serial;
+                    ctx->wb = (value != nullptr &&
+                               (std::strcmp(value, "1") == 0 || std::strcmp(value, "true") == 0));
+                },
+                out);
+    }
+
+    bool stopRequested() const { return mStopRequested.load(std::memory_order_acquire); }
+
+    void watchLoop() {
+        const prop_info* pi = nullptr;
+        uint32_t lastSerial = 0;
+        bool hasSerial = false;
+        const struct timespec kWaitTimeout = {.tv_sec = 0, .tv_nsec = 100000000L};  // 100 ms
+
+        while (!stopRequested()) {
+            if (pi == nullptr) {
+                pi = __system_property_find(M86AudioRouter::kPropVoiceCallWb);
+                if (pi == nullptr) {
+                    std::unique_lock<std::mutex> lk(mWaitLock);
+                    mCv.wait_for(lk, std::chrono::milliseconds(100),
+                                 [this]() { return stopRequested(); });
+                    continue;
+                }
+            }
+
+            PropReadCtx ctx{};
+            readProperty(pi, &ctx);
+            if (!hasSerial || ctx.serial != lastSerial) {
+                lastSerial = ctx.serial;
+                hasSerial = true;
+                if (mRouter != nullptr) {
+                    mRouter->setVoiceWideband(ctx.wb);
+                }
+            }
+
+            uint32_t newSerial = lastSerial;
+            (void)__system_property_wait(pi, lastSerial, &newSerial, &kWaitTimeout);
+        }
+    }
+
+    std::shared_ptr<M86AudioRouter> mRouter;
+    std::mutex mLifecycleLock;
+    std::thread mThread GUARDED_BY(mLifecycleLock);
+
+    std::mutex mWaitLock;
+    std::condition_variable mCv;
+    std::atomic<bool> mStopRequested{false};
+};
+
+// -----------------------------------------------------------------------------
+// M86ModulePrimary
+// -----------------------------------------------------------------------------
 
 M86ModulePrimary::M86ModulePrimary(std::unique_ptr<Configuration>&& config,
                                    std::shared_ptr<M86AudioRouter> router)
     : Module(Type::DEFAULT, std::move(config)),
       mRouter(std::move(router)),
-      mArbiter(std::make_shared<M86StreamArbiter>(mRouter)) {}
+      mArbiter(std::make_shared<M86StreamArbiter>(mRouter)),
+      mWbAmrWatcher(std::make_unique<WbAmrPropertyWatcher>(mRouter)) {
+    if (auto sitril = (mRouter != nullptr ? mRouter->sitrilBridge() : nullptr); sitril != nullptr) {
+        std::weak_ptr<M86AudioRouter> weakRouter = mRouter;
+        sitril->setWbAmrCallback([weakRouter](bool wb) {
+            if (auto r = weakRouter.lock()) {
+                r->setVoiceWideband(wb);
+            }
+        });
+    }
+}
+
+M86ModulePrimary::~M86ModulePrimary() {
+    {
+        std::lock_guard<std::mutex> guard(mInterfaceLock);
+        if (mTelephonyImpl != nullptr) {
+            mTelephonyImpl->detach();
+        }
+        if (mBluetoothImpl != nullptr) {
+            mBluetoothImpl->detach();
+        }
+    }
+    if (mWbAmrWatcher != nullptr) {
+        mWbAmrWatcher->stop();
+    }
+    if (auto sitril = (mRouter != nullptr ? mRouter->sitrilBridge() : nullptr); sitril != nullptr) {
+        sitril->setWbAmrCallback(nullptr);
+    }
+    if (mRouter != nullptr && mRouter->isVoiceCallActive()) {
+        mRouter->endVoiceCall();
+        mArbiter->setVoiceCallActive(false);
+    }
+}
 
 ndk::ScopedAStatus M86ModulePrimary::getTelephony(std::shared_ptr<ITelephony>* _aidl_return) {
+    std::lock_guard<std::mutex> guard(mInterfaceLock);
     if (!mTelephony) {
-        mTelephony = ndk::SharedRefBase::make<Telephony>();
+        auto impl = ndk::SharedRefBase::make<M86Telephony>(
+                mRouter, [this](AudioMode mode) { handleAudioModeTransition(mode); });
+        mTelephonyImpl = impl;
+        mTelephony = std::shared_ptr<ITelephony>(std::move(impl));
     }
     *_aidl_return = mTelephony.getInstance();
     return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus M86ModulePrimary::getBluetooth(std::shared_ptr<IBluetooth>* _aidl_return) {
+    std::lock_guard<std::mutex> guard(mInterfaceLock);
+    if (!mBluetooth) {
+        auto impl = ndk::SharedRefBase::make<M86Bluetooth>(
+                mRouter, [this]() { (void)bluetoothParametersUpdated(); });
+        mBluetoothImpl = impl;
+        mBluetooth = std::shared_ptr<IBluetooth>(std::move(impl));
+    }
+    *_aidl_return = mBluetooth.getInstance();
+    return ndk::ScopedAStatus::ok();
+}
+
+void M86ModulePrimary::handleAudioModeTransition(AudioMode mode) {
+    std::lock_guard<std::mutex> guard(mModeLock);
+    const M86AudioMode routerMode = toRouterAudioMode(mode);
+    mRouter->setAudioMode(routerMode);
+
+    if (mode == AudioMode::IN_CALL) {
+        if (mRouter->isVoiceCallActive()) {
+            return;
+        }
+        VoiceCallRoute initialRoute = mLastPatchVoiceRoute.load(std::memory_order_acquire);
+        if (initialRoute == VoiceCallRoute::NONE) {
+            initialRoute = voiceCallRouteFromOutputRoute(mArbiter->peekPrimaryDesiredRoute());
+        }
+        // Close all hw:0,0 / hw:0,1 streams FIRST because hw:0,0 and hw:0,2 share wm8998-aif1.
+        mArbiter->setVoiceCallActive(true);
+        if (!mRouter->startVoiceCall(initialRoute)) {
+            LOG(ERROR) << "Failed to start cellular voice call hardware; releasing stream preemption";
+            mArbiter->setVoiceCallActive(false);
+            return;
+        }
+        if (mWbAmrWatcher != nullptr) {
+            mWbAmrWatcher->start();
+        }
+        return;
+    }
+
+    // Leaving IN_CALL (or non-call mode transition).
+    if (mWbAmrWatcher != nullptr) {
+        mWbAmrWatcher->stop();
+    }
+    if (mRouter->isVoiceCallActive()) {
+        mRouter->endVoiceCall();
+        mArbiter->setVoiceCallActive(false);
+    }
+}
+
+void M86ModulePrimary::reconcileVoiceCallPatches() {
+    const auto& cfg = getConfig();
+    std::vector<AudioDevice> rxSinks;
+    std::vector<AudioDevice> txSources;
+
+    for (const auto& patch : cfg.patches) {
+        bool hasTelephonyRxSource = false;
+        std::vector<AudioDevice> patchSourceDevices;
+        for (int32_t srcId : patch.sourcePortConfigIds) {
+            const AudioPortConfig* srcCfg = findPortConfigById(cfg.portConfigs, srcId);
+            if (srcCfg == nullptr || srcCfg->ext.getTag() != AudioPortExt::Tag::device) {
+                continue;
+            }
+            const AudioDevice& dev = srcCfg->ext.get<AudioPortExt::Tag::device>().device;
+            if (isTelephonyRxDevice(dev.type)) {
+                hasTelephonyRxSource = true;
+            } else {
+                patchSourceDevices.push_back(dev);
+            }
+        }
+
+        bool hasTelephonyTxSink = false;
+        std::vector<AudioDevice> patchSinkDevices;
+        for (int32_t sinkId : patch.sinkPortConfigIds) {
+            const AudioPortConfig* sinkCfg = findPortConfigById(cfg.portConfigs, sinkId);
+            if (sinkCfg == nullptr || sinkCfg->ext.getTag() != AudioPortExt::Tag::device) {
+                continue;
+            }
+            const AudioDevice& dev = sinkCfg->ext.get<AudioPortExt::Tag::device>().device;
+            if (isTelephonyTxDevice(dev.type)) {
+                hasTelephonyTxSink = true;
+            } else {
+                patchSinkDevices.push_back(dev);
+            }
+        }
+
+        if (hasTelephonyRxSource) {
+            rxSinks.insert(rxSinks.end(), patchSinkDevices.begin(), patchSinkDevices.end());
+        }
+        if (hasTelephonyTxSink) {
+            txSources.insert(txSources.end(), patchSourceDevices.begin(), patchSourceDevices.end());
+        }
+    }
+
+    const VoiceCallRoute resolved = resolveVoiceCallRoute(rxSinks, txSources);
+    mLastPatchVoiceRoute.store(resolved, std::memory_order_release);
+    if (resolved != VoiceCallRoute::NONE || !mRouter->isVoiceCallActive()) {
+        mRouter->setVoiceCallRoute(resolved);
+    }
+}
+
+ndk::ScopedAStatus M86ModulePrimary::setAudioPatch(const AudioPatch& in_requested,
+                                                   AudioPatch* _aidl_return) {
+    ndk::ScopedAStatus status = Module::setAudioPatch(in_requested, _aidl_return);
+    if (status.isOk()) {
+        reconcileVoiceCallPatches();
+    }
+    return status;
+}
+
+ndk::ScopedAStatus M86ModulePrimary::resetAudioPatch(int32_t in_patchId) {
+    ndk::ScopedAStatus status = Module::resetAudioPatch(in_patchId);
+    if (status.isOk()) {
+        reconcileVoiceCallPatches();
+    }
+    return status;
+}
+
+ndk::ScopedAStatus M86ModulePrimary::setMicMute(bool in_mute) {
+    ndk::ScopedAStatus status = Module::setMicMute(in_mute);
+    if (status.isOk() && mRouter != nullptr) {
+        mRouter->setMicMute(in_mute);
+    }
+    return status;
+}
+
+ndk::ScopedAStatus M86ModulePrimary::updateAudioMode(AudioMode in_mode) {
+    ndk::ScopedAStatus status = Module::updateAudioMode(in_mode);
+    if (status.isOk() && mRouter != nullptr) {
+        mRouter->setAudioMode(toRouterAudioMode(in_mode));
+        if (in_mode != AudioMode::IN_CALL && mRouter->isVoiceCallActive()) {
+            handleAudioModeTransition(in_mode);
+        }
+    }
+    return status;
 }
 
 ndk::ScopedAStatus M86ModulePrimary::populateConnectedDevicePort(AudioPort* audioPort,
@@ -74,11 +627,12 @@ ndk::ScopedAStatus M86ModulePrimary::populateConnectedDevicePort(AudioPort* audi
         return ndk::ScopedAStatus::fromExceptionCode(EX_ILLEGAL_ARGUMENT);
     }
     const auto& devType = audioPort->ext.get<AudioPortExt::device>().device.type;
-    if (devType.connection == AudioDeviceDescription::CONNECTION_ANALOG) {
-        // 3.5mm wired headphone / headset / headset mic ports carry static profiles
+    if (devType.connection == AudioDeviceDescription::CONNECTION_ANALOG ||
+        devType.connection == AudioDeviceDescription::CONNECTION_BT_SCO) {
+        // 3.5mm wired analog & BT-SCO external device ports carry static profiles
         // declared on their template ports in audio_policy_configuration.xml.
-        LOG(INFO) << __func__ << ": connected analog external device port id=" << nextPortId
-                  << " type=" << toString(devType.type);
+        LOG(INFO) << __func__ << ": connected external device port id=" << nextPortId
+                  << " type=" << toString(devType.type) << " conn=" << devType.connection;
         return ndk::ScopedAStatus::ok();
     }
     return Module::populateConnectedDevicePort(audioPort, nextPortId);
@@ -95,14 +649,22 @@ void M86ModulePrimary::onExternalDeviceConnectionChanged(const AudioPort& audioP
         LOG(INFO) << __func__ << ": wired headphone " << (connected ? "connected" : "disconnected")
                   << " (type=" << toString(devType.type) << ")";
         mRouter->onHeadphoneConnectionChanged(connected);
+    } else if (isBtScoDevice(devType)) {
+        LOG(INFO) << __func__ << ": BT-SCO device " << (connected ? "connected" : "disconnected")
+                  << " (type=" << toString(devType.type) << ")";
     }
 }
 
 ndk::ScopedAStatus M86ModulePrimary::createInputStream(
         StreamContext&& context, const SinkMetadata& sinkMetadata,
         const std::vector<MicrophoneInfo>& microphones, std::shared_ptr<StreamIn>* result) {
-    return createStreamInstance<M86StreamIn>(result, std::move(context), sinkMetadata, microphones,
-                                             mRouter);
+    ndk::ScopedAStatus status = createStreamInstance<M86StreamIn>(
+            result, std::move(context), sinkMetadata, microphones, mRouter, mArbiter);
+    if (status.isOk() && result != nullptr && *result != nullptr) {
+        auto inStream = std::static_pointer_cast<M86StreamIn>(*result);
+        mArbiter->registerInputStream(inStream);
+    }
+    return status;
 }
 
 ndk::ScopedAStatus M86ModulePrimary::createOutputStream(
