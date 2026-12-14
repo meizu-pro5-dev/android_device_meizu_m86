@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+
+     Points Telephony PhoneGlobals / ImsResolver to M86ImsService for MMTEL (VoLTE).
+-->
+<resources>
+    <string name="config_ims_mmtel_package" translatable="false">com.meizu.m86.ims</string>
+</resources>

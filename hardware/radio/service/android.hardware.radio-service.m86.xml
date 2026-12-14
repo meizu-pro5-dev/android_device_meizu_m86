@@ -40,4 +40,9 @@
         <fqname>IRadioVoice/slot1</fqname>
         <fqname>IRadioVoice/slot2</fqname>
     </hal>
+    <hal format="aidl">
+        <name>vendor.meizu.m86.ims</name>
+        <version>1</version>
+        <fqname>IM86Ims/default</fqname>
+    </hal>
 </manifest>

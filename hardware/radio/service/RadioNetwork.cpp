@@ -151,10 +151,13 @@ AckFn RadioNetwork::MakeAck() const {
 
 void RadioNetwork::UpdateCachedOperator(const std::string& longName, const std::string& shortName,
                                         const std::string& numeric) {
-    std::lock_guard<std::mutex> lk(mu_);
-    cachedLongName_ = longName;
-    cachedShortName_ = shortName;
-    cachedNumeric_ = numeric;
+    {
+        std::lock_guard<std::mutex> lk(mu_);
+        cachedLongName_ = longName;
+        cachedShortName_ = shortName;
+        cachedNumeric_ = numeric;
+    }
+    RilBridge::Instance().SetCachedPlmn(slotId_, numeric);
 }
 
 void RadioNetwork::GetCachedOperator(std::string* longName, std::string* shortName,

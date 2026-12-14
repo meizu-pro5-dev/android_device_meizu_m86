@@ -8,11 +8,13 @@
 #include "RadioData.h"
 
 #include <aidl/android/hardware/radio/AccessNetwork.h>
+#include <aidl/android/hardware/radio/data/ApnTypes.h>
 #include <aidl/android/hardware/radio/data/KeepaliveStatus.h>
 #include <aidl/android/hardware/radio/data/PdpProtocolType.h>
 #include <aidl/android/hardware/radio/data/SlicingConfig.h>
 #include <log/log.h>
 
+#include <cctype>
 #include <string>
 #include <vector>
 
@@ -43,6 +45,13 @@ std::string AccessNetworkToRilTechStr(AccessNetwork an) {
         case AccessNetwork::EUTRAN:
         default: return "16";                     // LTE(14) + 2
     }
+}
+
+bool IsImsApnName(const std::string& apn) {
+    if (apn.size() != 3) return false;
+    return std::tolower(static_cast<unsigned char>(apn[0])) == 'i' &&
+           std::tolower(static_cast<unsigned char>(apn[1])) == 'm' &&
+           std::tolower(static_cast<unsigned char>(apn[2])) == 's';
 }
 
 }  // namespace
@@ -88,8 +97,27 @@ ScopedAStatus RadioData::setupDataCall(
     (void)sliceInfo;
     (void)matchAllRuleAllowed;
 
-    const int32_t clampedProfileId =
-            dataProfileInfo.profileId < 0 ? 0 : dataProfileInfo.profileId;
+    // Verified in libsitril.so ProtocolPsBuilder::BuildSetupDataCall (0xb4e04):
+    // libsitril.so ONLY sets LTE ESM PCO P-CSCF request flag (PCSCF req = 1) when
+    // dataProfile == 2 (RIL_DATA_PROFILE_IMS) or 1001 (0x3e9, Emergency IMS).
+    const uint32_t apnTypes = static_cast<uint32_t>(dataProfileInfo.supportedApnTypesBitmap);
+    const bool isEmergencyApn =
+            (apnTypes & static_cast<uint32_t>(aidl_data::ApnTypes::EMERGENCY)) != 0;
+    const bool isDefaultApn =
+            (apnTypes & static_cast<uint32_t>(aidl_data::ApnTypes::DEFAULT)) != 0;
+    const bool isImsApn =
+            (!isDefaultApn && (apnTypes & static_cast<uint32_t>(aidl_data::ApnTypes::IMS)) != 0) ||
+            IsImsApnName(dataProfileInfo.apn);
+
+    int32_t selectedProfileId = static_cast<int32_t>(dataProfileInfo.profileId);
+    if (isEmergencyApn) {
+        selectedProfileId = 1001;  // RIL_DATA_PROFILE_EMERGENCY (0x3e9)
+    } else if (isImsApn) {
+        selectedProfileId = 2;     // RIL_DATA_PROFILE_IMS
+    } else if (selectedProfileId < 0) {
+        selectedProfileId = 0;     // RIL_DATA_PROFILE_DEFAULT
+    }
+
     const bool isRoaming = RilBridge::Instance().IsSlotDataRoaming(slotId_);
     const aidl_data::PdpProtocolType selectedProto =
             (isRoaming && dataProfileInfo.roamingProtocol != aidl_data::PdpProtocolType::UNKNOWN)
@@ -97,12 +125,15 @@ ScopedAStatus RadioData::setupDataCall(
                     : dataProfileInfo.protocol;
 
     std::string radioTech = AccessNetworkToRilTechStr(accessNetwork);
-    std::string profile = std::to_string(clampedProfileId);
+    std::string profile = std::to_string(selectedProfileId);
     std::string apn = dataProfileInfo.apn;
     std::string user = dataProfileInfo.user;
     std::string password = dataProfileInfo.password;
     std::string authType = std::to_string(static_cast<int32_t>(dataProfileInfo.authType));
     std::string proto = ProtocolToString(selectedProto);
+
+    ALOGI("slot%d setupDataCall: apn=%s profile=%s proto=%s tech=%s apnTypes=0x%x", slotId_ + 1,
+          apn.c_str(), profile.c_str(), proto.c_str(), radioTech.c_str(), apnTypes);
 
     char* args[7] = {
         radioTech.data(),
@@ -115,14 +146,20 @@ ScopedAStatus RadioData::setupDataCall(
     };
 
     auto r = GetResponse();
+    const int slot = slotId_;
     RilBridge::Instance().SendRequest(
             slotId_, SIT_REQ_SETUP_DATA_CALL, args, sizeof(args), serial,
-            [r](RadioResponseInfo info, void* resp, size_t len) {
+            [r, slot, apn, selectedProfileId](RadioResponseInfo info, void* resp, size_t len) {
                 aidl_data::SetupDataCallResult dc{};
                 if (info.error == RadioError::NONE && resp &&
                     len >= sizeof(SitRilDataCallResponseV11)) {
                     dc = ConvertDataCall(*static_cast<const SitRilDataCallResponseV11*>(resp));
                 }
+                ALOGI("slot%d setupDataCall(%s, prof=%d) -> err=%d cause=%d cid=%d ifname=%s "
+                      "addrs=%zu pcscf=%zu",
+                      slot + 1, apn.c_str(), selectedProfileId, static_cast<int>(info.error),
+                      static_cast<int>(dc.cause), dc.cid, dc.ifname.c_str(), dc.addresses.size(),
+                      dc.pcscf.size());
                 if (r) r->setupDataCallResponse(info, dc);
             },
             MakeAck());
@@ -239,6 +276,7 @@ ScopedAStatus RadioData::setUserDataRoamingEnabled(int32_t serial, bool enabled)
 ScopedAStatus RadioData::notifyImsDataNetwork(int32_t serial,
                                               const aidl_data::ImsDataNetworkInfo& info) {
     (void)info;
+    ALOGI("slot%d notifyImsDataNetwork received", slotId_ + 1);
     if (auto r = GetResponse()) {
         r->notifyImsDataNetworkResponse(MakeResponseInfo(serial, RadioError::NONE));
     }

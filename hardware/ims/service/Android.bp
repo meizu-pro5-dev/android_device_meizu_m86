@@ -1,0 +1,36 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Native Android 17 ImsService privileged app for Meizu PRO 5 (m86 / Shannon 333).
+// Runs in /system_ext/priv-app with sharedUserId=android.uid.phone (SELinux
+// domain: radio) and talks to android.hardware.radio-service.m86 over the
+// VINTF-stable vendor.meizu.m86.ims AIDL interface.
+//
+
+android_app {
+    name: "M86ImsService",
+    srcs: ["src/**/*.java"],
+    manifest: "AndroidManifest.xml",
+    certificate: "platform",
+    platform_apis: true,
+    privileged: true,
+    system_ext_specific: true,
+    required: ["privapp-permissions-m86ims.xml"],
+
+    static_libs: [
+        "vendor.meizu.m86.ims-V1-java",
+    ],
+
+    optimize: {
+        enabled: false,
+    },
+}
+
+prebuilt_etc {
+    name: "privapp-permissions-m86ims.xml",
+    system_ext_specific: true,
+    sub_dir: "permissions",
+    src: "privapp-permissions-m86ims.xml",
+    filename_from_src: true,
+}

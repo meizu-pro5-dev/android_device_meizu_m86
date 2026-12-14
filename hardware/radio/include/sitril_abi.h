@@ -695,4 +695,247 @@ struct SitRilLceDataInfo {
     uint8_t lce_suspended;
 };
 
+// ---- Shannon 333 RIL-CLIENT Abstract Socket & CP-Native AIMS Protocol ----
+// Disassembly-verified against Flyme 8.0.5.0A libsitril.so, libsitril-client.so,
+// libsitril-ims.so, lib_aims_volte.so, and modem.bin (scratch/volte_route_c_spec.md).
+
+constexpr uint32_t kRilClientUnsolToken = 0xFFFFFFFFu;
+constexpr uint32_t kRilClientMaxPayloadLen = 4096u;
+
+enum RilClientReqMsgId : uint32_t {
+    RILC_REQ_SET_IMS_CONFIG = 0x1eu,
+    RILC_REQ_GET_IMS_CONFIG = 0x1fu,
+    RILC_REQ_SET_EMERGENCY_CALL_STATUS = 0x21u,
+    RILC_REQ_SET_SRVCC_CALL_LIST = 0x22u,
+    RILC_REQ_SET_PREFERRED_CALL_CAP = 0x24u,
+    RILC_REQ_AIMS_DIAL = 0x64u,
+    RILC_REQ_AIMS_ANSWER = 0x65u,
+    RILC_REQ_AIMS_HANGUP = 0x66u,
+    RILC_REQ_AIMS_DEREGISTRATION = 0x67u,
+    RILC_REQ_AIMS_HIDDEN_MENU = 0x68u,
+    RILC_REQ_AIMS_PDN_INFO = 0x69u,
+    RILC_REQ_AIMS_CALL_MANAGE = 0x6au,
+    RILC_REQ_AIMS_SEND_DTMF = 0x6bu,
+    RILC_REQ_AIMS_SEND_SMS = 0x79u,
+    RILC_REQ_AIMS_SEND_SMS_EXPECT_MORE = 0x7au,
+    RILC_REQ_AIMS_SEND_SMS_ACK = 0x7bu,
+    RILC_REQ_AIMS_ACK_INCOMING_GSM_SMS = 0x7cu,
+    RILC_REQ_AIMS_SET_SELF_CAPABILITY = 0x81u,
+    RILC_REQ_AIMS_MEDIA_STATE_IND = 0x87u,
+};
+
+enum RilClientUnsolMsgId : uint32_t {
+    RILC_UNSOL_AUDIO_RINGBACK = 2003u,
+    RILC_UNSOL_IMS_CONFIGURATION = 3000u,
+    RILC_UNSOL_IMS_DEDICATED_PDN_INFO = 3001u,
+    RILC_UNSOL_IMS_EMERGENCY_ACT_INFO = 3002u,
+    RILC_UNSOL_IMS_SRVCC_HO = 3003u,
+    RILC_UNSOL_IMS_EMERGENCY_CALL_LIST = 3004u,
+    RILC_UNSOL_IMS_SUPPORT_SERVICE = 3005u,
+    RILC_UNSOL_AIMS_CALL_RING = 3010u,
+    RILC_UNSOL_AIMS_CALL_STATUS = 3011u,
+    RILC_UNSOL_AIMS_REGISTRATION = 3012u,
+    RILC_UNSOL_AIMS_CALL_MODIFY = 3013u,
+    RILC_UNSOL_AIMS_FRAME_TIME = 3014u,
+    RILC_UNSOL_AIMS_SUPP_SVC_NOTIFICATION = 3015u,
+    RILC_UNSOL_AIMS_NEW_SMS = 3016u,
+    RILC_UNSOL_AIMS_NEW_SMS_STATUS_REPORT = 3017u,
+    RILC_UNSOL_AIMS_ON_USSD = 3018u,
+    RILC_UNSOL_AIMS_CONFERENCE_CALL_EVENT = 3019u,
+    RILC_UNSOL_AIMS_CALL_MANAGE = 3023u,
+};
+
+enum AimsCallTypeWire : uint16_t {
+    AIMS_CALL_TYPE_VOICE = 0x0105u,
+    AIMS_CALL_TYPE_VIDEO = 0x0301u,
+    AIMS_CALL_TYPE_EMC_VOICE = 0x0703u,
+    AIMS_CALL_TYPE_USSD = 0x0801u,
+};
+
+enum AimsPdnTypeWire : uint8_t {
+    AIMS_PDN_TYPE_INTERNET = 0u,
+    AIMS_PDN_TYPE_EMERGENCY_IMS = 1u,
+    AIMS_PDN_TYPE_IMS = 2u,
+};
+
+enum AimsOperatorIdWire : uint8_t {
+    AIMS_OPERATOR_UNKNOWN = 0u,
+    AIMS_OPERATOR_CMCC = 1u,
+    AIMS_OPERATOR_TMO = 2u,
+    AIMS_OPERATOR_ATT = 3u,
+    AIMS_OPERATOR_VZW = 4u,
+};
+
+enum AimsCallStateWire : uint8_t {
+    AIMS_CALL_STATE_ACTIVE = 0u,
+    AIMS_CALL_STATE_HOLDING = 1u,
+    AIMS_CALL_STATE_DIALING = 2u,
+    AIMS_CALL_STATE_ALERTING = 3u,
+    AIMS_CALL_STATE_INCOMING = 4u,
+    AIMS_CALL_STATE_WAITING = 5u,
+    AIMS_CALL_STATE_RELEASED = 6u,
+    AIMS_CALL_STATE_REMOTE_HOLD = 7u,
+    AIMS_CALL_STATE_DISCONNECTING = 8u,
+};
+
+struct __attribute__((packed)) RilClientReqHdr {
+    uint8_t channel;       // +0x00: explicit 0 (Slot 0) or 1 (Slot 1); NEVER 2 (AUTO)
+    uint32_t token;        // +0x01: 1..254 monotonic request token
+    uint32_t msgId;        // +0x05: RilClientReqMsgId
+    uint32_t payloadLen;   // +0x09: payload bytes following header
+};
+static_assert(sizeof(RilClientReqHdr) == 13, "RilClientReqHdr must be 13 bytes");
+
+struct __attribute__((packed)) RilClientRespHdr {
+    uint8_t channel;       // +0x00: 0 (Slot 0) or 1 (Slot 1)
+    uint32_t token;        // +0x01: 0xFFFFFFFF for unsol, else echoed request token
+    uint32_t msgId;        // +0x05: RilClientUnsolMsgId or echoed request msgId
+    uint32_t result;       // +0x09: RIL_Errno (0 = success)
+    uint32_t payloadLen;   // +0x0d: payload bytes following header (<= 4096)
+};
+static_assert(sizeof(RilClientRespHdr) == 17, "RilClientRespHdr must be 17 bytes");
+
+struct __attribute__((packed)) AimsPdnInfoWire {
+    uint8_t pdn_type;                  // +0x00: 2=IMS, 1=Emergency IMS
+    uint8_t ip_type;                   // +0x01: 1=IPv4, 2=IPv6, 3=IPv4v6
+    uint8_t ipv4_addr[4];              // +0x02: network-order IPv4 bytes or zeros
+    uint8_t ipv6_addr[16];             // +0x06: network-order IPv6 bytes or zeros
+    uint8_t hd_voice_flags;            // +0x16: 0x10=HD Voice/VoLTE enabled
+    uint8_t operator_id;               // +0x17: 0=UNKNOWN, 1=CMCC
+    uint8_t reg_style;                 // +0x18: 0=INITIAL_REGISTER, 1=RE_REGISTER
+    uint8_t pdn_new;                   // +0x19: 0=Same IP, 1=New IP
+    uint8_t require_volte_autoconfig;  // +0x1a: 0=FALSE
+    uint8_t require_rcs_autoconfig;    // +0x1b: 0=FALSE
+    uint8_t offering_type;             // +0x1c: 0x01=VoLTE, 0x02=SMSIP, 0x04=RCS, 0x08=PSVT
+    uint8_t reg_type;                  // +0x1d: 0=IMSVOLTE, 1=EMC
+    uint8_t init_type;                 // +0x1e: 0=Normal Init, 1=Handover Init
+};
+static_assert(sizeof(AimsPdnInfoWire) == 31, "AimsPdnInfoWire must be 31 bytes");
+
+struct __attribute__((packed)) AimsDeregWire {
+    uint8_t apn_type;       // +0x00: 2=IMS, 1=Emergency IMS
+    uint16_t feature_mask;  // +0x01: LE feature bitmask (0x0003=VoLTE+SMSIP)
+    uint8_t dereg_reason;   // +0x03: 0=Normal
+};
+static_assert(sizeof(AimsDeregWire) == 4, "AimsDeregWire must be 4 bytes");
+
+struct __attribute__((packed)) AimsHiddenMenuWire {
+    uint8_t more_ipc;       // +0x00: 0=last chunk, 1=more chunks
+    uint16_t tlv_len;       // +0x01: LE valid byte length in tlv_data (<= 900)
+    uint8_t tlv_data[900];  // +0x03: zero-padded TLV payload
+};
+static_assert(sizeof(AimsHiddenMenuWire) == 903, "AimsHiddenMenuWire must be 903 bytes");
+
+struct __attribute__((packed)) AimsRegIndWireHdr {
+    uint8_t state;                  // +0x00: 2=REGISTERED, else DEREGISTERED
+    uint8_t feature;                // +0x01: 0x01=VoLTE, 0x02=SMSIP, 0x04=RCS, 0x08=PSVT
+    uint32_t rcs_capability_mask;   // +0x02: LE
+    uint16_t error_response;        // +0x06: LE SIP status code
+    uint16_t p_associated_uri_len;  // +0x08: LE URI length (<= 250)
+};
+static_assert(sizeof(AimsRegIndWireHdr) == 10, "AimsRegIndWireHdr must be 10 bytes");
+
+struct __attribute__((packed)) ImsSupportServiceIndWire {
+    uint8_t volte_supported;  // +0x00: 1=VoPS supported
+    uint8_t emc_supported;    // +0x01: 1=EMC bearer supported
+    uint8_t ril_socket_id;    // +0x02: 0=Slot 0, 1=Slot 1
+    uint8_t rat;              // +0x03
+    uint8_t extra;            // +0x04
+};
+static_assert(sizeof(ImsSupportServiceIndWire) == 5, "ImsSupportServiceIndWire must be 5 bytes");
+
+struct __attribute__((packed)) AimsDialVoiceWire {
+    uint16_t call_type;       // +0x000: LE 0x0105=Voice, 0x0703=EMC Voice, 0x0301=Video
+    uint8_t clir_status;      // +0x002: 0=Default, 1=Restrict, 2=Allow
+    uint16_t num_len;         // +0x003: LE strlen(number), <= 512 (no NUL)
+    uint8_t number[513];      // +0x005: ASCII number zero-padded to 513 bytes
+    uint8_t is_cug;           // +0x206: 0
+    uint8_t cug_index_hi;     // +0x207: 0
+    uint8_t cug_index_lo;     // +0x208: 0
+    uint8_t sub_call_type;    // +0x209: 0
+    uint8_t ecc_category;     // +0x20a: 0
+    uint8_t ussd_lang;        // +0x20b: 0
+    uint8_t ussd_len;         // +0x20c: 0 for voice calls
+    uint16_t video_rtp_port;  // +0x20d: LE 0 for voice calls
+};
+static_assert(sizeof(AimsDialVoiceWire) == 527, "AimsDialVoiceWire must be 527 bytes");
+static_assert(offsetof(AimsDialVoiceWire, number) == 0x005, "AimsDialVoiceWire::number offset");
+static_assert(offsetof(AimsDialVoiceWire, is_cug) == 0x206, "AimsDialVoiceWire::is_cug offset");
+static_assert(offsetof(AimsDialVoiceWire, video_rtp_port) == 0x20d,
+              "AimsDialVoiceWire::video_rtp_port offset");
+
+struct __attribute__((packed)) AimsAnswerWire {
+    uint16_t call_type;       // +0x00: LE 0x0105=Voice, 0x0301=Video
+    uint8_t accept_type;      // +0x02: 0=ACCEPT, 1=ACCEPT_VIDEO_AS_VOICE, 0x0d=REJECT
+    uint16_t video_rtp_port;  // +0x03: LE 0 for voice
+};
+static_assert(sizeof(AimsAnswerWire) == 5, "AimsAnswerWire must be 5 bytes");
+
+struct __attribute__((packed)) AimsHangupWire {
+    uint8_t call_id;     // +0x00: CP-assigned 0-based call ID (0..6)
+    uint8_t is_release;  // +0x01: always 1
+    uint8_t cause;       // +0x02: Q.850 cause (0x10=NORMAL, 0x11=BUSY, 0x15=REJECTED)
+};
+static_assert(sizeof(AimsHangupWire) == 3, "AimsHangupWire must be 3 bytes");
+
+struct __attribute__((packed)) AimsCallManageWire {
+    uint8_t ss_type;    // +0x00: 1=HOLD, 2=RESUME, 6=MERGE
+    uint8_t call_id_1;  // +0x01: primary call_id
+    uint8_t call_id_2;  // +0x02: secondary call_id (0 for HOLD/RESUME)
+};
+static_assert(sizeof(AimsCallManageWire) == 3, "AimsCallManageWire must be 3 bytes");
+
+struct __attribute__((packed)) AimsDtmfWire {
+    uint8_t call_id;      // +0x00: active 0-based call_id (0..6)
+    uint8_t dtmf_type;    // +0x01: 0=Burst, 1=Start, 2=Stop
+    uint8_t digit_ascii;  // +0x02: ASCII '0'..'9', '*', '#', 'A'..'D'
+};
+static_assert(sizeof(AimsDtmfWire) == 3, "AimsDtmfWire must be 3 bytes");
+
+struct __attribute__((packed)) AimsMediaStateIndWire {
+    uint8_t call_id;      // +0x00
+    uint8_t media_state;  // +0x01: 0=Stopped, 1=Started
+};
+static_assert(sizeof(AimsMediaStateIndWire) == 2, "AimsMediaStateIndWire must be 2 bytes");
+
+struct __attribute__((packed)) AimsSrvccHoIndWire {
+    uint8_t srvcc_state;  // +0x00: 0=STARTED, 1=COMPLETED, 2=FAILED, 3=CANCELED
+    uint32_t cause;       // +0x01: LE
+};
+static_assert(sizeof(AimsSrvccHoIndWire) == 5, "AimsSrvccHoIndWire must be 5 bytes");
+
+struct __attribute__((packed)) AimsSendSmsWire {
+    uint8_t smsc_bcd_len;   // +0x00: 0..12
+    uint8_t smsc_bcd[12];   // +0x01: zero-padded BCD SMSC
+    uint8_t msg_tpid;       // +0x0d: token & 0xFF
+    uint8_t sms_pdu_len;    // +0x0e: <= 244
+    uint8_t sms_pdu[244];   // +0x0f: zero-padded 3GPP TPDU
+};
+static_assert(sizeof(AimsSendSmsWire) == 259, "AimsSendSmsWire must be 259 bytes");
+
+struct __attribute__((packed)) AimsSendSmsRspWire {
+    uint8_t result;        // +0x00: 0=OK
+    uint8_t error_class;   // +0x01
+    uint8_t msg_ref;       // +0x02
+    uint32_t error_code;   // +0x03: LE
+    uint32_t sip_error;    // +0x07: LE
+    uint32_t retry_after;  // +0x0b: LE
+};
+static_assert(sizeof(AimsSendSmsRspWire) == 15, "AimsSendSmsRspWire must be 15 bytes");
+
+struct __attribute__((packed)) AimsAckGsmSmsWire {
+    uint32_t result;     // +0x00: LE 0=RP-ACK, non-zero=RP-ERROR
+    uint8_t msg_tpid;    // +0x04
+    uint8_t tpdu_len;    // +0x05: 0 for simple ack
+    uint8_t tpdu[244];   // +0x06: zero-padded optional TPDU
+};
+static_assert(sizeof(AimsAckGsmSmsWire) == 250, "AimsAckGsmSmsWire must be 250 bytes");
+
+struct __attribute__((packed)) AimsNewSmsIndWire {
+    uint8_t msg_tpid;      // +0x00
+    uint8_t sms_pdu_len;   // +0x01: <= 244
+    uint8_t sms_pdu[244];  // +0x02
+};
+static_assert(sizeof(AimsNewSmsIndWire) == 246, "AimsNewSmsIndWire must be 246 bytes");
+
 }  // extern "C"

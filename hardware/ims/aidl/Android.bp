@@ -1,0 +1,40 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// VINTF-stable vendor extension AIDL interface between M86ImsService
+// (/system_ext/priv-app/M86ImsService, domain=radio) and
+// android.hardware.radio-service.m86 (/vendor/bin/hw, domain=hal_radio_default)
+// for Shannon 333 VoLTE / IMS.
+//
+
+aidl_interface {
+    name: "vendor.meizu.m86.ims",
+    owner: "meizu",
+    vendor_available: true,
+    stability: "vintf",
+    local_include_dir: ".",
+    srcs: [
+        "vendor/meizu/m86/ims/*.aidl",
+    ],
+    frozen: true,
+    backend: {
+        cpp: {
+            enabled: false,
+        },
+        ndk: {
+            enabled: true,
+        },
+        java: {
+            enabled: true,
+            platform_apis: true,
+        },
+    },
+    versions_with_info: [
+        {
+            version: "1",
+            imports: [],
+        },
+    ],
+
+}

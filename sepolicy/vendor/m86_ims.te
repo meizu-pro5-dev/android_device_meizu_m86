@@ -1,0 +1,20 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# SELinux policy for Meizu PRO 5 (m86) VoLTE / IMS vendor extension AIDL HAL
+# (vendor.meizu.m86.ims.IM86Ims/default), hosted by android.hardware.radio-service.m86
+# (hal_radio_default) and consumed by /system_ext/priv-app/M86ImsService
+# (sharedUserId=android.uid.phone -> public AOSP radio domain).
+#
+# Note: Bidirectional binder_call between radio (hal_telephony_client) and
+# hal_radio_default (hal_telephony_server) is already granted by AOSP
+# hal_telephony.te; only service_manager add/find for vendor_m86_ims_service
+# is needed here.
+#
+
+add_service(hal_radio_default, vendor_m86_ims_service)
+allow radio vendor_m86_ims_service:service_manager find;
+
+# Same-process "\0RIL-CLIENT" abstract Unix stream socket connect inside hal_radio_default
+allow hal_radio_default self:unix_stream_socket connectto;

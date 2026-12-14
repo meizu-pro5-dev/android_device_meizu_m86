@@ -113,6 +113,8 @@ class RilBridge {
     void ClearWbAmrForSlot(int slotId);
     void SetSlotDataRoaming(int slotId, bool roaming);
     bool IsSlotDataRoaming(int slotId) const;
+    void SetCachedPlmn(int slotId, const std::string& plmn);
+    std::string GetCachedPlmn(int slotId) const;
 
     // Shannon 333 4G+2G DSDS main-slot arbitration (matches Flyme 8 SubscriptionController)
     void SetPreferredDataSlot(int slotId);
@@ -213,6 +215,7 @@ class RilBridge {
     int32_t cachedCardState_[kNumSlots] = {0, 0};
     std::string cachedAtr_[kNumSlots];
     std::string cachedIccid_[kNumSlots];
+    std::string cachedPlmn_[kNumSlots];
     int wbAmrSlot_ = -1;
     bool slotDataRoaming_[kNumSlots] = {false, false};
     int preferredDataSlot_ = -1;

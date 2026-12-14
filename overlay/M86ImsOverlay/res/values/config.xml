@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+
+     Framework IMS/VoLTE overlay for Meizu PRO 5 (m86 / Shannon 333).
+     Overrides M86FrameworksOverlay (priority 400) to enable device & carrier VoLTE
+     and dynamic ImsResolver binding to M86ImsService.
+-->
+<resources>
+    <bool name="config_device_volte_available">true</bool>
+    <bool name="config_carrier_volte_available">true</bool>
+    <bool name="config_device_vt_available">false</bool>
+    <bool name="config_device_wfc_ims_available">false</bool>
+</resources>

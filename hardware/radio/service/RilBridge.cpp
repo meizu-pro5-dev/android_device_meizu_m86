@@ -6,6 +6,7 @@
 #define LOG_TAG "m86-radio-bridge"
 
 #include "RilBridge.h"
+#include "M86ImsHal.h"
 
 #include <aidl/android/hardware/radio/RadioConst.h>
 #include <aidl/android/hardware/radio/RadioTechnology.h>
@@ -541,6 +542,18 @@ bool RilBridge::IsSlotDataRoaming(int slotId) const {
     return slotDataRoaming_[slotId];
 }
 
+void RilBridge::SetCachedPlmn(int slotId, const std::string& plmn) {
+    if (slotId < 0 || slotId >= kNumSlots) return;
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    cachedPlmn_[slotId] = plmn;
+}
+
+std::string RilBridge::GetCachedPlmn(int slotId) const {
+    if (slotId < 0 || slotId >= kNumSlots) return {};
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    return cachedPlmn_[slotId];
+}
+
 void RilBridge::SetPreferredDataSlot(int slotId) {
     if (slotId < 0 || slotId >= kNumSlots) return;
     std::lock_guard<std::mutex> lk(cacheMu_);
@@ -981,6 +994,7 @@ void RilBridge::HandleUnsolicited(int unsolResponse, const void* data, size_t da
         }
         ALOGI("slot%d WB-AMR report: %d (%s)", slotId + 1, wb, wb ? "WB 16kHz" : "NB 8kHz");
         SetWbAmrForSlot(slotId, wb != 0);
+        M86ImsHal::Instance()->OnWbAmrChanged(slotId, wb != 0);
         return;
     }
 
@@ -1011,6 +1025,7 @@ void RilBridge::HandleUnsolicited(int unsolResponse, const void* data, size_t da
                 SetSlotDataRoaming(slotId, false);
                 ClearDsAppliedForSlot(slotId);
             }
+            M86ImsHal::Instance()->OnRadioStateChanged(slotId, st);
             if (modemInd) {
                 modemInd->radioStateChanged(kUnsol, static_cast<aidl_modem::RadioState>(st));
             }
@@ -1186,10 +1201,13 @@ void RilBridge::HandleUnsolicited(int unsolResponse, const void* data, size_t da
             }
             break;
         case SIT_UNSOL_SRVCC_STATE_NOTIFY:
-            if (voiceInd && data && datalen >= sizeof(int32_t)) {
+            if (data && datalen >= sizeof(int32_t)) {
                 int32_t st = 0;
                 std::memcpy(&st, data, sizeof(st));
-                voiceInd->srvccStateNotify(kUnsol, static_cast<aidl_voice::SrvccState>(st));
+                M86ImsHal::Instance()->OnSrvccStateChanged(slotId, st);
+                if (voiceInd) {
+                    voiceInd->srvccStateNotify(kUnsol, static_cast<aidl_voice::SrvccState>(st));
+                }
             }
             break;
         case SIT_UNSOL_STK_CALL_SETUP:

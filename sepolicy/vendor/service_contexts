@@ -7,3 +7,4 @@
 mapper/minigbm                                                 u:object_r:hal_graphics_mapper_service:s0
 
 vendor.nxp.nxpnfc_aidl.INxpNfc/default                         u:object_r:vendor_nxp_nfc_service:s0
+vendor.meizu.m86.ims.IM86Ims/default                           u:object_r:vendor_m86_ims_service:s0

@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     Copyright (C) 2026 Meizu PRO 5 Mainline Project
+     SPDX-License-Identifier: Apache-2.0
+-->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    package="android.ims.overlay.meizu.m86">
+
+    <application android:hasCode="false" />
+
+    <!-- Priority 500 overrides M86FrameworksOverlay (priority 400). -->
+    <overlay
+        android:targetPackage="android"
+        android:isStatic="true"
+        android:priority="500" />
+</manifest>

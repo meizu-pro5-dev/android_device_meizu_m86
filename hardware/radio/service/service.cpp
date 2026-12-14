@@ -10,6 +10,7 @@
 
 #define LOG_TAG "android.hardware.radio-service.m86"
 
+#include "M86ImsHal.h"
 #include "RadioConfig.h"
 #include "RadioData.h"
 #include "RadioMessaging.h"
@@ -35,6 +36,7 @@
 namespace {
 
 using ::m86::radio::kNumSlots;
+using ::m86::radio::M86ImsHal;
 using ::m86::radio::RadioConfig;
 using ::m86::radio::RadioData;
 using ::m86::radio::RadioMessaging;
@@ -83,13 +85,25 @@ int main(int, char** argv) {
         return EXIT_FAILURE;
     }
 
+    auto imsHal = M86ImsHal::Instance();
+    imsHal->Start();
+
     ABinderProcess_setThreadPoolMaxThreadCount(8);
     ABinderProcess_startThreadPool();
 
     std::vector<std::shared_ptr<::ndk::ICInterface>> published;
-    published.reserve(1 + kNumSlots * 6);
+    published.reserve(2 + kNumSlots * 6);
 
     RegisterService<RadioConfig>(&published, "default");
+
+    {
+        const std::string fqName = std::string(M86ImsHal::descriptor) + "/default";
+        const binder_status_t status =
+                AServiceManager_addService(imsHal->asBinder().get(), fqName.c_str());
+        CHECK_EQ(status, STATUS_OK) << "Failed to register " << fqName;
+        published.push_back(imsHal);
+        LOG(INFO) << "Registered " << fqName;
+    }
 
     for (int slot = 0; slot < kNumSlots; ++slot) {
         const std::string slotName = "slot" + std::to_string(slot + 1);

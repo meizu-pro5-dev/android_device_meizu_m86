@@ -5,3 +5,6 @@
 
 # NXP NFC AIDL vendor extension service (vendor.nxp.nxpnfc_aidl.INxpNfc/default)
 type vendor_nxp_nfc_service, hal_service_type, service_manager_type;
+
+# Meizu PRO 5 VoLTE/IMS vendor extension AIDL service (vendor.meizu.m86.ims.IM86Ims/default)
+type vendor_m86_ims_service, hal_service_type, service_manager_type;

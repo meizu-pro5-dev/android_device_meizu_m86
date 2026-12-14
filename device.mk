@@ -49,7 +49,10 @@ PRODUCT_PACKAGES += \
     M86SettingsOverlay \
     M86LineageSdkOverlay \
     M86LineageSettingsProviderOverlay \
-    M86SimpleDeviceConfigOverlay
+    M86SimpleDeviceConfigOverlay \
+    M86ImsOverlay \
+    M86TelephonyImsOverlay \
+    M86CarrierConfigOverlay
 
 # Speed profile services to reduce RAM & storage footprint, and speed-compile hot UI/IME apps
 PRODUCT_SYSTEM_SERVER_COMPILER_FILTER := speed-profile
@@ -250,6 +253,11 @@ PRODUCT_PACKAGES += \
     libsitril_compat_shim \
     android.hardware.radio-service.m86
 
+# VoLTE / IMS (native Android 17 ImsService + VINTF Stable AIDL to Shannon 333 AIMS)
+PRODUCT_PACKAGES += \
+    M86ImsService \
+    privapp-permissions-m86ims.xml
+
 # Hardware GPS / GNSS (Broadcom BCM47531 via Flyme 8 gpsd + libgps_compat_shim +
 # pure-AIDL V4 android.hardware.gnss-service.m86; auto-installs init.m86.gps.rc & VINTF fragment)
 PRODUCT_PACKAGES += \
@@ -278,6 +286,7 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.bluetooth.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth.xml \
     frameworks/native/data/etc/android.hardware.bluetooth_le.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.bluetooth_le.xml \
     frameworks/native/data/etc/android.hardware.telephony.gsm.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.gsm.xml \
+    frameworks/native/data/etc/android.hardware.telephony.ims.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.telephony.ims.xml \
     frameworks/native/data/etc/android.hardware.location.gps.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.location.gps.xml \
     frameworks/native/data/etc/android.hardware.nfc.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.nfc.xml \
     frameworks/native/data/etc/android.hardware.nfc.hce.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.nfc.hce.xml \

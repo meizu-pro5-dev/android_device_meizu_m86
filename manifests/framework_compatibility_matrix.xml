@@ -16,4 +16,12 @@
             <instance>default</instance>
         </interface>
     </hal>
+    <hal format="aidl" optional="true">
+        <name>vendor.meizu.m86.ims</name>
+        <version>1</version>
+        <interface>
+            <name>IM86Ims</name>
+            <instance>default</instance>
+        </interface>
+    </hal>
 </compatibility-matrix>
