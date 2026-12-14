@@ -7,12 +7,17 @@
     <!-- BCM43455 supports 2.4 GHz and 5 GHz (802.11ac 1x1 VHT80). -->
     <bool translatable="false" name="config_wifi5ghzSupport">true</bool>
 
-    <!-- SoftAP 5 GHz + Auto Channel Selection + LOHS 5 GHz.
-         BCM43455C0 FW 7.45.71.r8 rejects 80 MHz AP chanspecs with -EBADE (-52), and AOSP
-         hostapd AIDL hardcodes vht_oper_chwidth=1 whenever 11ac=true & maxBandwidth=AUTO;
-         use 5 GHz HT20/HT40 (<= 40 MHz) and unrestricted UNII-3 channels 149-165. -->
+    <!-- SoftAP 5 GHz + LOHS 5 GHz (ACS disabled).
+         1) BCM43455C0 FW 7.45.71.r8 rejects 80 MHz AP chanspecs with -EBADE (-52), and AOSP
+            hostapd AIDL hardcodes vht_oper_chwidth=1 whenever 11ac=true & maxBandwidth=AUTO;
+            use 5 GHz HT20/HT40 (<= 40 MHz) and unrestricted UNII-3 channels 149-165.
+         2) BCM43455C0 FW 7.45.71.r8 lacks BRCMF_FEAT_DUMP_OBSS (channel survey dump), so
+            hostapd ACS wastes 10s doing 5 empty passive scans ("No survey data received")
+            and then SIGSEGVs (null deref in acs_scan_complete) in BSS-based ACS fallback.
+            With ACS disabled, Android ApConfigUtil chooses a concrete 2.4G/5G channel
+            directly and hostapd reaches AP-ENABLED in <0.5s. -->
     <bool translatable="false" name="config_wifi_softap_ieee80211ac_supported">false</bool>
-    <bool translatable="false" name="config_wifi_softap_acs_supported">true</bool>
+    <bool translatable="false" name="config_wifi_softap_acs_supported">false</bool>
     <bool translatable="false" name="config_wifi_local_only_hotspot_5ghz">true</bool>
     <string translatable="false" name="config_wifiSoftap5gChannelList">149,153,157,161,165</string>
 
