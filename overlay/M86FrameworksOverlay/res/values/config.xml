@@ -145,6 +145,20 @@
     <bool name="config_device_vt_available">false</bool>
     <bool name="config_device_wfc_ims_available">false</bool>
 
+    <!-- GNSS PSDS (Broadcom v5 multi-constellation LTO: GPS+GLONASS+BeiDou+Galileo+QZSS)
+         and SUPL baseline for BCM47531. Android 17 GnssConfiguration reads
+         config_gpsParameters (not /vendor/etc/gps.conf). -->
+    <string-array name="config_gpsParameters" translatable="false">
+        <item>LONGTERM_PSDS_SERVER_1=https://glltos1.glpals.com/7day/v5/latest/lto2.dat</item>
+        <item>LONGTERM_PSDS_SERVER_2=https://glltos2.glpals.com/7day/v5/latest/lto2.dat</item>
+        <item>LONGTERM_PSDS_SERVER_3=http://gllto1.glpals.com/7day/v5/latest/lto2.dat</item>
+        <item>ENABLE_PSDS_PERIODIC_DOWNLOAD=true</item>
+        <item>SUPL_HOST=supl.qxwz.com</item>
+        <item>SUPL_PORT=7276</item>
+        <item>SUPL_VER=0x10000</item>
+        <item>SUPL_MODE=1</item>
+    </string-array>
+
     <!-- SQLite sync mode -->
     <string name="db_default_sync_mode" translatable="false">NORMAL</string>
 

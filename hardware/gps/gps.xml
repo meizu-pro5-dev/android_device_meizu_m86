@@ -55,6 +55,12 @@
        RfType="GL_RF_47531_BRCM_EXT_LNA"
   />
 
+  <!-- Keep BeiDou active in SIGAID/SatSelection even before first fix or offline -->
+  <gll_features
+       EnableBeidou="true"
+       BestGnssMix="true"
+  />
+
   <job id="normal">
       <task>
           <req_pos validfix="10"/>

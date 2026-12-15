@@ -22,6 +22,10 @@
         <boolean name="carrier_supports_ss_over_ut_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
 
     <!-- China Mobile (CMCC: 460-00, 460-02, 460-04, 460-07, 460-08) -->
@@ -34,6 +38,10 @@
         <boolean name="carrier_ims_gba_required_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
     <carrier_config mcc="460" mnc="02">
         <boolean name="carrier_volte_available_bool" value="true" />
@@ -44,6 +52,10 @@
         <boolean name="carrier_ims_gba_required_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
     <carrier_config mcc="460" mnc="04">
         <boolean name="carrier_volte_available_bool" value="true" />
@@ -54,6 +66,10 @@
         <boolean name="carrier_ims_gba_required_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
     <carrier_config mcc="460" mnc="07">
         <boolean name="carrier_volte_available_bool" value="true" />
@@ -64,6 +80,10 @@
         <boolean name="carrier_ims_gba_required_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
     <carrier_config mcc="460" mnc="08">
         <boolean name="carrier_volte_available_bool" value="true" />
@@ -74,6 +94,10 @@
         <boolean name="carrier_ims_gba_required_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
 
     <!-- China Unicom (460-01, 460-06, 460-09) -->
@@ -86,6 +110,10 @@
         <boolean name="carrier_ims_gba_required_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
     <carrier_config mcc="460" mnc="06">
         <boolean name="carrier_volte_available_bool" value="true" />
@@ -96,6 +124,10 @@
         <boolean name="carrier_ims_gba_required_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
     <carrier_config mcc="460" mnc="09">
         <boolean name="carrier_volte_available_bool" value="true" />
@@ -106,6 +138,10 @@
         <boolean name="carrier_ims_gba_required_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
 
     <!-- China Telecom (460-03, 460-11) -->
@@ -118,6 +154,10 @@
         <boolean name="carrier_ims_gba_required_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
     <carrier_config mcc="460" mnc="11">
         <boolean name="carrier_volte_available_bool" value="true" />
@@ -128,5 +168,9 @@
         <boolean name="carrier_ims_gba_required_bool" value="false" />
         <string name="config_ims_mmtel_package_override_string">com.meizu.m86.ims</string>
         <string name="config_ims_package_override_string">com.meizu.m86.ims</string>
+        <string name="gps.supl_host">supl.qxwz.com</string>
+        <string name="gps.supl_port">7276</string>
+        <string name="gps.supl_ver">0x10000</string>
+        <string name="gps.supl_mode">1</string>
     </carrier_config>
 </carrier_config_list>
