@@ -85,6 +85,15 @@ M86AudioMode toRouterAudioMode(AudioMode mode) {
     }
 }
 
+const AudioPort* findPortById(const std::vector<AudioPort>& ports, int32_t id) {
+    for (const auto& port : ports) {
+        if (port.id == id) {
+            return &port;
+        }
+    }
+    return nullptr;
+}
+
 const AudioPortConfig* findPortConfigById(const std::vector<AudioPortConfig>& configs,
                                           int32_t id) {
     for (const auto& cfg : configs) {
@@ -93,6 +102,18 @@ const AudioPortConfig* findPortConfigById(const std::vector<AudioPortConfig>& co
         }
     }
     return nullptr;
+}
+
+bool isPrimaryOutputMixPortConfig(const std::vector<AudioPort>& ports,
+                                  const AudioPortConfig& portCfg) {
+    if (portCfg.ext.getTag() != AudioPortExt::Tag::mix) {
+        return false;
+    }
+    if (portCfg.flags.has_value() && hasPrimaryOutputFlag(portCfg.flags.value())) {
+        return true;
+    }
+    const AudioPort* port = findPortById(ports, portCfg.portId);
+    return port != nullptr && hasPrimaryOutputFlag(port->flags);
 }
 
 }  // namespace
@@ -440,16 +461,7 @@ M86ModulePrimary::M86ModulePrimary(std::unique_ptr<Configuration>&& config,
     : Module(Type::DEFAULT, std::move(config)),
       mRouter(std::move(router)),
       mArbiter(std::make_shared<M86StreamArbiter>(mRouter)),
-      mWbAmrWatcher(std::make_unique<WbAmrPropertyWatcher>(mRouter)) {
-    if (auto sitril = (mRouter != nullptr ? mRouter->sitrilBridge() : nullptr); sitril != nullptr) {
-        std::weak_ptr<M86AudioRouter> weakRouter = mRouter;
-        sitril->setWbAmrCallback([weakRouter](bool wb) {
-            if (auto r = weakRouter.lock()) {
-                r->setVoiceWideband(wb);
-            }
-        });
-    }
-}
+      mWbAmrWatcher(std::make_unique<WbAmrPropertyWatcher>(mRouter)) {}
 
 M86ModulePrimary::~M86ModulePrimary() {
     {
@@ -463,9 +475,6 @@ M86ModulePrimary::~M86ModulePrimary() {
     }
     if (mWbAmrWatcher != nullptr) {
         mWbAmrWatcher->stop();
-    }
-    if (auto sitril = (mRouter != nullptr ? mRouter->sitrilBridge() : nullptr); sitril != nullptr) {
-        sitril->setWbAmrCallback(nullptr);
     }
     if (mRouter != nullptr && mRouter->isVoiceCallActive()) {
         mRouter->endVoiceCall();
@@ -537,13 +546,24 @@ void M86ModulePrimary::reconcileVoiceCallPatches() {
     const auto& cfg = getConfig();
     std::vector<AudioDevice> rxSinks;
     std::vector<AudioDevice> txSources;
+    std::vector<AudioDevice> primaryMixSinks;
 
     for (const auto& patch : cfg.patches) {
         bool hasTelephonyRxSource = false;
+        bool hasPrimaryOutputSource = false;
         std::vector<AudioDevice> patchSourceDevices;
         for (int32_t srcId : patch.sourcePortConfigIds) {
             const AudioPortConfig* srcCfg = findPortConfigById(cfg.portConfigs, srcId);
-            if (srcCfg == nullptr || srcCfg->ext.getTag() != AudioPortExt::Tag::device) {
+            if (srcCfg == nullptr) {
+                continue;
+            }
+            if (srcCfg->ext.getTag() == AudioPortExt::Tag::mix) {
+                if (isPrimaryOutputMixPortConfig(cfg.ports, *srcCfg)) {
+                    hasPrimaryOutputSource = true;
+                }
+                continue;
+            }
+            if (srcCfg->ext.getTag() != AudioPortExt::Tag::device) {
                 continue;
             }
             const AudioDevice& dev = srcCfg->ext.get<AudioPortExt::Tag::device>().device;
@@ -571,13 +591,22 @@ void M86ModulePrimary::reconcileVoiceCallPatches() {
 
         if (hasTelephonyRxSource) {
             rxSinks.insert(rxSinks.end(), patchSinkDevices.begin(), patchSinkDevices.end());
+        } else if (hasPrimaryOutputSource) {
+            primaryMixSinks.insert(primaryMixSinks.end(), patchSinkDevices.begin(),
+                                   patchSinkDevices.end());
         }
         if (hasTelephonyTxSink) {
             txSources.insert(txSources.end(), patchSourceDevices.begin(), patchSourceDevices.end());
         }
     }
 
-    const VoiceCallRoute resolved = resolveVoiceCallRoute(rxSinks, txSources);
+    // Prefer explicit Telephony Rx/Tx device-to-device patches when present; otherwise fall
+    // back to the primary output mix patch sinks used by Android 17 AudioPolicyManager
+    // during MODE_IN_CALL (e.g. primary output -> Earpiece / Speaker / Headset / BT SCO).
+    const VoiceCallRoute resolved =
+            (!rxSinks.empty() || !txSources.empty())
+                    ? resolveVoiceCallRoute(rxSinks, txSources)
+                    : resolveVoiceCallRoute(primaryMixSinks, {});
     mLastPatchVoiceRoute.store(resolved, std::memory_order_release);
     if (resolved != VoiceCallRoute::NONE || !mRouter->isVoiceCallActive()) {
         mRouter->setVoiceCallRoute(resolved);

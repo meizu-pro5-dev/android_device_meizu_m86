@@ -74,7 +74,7 @@ SitrilAudioBridge::SitrilAudioBridge(std::unique_ptr<SitrilAudioBackend> backend
 SitrilAudioBridge::~SitrilAudioBridge() {
     {
         std::lock_guard<std::mutex> cbGuard(mCallbackLock);
-        mWbAmrCallback = nullptr;
+        mRingbackCallback = nullptr;
     }
     std::lock_guard<std::mutex> apiGuard(mApiLock);
     if (mBackend != nullptr && mBackend->isLoaded()) {
@@ -230,9 +230,9 @@ bool SitrilAudioBridge::setMultiMic(bool enabled) {
     return ret == kSitrilAudioOk;
 }
 
-void SitrilAudioBridge::setWbAmrCallback(WbAmrCallback cb) {
+void SitrilAudioBridge::setRingbackCallback(RingbackCallback cb) {
     std::lock_guard<std::mutex> guard(mCallbackLock);
-    mWbAmrCallback = std::move(cb);
+    mRingbackCallback = std::move(cb);
 }
 
 void SitrilAudioBridge::resetConnectionState() {
@@ -252,28 +252,28 @@ int SitrilAudioBridge::onSitrilEvent(void* handle, int eventId, const void* data
 }
 
 void SitrilAudioBridge::handleSitrilEvent(int eventId, const void* data, unsigned int dataLen) {
-    if (eventId == kSitrilEventWbAmr) {
-        bool wbEnabled = false;
+    if (eventId == kSitrilEventRingback) {
+        bool ringbackActive = false;
         if (data != nullptr && dataLen >= sizeof(int32_t)) {
             int32_t rawStatus = 0;
             std::memcpy(&rawStatus, data, sizeof(rawStatus));
-            wbEnabled = (rawStatus != 0);
+            ringbackActive = (rawStatus != 0);
         } else if (data != nullptr && dataLen >= 1) {
-            wbEnabled = (*static_cast<const uint8_t*>(data) != 0);
+            ringbackActive = (*static_cast<const uint8_t*>(data) != 0);
         } else {
-            LOG(WARNING) << "Ignoring WB-AMR event with empty payload (len=" << dataLen << ")";
+            LOG(WARNING) << "Ignoring ringback event with empty payload (len=" << dataLen << ")";
             return;
         }
-        mWbAmrActive.store(wbEnabled, std::memory_order_release);
-        LOG(INFO) << "libsitril-audio WB-AMR event: " << (wbEnabled ? "WB (16 kHz)" : "NB (8 kHz)");
+        mRingbackActive.store(ringbackActive, std::memory_order_release);
+        LOG(INFO) << "libsitril-audio ringback tone event: " << (ringbackActive ? "ON" : "OFF");
 
-        WbAmrCallback cb;
+        RingbackCallback cb;
         {
             std::lock_guard<std::mutex> guard(mCallbackLock);
-            cb = mWbAmrCallback;
+            cb = mRingbackCallback;
         }
         if (cb) {
-            cb(wbEnabled);
+            cb(ringbackActive);
         }
     } else if (eventId == kSitrilEventSrvcc) {
         int32_t srvccState = -1;

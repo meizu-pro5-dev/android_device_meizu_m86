@@ -1126,7 +1126,7 @@ TEST(SitrilAudioBridgeTest, VolumeCurveAndPathValidation) {
     EXPECT_FALSE(isValidSitrilAudioPath(0x4b));
 }
 
-TEST(SitrilAudioBridgeTest, OfflineFallbackAndReconnectAndWbAmrCallback) {
+TEST(SitrilAudioBridgeTest, OfflineFallbackAndReconnectAndRingbackCallback) {
     // 1. Missing library gracefully no-ops without crashing.
     {
         auto backend = std::make_unique<MockSitrilAudioBackend>();
@@ -1139,16 +1139,16 @@ TEST(SitrilAudioBridgeTest, OfflineFallbackAndReconnectAndWbAmrCallback) {
         EXPECT_FALSE(bridge.setMute(true));
     }
 
-    // 2. Reconnect retry on SetAudioClock failure + WB-AMR event callback + clean teardown.
+    // 2. Reconnect retry on SetAudioClock failure + ringback event callback + clean teardown.
     auto backendOwned = std::make_unique<MockSitrilAudioBackend>();
     auto* backend = backendOwned.get();
     bool callbackFired = false;
-    bool callbackWbValue = false;
+    bool callbackRingbackValue = false;
     {
         SitrilAudioBridge bridge(std::move(backendOwned));
-        bridge.setWbAmrCallback([&](bool wb) {
+        bridge.setRingbackCallback([&](bool active) {
             callbackFired = true;
-            callbackWbValue = wb;
+            callbackRingbackValue = active;
         });
 
         ASSERT_TRUE(bridge.init());
@@ -1178,21 +1178,21 @@ TEST(SitrilAudioBridgeTest, OfflineFallbackAndReconnectAndWbAmrCallback) {
         ASSERT_EQ(backend->pathCalls.size(), 1u);
         EXPECT_EQ(backend->pathCalls[0], 0x43);
 
-        // WB-AMR unsolicited callback (eventId 10001) & SRVCC (10002).
-        int32_t wbOn = 1;
-        backend->emitEvent(kSitrilEventWbAmr, &wbOn, sizeof(wbOn));
+        // Ringback tone unsolicited callback (eventId 10001) & SRVCC (10002).
+        int32_t rbOn = 1;
+        backend->emitEvent(kSitrilEventRingback, &rbOn, sizeof(rbOn));
         EXPECT_TRUE(callbackFired);
-        EXPECT_TRUE(callbackWbValue);
-        EXPECT_TRUE(bridge.isWbAmrActive());
+        EXPECT_TRUE(callbackRingbackValue);
+        EXPECT_TRUE(bridge.isRingbackActive());
 
         int32_t srvccState = 2;
         backend->emitEvent(kSitrilEventSrvcc, &srvccState, sizeof(srvccState));
-        EXPECT_TRUE(bridge.isWbAmrActive());
+        EXPECT_TRUE(bridge.isRingbackActive());
 
-        int32_t wbOff = 0;
-        backend->emitEvent(kSitrilEventWbAmr, &wbOff, sizeof(wbOff));
-        EXPECT_FALSE(callbackWbValue);
-        EXPECT_FALSE(bridge.isWbAmrActive());
+        int32_t rbOff = 0;
+        backend->emitEvent(kSitrilEventRingback, &rbOff, sizeof(rbOff));
+        EXPECT_FALSE(callbackRingbackValue);
+        EXPECT_FALSE(bridge.isRingbackActive());
     }
     // Note: backend was destroyed with bridge; verified destructor ran cleanly without deadlock.
 }
@@ -1306,6 +1306,7 @@ TEST(M86VoiceCallLifecycleTest, FullCellularVoiceCallAllRoutesWbAmrAndCleanTeard
     EXPECT_EQ(mixer->enums["ES705 Route"], "Voice NB Handset");
     EXPECT_EQ(mixer->ints["Earpiece Switch"], 1);
     EXPECT_EQ(mixer->enums["EPOUT Input 1"], "AIF1RX1");
+    EXPECT_EQ(mixer->enums["EPOUT Input 2"], "AIF1RX2");
     EXPECT_EQ(mixer->ints["Main Mic Switch"], 1);
     EXPECT_EQ(mixer->enums["Headphone Path"], "WM8998");
     ASSERT_FALSE(sitrilBackend->volumeCalls.empty());

@@ -40,9 +40,11 @@ enum class SitrilAudioPath : int32_t {
 };
 
 // Unsolicited event IDs emitted by libsitril-audio.so HandleUnsolicitedResponse():
-//   RIL-CLIENT msgId 0x7d3 (2003) -> 10001 (0x2711)
-//   RIL-CLIENT msgId 0xbbb (3003) -> 10002 (0x2712, SRVCC state notify)
-inline constexpr int kSitrilEventWbAmr = 10001;
+//   RIL-CLIENT msgId 0x7d3 (2003, RILC_UNSOL_AUDIO_RINGBACK) -> 10001 (0x2711)
+//   RIL-CLIENT msgId 0xbbb (3003, RILC_UNSOL_IMS_SRVCC_HO)   -> 10002 (0x2712)
+// Note: WB-AMR state is delivered separately via standard RIL unsol 6004
+// (SIT_UNSOL_WB_AMR_REPORT_IND) -> vendor.audio.voice_call_wb, NOT via 10001.
+inline constexpr int kSitrilEventRingback = 10001;
 inline constexpr int kSitrilEventSrvcc = 10002;
 
 inline constexpr int kSitrilAudioOk = 0;
@@ -106,7 +108,7 @@ std::unique_ptr<SitrilAudioBackend> createDefaultSitrilAudioBackend();
 //     trampoline NEVER acquires mApiLock, and user callbacks are invoked outside locks.
 class SitrilAudioBridge {
   public:
-    using WbAmrCallback = std::function<void(bool wbEnabled)>;
+    using RingbackCallback = std::function<void(bool active)>;
 
     SitrilAudioBridge();
     explicit SitrilAudioBridge(std::unique_ptr<SitrilAudioBackend> backend);
@@ -138,8 +140,8 @@ class SitrilAudioBridge {
     // Sets CP multi-mic mode (SetMultiMic(1|0)).
     bool setMultiMic(bool enabled);
 
-    // Registers a callback notified when libsitril-audio.so delivers a WB-AMR event.
-    void setWbAmrCallback(WbAmrCallback cb);
+    // Registers a callback notified when libsitril-audio.so delivers a ringback event (10001).
+    void setRingbackCallback(RingbackCallback cb);
 
     // Forces reconnection on the next command (e.g. after modem crash recovery).
     void resetConnectionState();
@@ -147,7 +149,7 @@ class SitrilAudioBridge {
     bool isLoaded() const { return mLoaded.load(std::memory_order_acquire); }
     bool isConnected() const { return mConnected.load(std::memory_order_acquire); }
     bool isClockEnabled() const { return mClockEnabled.load(std::memory_order_acquire); }
-    bool isWbAmrActive() const { return mWbAmrActive.load(std::memory_order_acquire); }
+    bool isRingbackActive() const { return mRingbackActive.load(std::memory_order_acquire); }
 
   private:
     static int onSitrilEvent(void* handle, int eventId, const void* data, unsigned int dataLen);
@@ -164,12 +166,12 @@ class SitrilAudioBridge {
     bool mOfflineLogged GUARDED_BY(mApiLock) = false;
 
     mutable std::mutex mCallbackLock;
-    WbAmrCallback mWbAmrCallback GUARDED_BY(mCallbackLock);
+    RingbackCallback mRingbackCallback GUARDED_BY(mCallbackLock);
 
     std::atomic<bool> mLoaded{false};
     std::atomic<bool> mConnected{false};
     std::atomic<bool> mClockEnabled{false};
-    std::atomic<bool> mWbAmrActive{false};
+    std::atomic<bool> mRingbackActive{false};
 };
 
 }  // namespace aidl::android::hardware::audio::core::m86

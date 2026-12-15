@@ -1482,8 +1482,9 @@ bool M86AudioRouter::applyVoiceCallRouteLocked(VoiceCallRoute route) {
             setCtlEnumLocked("AIF1TX1 Input 1", "None");
             setCtlEnumLocked("AIF1TX2 Input 1", "None");
             setCtlEnumLocked("EPOUT Input 1", "AIF1RX1");
-            setCtlEnumLocked("EPOUT Input 2", "None");
-            setCtlIntLocked("EPOUT Input 1 Volume", kWm8998Mixer0dB);
+            setCtlEnumLocked("EPOUT Input 2", "AIF1RX2");
+            setCtlIntLocked("EPOUT Input 1 Volume", kWm8998MixerMinus6dB);
+            setCtlIntLocked("EPOUT Input 2 Volume", kWm8998MixerMinus6dB);
             setCtlIntLocked("EPOUT Digital Volume", kWm8998Digital0dB);
             setCtlIntLocked("EPOUT Digital Switch", 1);
             setCtlIntLocked("Earpiece Switch", 1);
