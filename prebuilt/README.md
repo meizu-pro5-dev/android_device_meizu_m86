@@ -11,10 +11,10 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 ## Currently Staged Build
 
-- **Kernel release:** `6.6.144-m86-a17+` (`#51`)
+- **Kernel release:** `6.6.144-m86-a17+` (`#52`)
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `33,280` B (`32.5 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / commits:** `android17-m86` @ `07d508dbe` (`5265dc304..07d508dbe`):
+- **Kernel branch / commits:** `android17-m86` @ `13f632259` (`5265dc304..13f632259`):
   - Phase 4-Power-A/B/C + Panfrost S2R + drv260x S2R (`5265dc304`): MIF 276 MHz floor, ARMv8 PMU `exynos7420-memlat`, Exynos 7420 `SYS_SLEEP` (`deep` default), 38/38 Flyme 8 S2MPS15 `OPMODE_STANDBY`, `CONFIG_SHADOW_CALL_STACK=y`, Panfrost & drv260x S2R fixes.
   - Shannon 333 Baseband M0 (`b88624134`, `modem_v1` + `mipi-lli`, 12 files, `=m`): `vnet_xmit` `netdev_tx_t` kCFI fix, UAF/double-free/OOB fixes, `NUM_EXYNOS_MULTI_FRAME_IDS=(1<<8)`, `modem_suspend` LLI mount gating before `gpio_pda_active=0`, dual-edge wake IRQs without `IRQF_NO_SUSPEND`, SPI boot fixes, `IRQF_NO_AUTOEN` + `exynos_lli_reset()`.
   - Cellular Voice & BT-SCO Audio M2 (`990545745`, `arizona`, `es705`, `m86_wm8998`, `exynos7420-m86.dts`, `=m`): WM8998 `SR1/SR2/SR3` + `ISRC1/ISRC2`, 16 Flyme 8 `bno:65152` ES705 VoIP/Voice routes (`6..21`) + `es705-voice` DAI, hostless `hw:0,2` (`Voice Call`) & `hw:0,3` (`WM8998 BT-SCO`) with `m86_dummy_pcm_hw` and in-call-only S2R keep-alive, BCM43455 `brcm,bt-pcm-int-params = [00 01 00 00 00]`.
@@ -22,17 +22,18 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
   - Exynos 7420 `mmc_2` microSD (`f528c5243`): CMU_FSYS0 `SCLK_MMC2` rate propagation, `dw_mmc-exynos` S2R clock reprogram + `HS400_DQS_EN` restore, CMD0 CTO guard, shared SIM/microSD CD polarity (`gpa1-3` `ACTIVE_HIGH`), and `gpv6-2` (`XBOOTLDO1`) sleep retention.
   - Tethering conntrack helpers & TC parity (`5db131ae0`): `NF_CONNTRACK_{AMANDA,FTP,H323,IRC,NETBIOS_NS,PPTP,SANE,TFTP}`, `NF_CT_PROTO_{DCCP,SCTP,UDPLITE}`, TC `matchall`/`ematch`/`mirred`, `IFB`, and IPv4/IPv6 GRE/VTI/MIP6 so Android `netd` `tetherAddForward` succeeds cleanly.
   - Broadcom BCM47531 hardware GPS (`07d508dbe`, `m86-bcm47531-gps.ko`, `=m`): modular GPIO/misc power-control driver (`/sys/devices/platform/bcm47531-gps/pwr`, `gpj1-2` enable, `gpa2-7` host-wake `IRQF_NO_AUTOEN`, S2R-safe `pwr=0` default) and `&serial_1` (`/dev/ttySAC1`, 256 B FIFO, RTS/CTS) with 0 B `Image` bloat.
+  - VoLTE/Voice AIF1 master clock fix (`13f632259`, `snd-soc-m86-wm8998.ko`, `=m`): keep WM8998 AIF1 as `SND_SOC_DAIFMT_CBM_CFM` (16 kHz I2S master) and keep `AIF1_BCLK_FRC` / `AIF1{TX,RX}_LRCLK_FRC` asserted during voice calls so ES705 Port D receives bit/frame clocks (matches Flyme 8 `Media Back End.hw_params` `0x1001`).
 - **Image & TWRP headroom:** `Image` `17,049,608` B (`16.26 MiB`); BOOT headroom `8,112,120` B (`7.74 MiB`); conservative TWRP 32 MiB headroom `3.39 MiB`.
 - **Vermagic (all 59 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `17,049,608` | `c9503724d2ac8da95b2e57a28a229a0aa63a10ebe946c60b9360762c673746e6` |
+| `Image` | `17,049,608` | `92a3e2ee4a459588572b4c4c35ed0503705b600b5ef6d1f334c344c66a8d6c5a` |
 | `exynos7420-m86.dtb` | `83,861` | `9a12ec7b54e049ce49555f3585865d33891e21adb87eb63eb40c34ed8fe592a6` |
 
-- **Modules (`modules/*.ko`):** `59` active modules from `out-kernel/modules.order` (`6,323,864` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `a5c9688ded9dd9f7d57f236bcc3da9d8c77e2470c43cc505a04df366e6aee439`
+- **Modules (`modules/*.ko`):** `59` active modules from `out-kernel/modules.order` (`6,323,752` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `5d3cb722a4ed81c278f270941f91e0a1ba5120bf7c25fbd827fec925125eeae0`
 
 ### Staged Module Checksums (sorted)
 
@@ -83,7 +84,7 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `snd-soc-arizona.ko` | `90,592` | `80c3697bd9a6da833e54f8681907318a718418bc885dff6201c0d66b51cabfab` |
 | `snd-soc-es705.ko` | `32,488` | `de843df2705ad5fd8396d78535a4979cee2ddafba111d0fa7ee4fcc9253c103b` |
 | `snd-soc-es9018k2m.ko` | `31,496` | `4484541bce5268e9cc6175ad7288672d9d27db8cb506d951e7d7afe34028ed73` |
-| `snd-soc-m86-wm8998.ko` | `33,872` | `6b3f44110da6636439fac8523495c381b426524f3f5682c31fdad7381bc8bc64` |
+| `snd-soc-m86-wm8998.ko` | `33,760` | `870901d4180c3df083149da820dddd1dc7bf685f2b41df2a4edaa436802adbea` |
 | `snd-soc-tfa989x.ko` | `18,832` | `becc695cff14c74a0c16c35ed96354721ac7483d78e4281ccd28103ee336157b` |
 | `snd-soc-wm8998.ko` | `1,582,072` | `b725e19fd48dea20042ba5cc8c16e645b052cd7718afd1c27b86a3c9f79464c2` |
 | `udp_tunnel.ko` | `26,560` | `e52fa2d6df2cf1e57ebd0bc2768a40ed18f1dd814018639261258f0a65f6a84e` |
