@@ -1,0 +1,27 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# m86_net_tune: oneshot CAP_NET_ADMIN helper configuring Shannon 333 rmnet0..7
+# RPS (0e: CPU1-3 A53) and RFS (4096 per queue, 32768 global) once modem_if
+# finishes netdev registration.
+#
+
+type m86_net_tune, domain;
+type m86_net_tune_exec, exec_type, vendor_file_type, file_type;
+
+init_daemon_domain(m86_net_tune)
+
+# Required by net/core/net-sysfs.c store_rps_map() and store_rps_dev_flow_table_cnt().
+# Runs as root so 0644 root:root sysfs/proc nodes are writable without CAP_DAC_OVERRIDE.
+allow m86_net_tune self:capability net_admin;
+
+# Traverse /sys/class/net/rmnet* and configure queues/rx-0/rps_{cpus,flow_cnt}
+allow m86_net_tune sysfs:dir search;
+allow m86_net_tune sysfs_net:dir r_dir_perms;
+allow m86_net_tune sysfs_net:lnk_file r_file_perms;
+allow m86_net_tune sysfs_net:file rw_file_perms;
+
+# Configure global RFS table (/proc/sys/net/core/rps_sock_flow_entries)
+allow m86_net_tune proc_net:dir search;
+allow m86_net_tune proc_net:file w_file_perms;

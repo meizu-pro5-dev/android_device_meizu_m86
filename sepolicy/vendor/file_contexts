@@ -5,6 +5,7 @@
 
 # Vendor identity helper, TEE/modem daemons & AIDL HAL binaries
 /vendor/bin/m86-cpboot                                         u:object_r:m86_cpboot_exec:s0
+/vendor/bin/m86-net-tune                                       u:object_r:m86_net_tune_exec:s0
 /vendor/bin/m86-rfsd                                           u:object_r:m86_rfsd_exec:s0
 /vendor/bin/gpsd                                               u:object_r:m86_gpsd_exec:s0
 /vendor/bin/m86-identity                                       u:object_r:m86_identity_exec:s0
@@ -32,10 +33,11 @@
 # so system_server package-parsing scans /vendor/app cleanly without AVCs.
 /vendor/firmware(/.*)?                                         u:object_r:vendor_firmware_file:s0
 
-# Same-process graphics HALs (Mesa3D Panfrost + minigbm mapper@5.0)
+# Same-process graphics HALs (Mesa3D Panfrost GLES 3.1 + panvk-v5 Vulkan 1.3 + minigbm mapper@5.0)
 /vendor/lib(64)?/egl/libEGL_mesa\.so                           u:object_r:same_process_hal_file:s0
 /vendor/lib(64)?/egl/libGLESv1_CM_mesa\.so                     u:object_r:same_process_hal_file:s0
 /vendor/lib(64)?/egl/libGLESv2_mesa\.so                        u:object_r:same_process_hal_file:s0
+/vendor/lib(64)?/hw/vulkan\.exynos7420\.so                     u:object_r:same_process_hal_file:s0
 /vendor/lib(64)?/dri/libgallium_dri\.so                        u:object_r:same_process_hal_file:s0
 /vendor/lib(64)?/libgallium_dri\.so                            u:object_r:same_process_hal_file:s0
 /vendor/lib(64)?/libglapi\.so                                  u:object_r:same_process_hal_file:s0
@@ -68,12 +70,13 @@
 /dev/v4l-subdev[0-9]+                                          u:object_r:m86_v4l_subdev_device:s0
 
 # Vendor persistent data (/data/vendor/gatekeeper is already labeled in AOSP vendor_file_contexts;
-# /efs(/.*)? is already labeled efs_file in plat_file_contexts; /mnv carries on-disk Flyme 8 efs_file)
+# /mnt/vendor/{efs,mnv} mountpoints keep efs_file matching on-disk sda22/sda30 xattrs for GSI safety)
 /data/vendor/mobicore(/.*)?                                    u:object_r:mobicore_data_file:s0
 /data/vendor/nfc(/.*)?                                         u:object_r:nfc_vendor_data_file:s0
 /data/vendor/radio(/.*)?                                       u:object_r:m86_radio_data_file:s0
 /data/vendor/gps(/.*)?                                         u:object_r:m86_gps_data_file:s0
-/mnv(/.*)?                                                     u:object_r:efs_file:s0
+/mnt/vendor/efs(/.*)?                                          u:object_r:efs_file:s0
+/mnt/vendor/mnv(/.*)?                                          u:object_r:efs_file:s0
 
 # ZRAM swap block device
 /dev/block/zram0                                               u:object_r:swap_block_device:s0

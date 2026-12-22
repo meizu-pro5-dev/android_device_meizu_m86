@@ -6,6 +6,7 @@
 #define LOG_TAG "m86-radio-data"
 
 #include "RadioData.h"
+#include "sitril_compat_shim.h"
 
 #include <aidl/android/hardware/radio/AccessNetwork.h>
 #include <aidl/android/hardware/radio/data/ApnTypes.h>
@@ -52,6 +53,31 @@ bool IsImsApnName(const std::string& apn) {
     return std::tolower(static_cast<unsigned char>(apn[0])) == 'i' &&
            std::tolower(static_cast<unsigned char>(apn[1])) == 'm' &&
            std::tolower(static_cast<unsigned char>(apn[2])) == 's';
+}
+
+std::string ApnTypesBitmapToString(uint32_t bitmap) {
+    static constexpr struct {
+        aidl_data::ApnTypes flag;
+        const char* name;
+    } kTypes[] = {
+        {aidl_data::ApnTypes::IA, "ia"},
+        {aidl_data::ApnTypes::DEFAULT, "default"},
+        {aidl_data::ApnTypes::IMS, "ims"},
+        {aidl_data::ApnTypes::SUPL, "supl"},
+        {aidl_data::ApnTypes::MMS, "mms"},
+        {aidl_data::ApnTypes::HIPRI, "hipri"},
+        {aidl_data::ApnTypes::DUN, "dun"},
+        {aidl_data::ApnTypes::FOTA, "fota"},
+        {aidl_data::ApnTypes::EMERGENCY, "emergency"},
+    };
+    std::string out;
+    for (const auto& entry : kTypes) {
+        if ((bitmap & static_cast<uint32_t>(entry.flag)) != 0) {
+            if (!out.empty()) out.push_back(',');
+            out.append(entry.name);
+        }
+    }
+    return out.empty() ? "default,ia" : out;
 }
 
 }  // namespace
@@ -211,24 +237,48 @@ ScopedAStatus RadioData::setInitialAttachApn(
         int32_t serial, const std::optional<aidl_data::DataProfileInfo>& dpInfo) {
     auto r = GetResponse();
     if (!dpInfo.has_value()) {
+        sitril_shim_clear_initial_attach_apn(slotId_);
         if (r) r->setInitialAttachApnResponse(MakeResponseInfo(serial, RadioError::NONE));
         return ScopedAStatus::ok();
     }
 
+    const bool isRoaming = RilBridge::Instance().IsSlotDataRoaming(slotId_);
+    const aidl_data::PdpProtocolType selectedProto =
+            (isRoaming && dpInfo->roamingProtocol != aidl_data::PdpProtocolType::UNKNOWN)
+                    ? dpInfo->roamingProtocol
+                    : dpInfo->protocol;
+
+    std::string numeric = RilBridge::Instance().GetSimOperatorNumeric(slotId_);
     std::string apn = dpInfo->apn;
-    std::string proto = ProtocolToString(dpInfo->protocol);
+    std::string proto = ProtocolToString(selectedProto);
+    std::string type =
+            ApnTypesBitmapToString(static_cast<uint32_t>(dpInfo->supportedApnTypesBitmap));
     std::string user = dpInfo->user;
     std::string password = dpInfo->password;
+    const int32_t authType = static_cast<int32_t>(dpInfo->authType);
+
+    // Populate the in-memory virtual telephony.db carriers table before calling
+    // libsitril.so so PsService::DoRefreshInitialAttachApn() resolves this APN
+    // and pushes RCM 0x603 (SIT_SET_INITIAL_ATTACH_APN) to Shannon 333.
+    sitril_shim_set_initial_attach_apn(slotId_, numeric.c_str(), apn.c_str(), type.c_str(),
+                                       proto.c_str(), user.c_str(), password.c_str(), authType);
+    ALOGI("slot%d setInitialAttachApn: numeric=%s apn=%s type=%s proto=%s roaming=%d auth=%d",
+          slotId_ + 1, numeric.empty() ? "*" : numeric.c_str(), apn.c_str(), type.c_str(),
+          proto.c_str(), isRoaming ? 1 : 0, authType);
+
     SitRilInitialAttachApn raw{
         .apn = apn.data(),
         .protocol = proto.data(),
-        .authtype = static_cast<int32_t>(dpInfo->authType),
+        .authtype = authType,
         .username = user.data(),
         .password = password.data(),
     };
+    const int slot = slotId_;
     RilBridge::Instance().SendRequest(
             slotId_, SIT_REQ_SET_INITIAL_ATTACH_APN, &raw, sizeof(raw), serial,
-            [r](RadioResponseInfo info, void*, size_t) {
+            [r, slot, apn, proto](RadioResponseInfo info, void*, size_t) {
+                ALOGI("slot%d setInitialAttachApn(%s, %s) -> err=%d", slot + 1, apn.c_str(),
+                      proto.c_str(), static_cast<int>(info.error));
                 if (r) r->setInitialAttachApnResponse(info);
             },
             MakeAck());

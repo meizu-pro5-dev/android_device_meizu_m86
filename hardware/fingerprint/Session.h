@@ -11,6 +11,8 @@
 
 #include <atomic>
 #include <memory>
+#include <mutex>
+#include <vector>
 
 #include "FpcEngine.h"
 
@@ -65,12 +67,15 @@ class M86Session : public BnSession {
   private:
     static void OnClientDied(void* cookie);
     static void OnClientUnlinked(void* cookie);
+    void TrackCancelFlag(const std::shared_ptr<std::atomic<bool>>& flag);
 
     int32_t sensor_id_;
     int32_t user_id_;
     std::shared_ptr<ISessionCallback> cb_;
     ::m86::fp::FpcEngine* engine_;
     std::shared_ptr<std::atomic<bool>> closed_;
+    std::mutex op_mutex_;
+    std::vector<std::weak_ptr<std::atomic<bool>>> cancel_flags_;
     AIBinder_DeathRecipient* death_recipient_ = nullptr;
     void* death_cookie_ = nullptr;
 };

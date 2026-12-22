@@ -14,7 +14,8 @@ init_daemon_domain(m86_cpboot)
 # Read modem firmware (/vendor/firmware/modem.bin)
 r_dir_file(m86_cpboot, vendor_firmware_file)
 
-# Read NV calibration data (/efs/nv_data/{nv_normal.bin,nv_protected.bin}, /mnv fallback)
+# Read NV calibration data (/mnt/vendor/efs/nv_data/{nv_normal.bin,nv_protected.bin}, /mnt/vendor/mnv fallback)
+allow m86_cpboot mnt_vendor_file:dir search;
 r_dir_file(m86_cpboot, efs_file)
 
 # Shannon 333 SPI bootloader link (/dev/spi_boot_link) & MIPI-LLI boot control (/dev/umts_boot0)

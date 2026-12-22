@@ -41,6 +41,7 @@ public final class M86ImsPdnManager {
     private static final class SlotPdnState {
         int subId = SubscriptionManager.INVALID_SUBSCRIPTION_ID;
         ConnectivityManager.NetworkCallback callback;
+        Network activeNetwork;
         ImsPdnInfo lastPdn;
     }
 
@@ -72,6 +73,8 @@ public final class M86ImsPdnManager {
             }
             oldCb = st.callback;
             st.subId = subId;
+            st.activeNetwork = null;
+            st.lastPdn = null;
             newCb = createCallback(slotId);
             st.callback = newCb;
         }
@@ -112,6 +115,7 @@ public final class M86ImsPdnManager {
             oldCb = st.callback;
             st.callback = null;
             st.subId = SubscriptionManager.INVALID_SUBSCRIPTION_ID;
+            st.activeNetwork = null;
             st.lastPdn = null;
         }
         if (oldCb != null) {
@@ -145,28 +149,56 @@ public final class M86ImsPdnManager {
         return new ConnectivityManager.NetworkCallback() {
             @Override
             public void onAvailable(Network network) {
-                Log.i(TAG, "slot" + (slotId + 1) + ": IMS network available");
+                synchronized (mLock) {
+                    if (mSlots[slotId].callback != this) {
+                        Log.i(TAG, "slot" + (slotId + 1)
+                                + ": ignoring stale IMS PDN onAvailable (" + network + ")");
+                        return;
+                    }
+                    mSlots[slotId].activeNetwork = network;
+                }
+                Log.i(TAG, "slot" + (slotId + 1) + ": IMS network available (" + network + ")");
                 if (mConnectivityManager != null && network != null) {
                     LinkProperties lp = mConnectivityManager.getLinkProperties(network);
                     if (lp != null) {
-                        handleLinkProperties(slotId, lp);
+                        handleLinkProperties(slotId, this, lp);
                     }
                 }
             }
 
             @Override
             public void onLinkPropertiesChanged(Network network, LinkProperties lp) {
+                synchronized (mLock) {
+                    if (mSlots[slotId].callback != this) {
+                        return;
+                    }
+                    if (network != null) {
+                        mSlots[slotId].activeNetwork = network;
+                    }
+                }
                 if (lp != null) {
-                    handleLinkProperties(slotId, lp);
+                    handleLinkProperties(slotId, this, lp);
                 }
             }
 
             @Override
             public void onLost(Network network) {
-                Log.i(TAG, "slot" + (slotId + 1) + ": IMS PDN lost");
                 synchronized (mLock) {
+                    if (mSlots[slotId].callback != this) {
+                        Log.i(TAG, "slot" + (slotId + 1)
+                                + ": ignoring stale callback IMS PDN onLost (" + network + ")");
+                        return;
+                    }
+                    Network active = mSlots[slotId].activeNetwork;
+                    if (active == null || !active.equals(network)) {
+                        Log.i(TAG, "slot" + (slotId + 1) + ": ignoring stale IMS PDN onLost ("
+                                + network + ", active=" + active + ")");
+                        return;
+                    }
+                    mSlots[slotId].activeNetwork = null;
                     mSlots[slotId].lastPdn = null;
                 }
+                Log.i(TAG, "slot" + (slotId + 1) + ": IMS PDN lost (" + network + ")");
                 notifyPdnDown(slotId);
             }
 
@@ -177,9 +209,13 @@ public final class M86ImsPdnManager {
         };
     }
 
-    private void handleLinkProperties(int slotId, LinkProperties lp) {
+    private void handleLinkProperties(int slotId, ConnectivityManager.NetworkCallback cb,
+            LinkProperties lp) {
         ImsPdnInfo info = buildPdnInfo(slotId, lp);
         synchronized (mLock) {
+            if (mSlots[slotId].callback != cb) {
+                return;
+            }
             mSlots[slotId].lastPdn = info;
         }
         Log.i(TAG, "slot" + (slotId + 1) + ": IMS PDN up ifname=" + info.ifname

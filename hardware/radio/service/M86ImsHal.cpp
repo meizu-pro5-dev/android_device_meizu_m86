@@ -8,12 +8,14 @@
 #include "M86ImsHal.h"
 
 #include <android-base/properties.h>
+#include <android/binder_ibinder.h>
 #include <arpa/inet.h>
 #include <log/log.h>
 
 #include <algorithm>
 #include <cctype>
 #include <chrono>
+#include <cstdlib>
 #include <cstring>
 
 namespace m86::radio {
@@ -38,6 +40,10 @@ constexpr int32_t kDialPendingCallId = 256;
 
 // Yield after 0x68 AIMS_HIDDEN_MENU OK so CP IMSSH/IMSCH finishes 0x71bc + 0xdd init.
 constexpr int kHiddenMenuSettleMs = 100;
+
+// Bounded window during which a canceled MO dial without an assigned CP call_id
+// still auto-hangs up if 3011 CALL_STATUS arrives late from CP.
+constexpr auto kPendingDialCancelWindow = std::chrono::seconds(5);
 
 class HiddenMenuTlvWriter {
   public:
@@ -231,8 +237,8 @@ int32_t MapAimsToAidlCallType(uint16_t wireType) {
 int32_t MapWireCallState(uint8_t wireState) {
     switch (wireState) {
         case AIMS_CALL_STATE_ACTIVE: return aidl_ims::ImsCallInfo::STATE_ACTIVE;
-        case AIMS_CALL_STATE_HOLDING:
-        case AIMS_CALL_STATE_REMOTE_HOLD: return aidl_ims::ImsCallInfo::STATE_HOLDING;
+        case AIMS_CALL_STATE_HOLDING: return aidl_ims::ImsCallInfo::STATE_HOLDING;
+        case AIMS_CALL_STATE_REMOTE_HOLD: return 9 /* STATE_REMOTE_HOLD */;
         case AIMS_CALL_STATE_DIALING: return aidl_ims::ImsCallInfo::STATE_DIALING;
         case AIMS_CALL_STATE_ALERTING: return aidl_ims::ImsCallInfo::STATE_ALERTING;
         case AIMS_CALL_STATE_INCOMING: return aidl_ims::ImsCallInfo::STATE_INCOMING;
@@ -270,6 +276,119 @@ std::string ExtractCsvSlotToken(const std::string& csv, int slotId) {
         ++idx;
     }
     return {};
+}
+
+bool IsHexString(const std::string& s) {
+    if (s.empty() || (s.size() % 2) != 0) return false;
+    for (char c : s) {
+        if (!std::isxdigit(static_cast<unsigned char>(c))) return false;
+    }
+    return true;
+}
+
+// Encodes either a 3GPP hex SMSC PDU (with or without leading length octet) or an ASCII
+// phone number (e.g. "+8613800100500" or "\"+8613800100500\",145") into Shannon 333
+// AimsSendSmsWire::smsc_bcd (TON/NPI + swapped-nibble semi-octets, no length byte).
+bool EncodeSmscToBcd(const std::string& rawInput, uint8_t* outLen, uint8_t outBcd[12]) {
+    if (!outLen || !outBcd) return false;
+    *outLen = 0;
+    std::memset(outBcd, 0, 12);
+    if (rawInput.empty()) return false;
+
+    std::string s = rawInput;
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+    while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    if (s.empty()) return false;
+
+    // Reject 3GPP zero-length SC address PDU ("00") or single-digit placeholders so
+    // callers fall back to querying the real SIM SMSC via QuerySimSmscSync().
+    if (s == "00" || s == "0") return false;
+
+    // Case 1: Hex-encoded SMSC PDU (e.g. "0891683108100005F0" or "91683108100005F0").
+    // Only treat as hex PDU if no '+'/'\"'/',' and starts with valid length octet or TON 0x81/0x91/0xA1.
+    if (IsHexString(s) && s.size() >= 4) {
+        std::vector<uint8_t> bytes = HexToBytes(s.c_str());
+        if (bytes.size() >= 3 && bytes[0] == bytes.size() - 1 &&
+            (bytes[1] & 0x80u) != 0 && bytes[0] <= 12) {
+            *outLen = bytes[0];
+            std::memcpy(outBcd, bytes.data() + 1, bytes[0]);
+            return *outLen >= 2;
+        }
+        if (bytes.size() >= 2 && bytes.size() <= 12 &&
+            (bytes[0] == 0x91u || bytes[0] == 0x81u || bytes[0] == 0xA1u)) {
+            *outLen = static_cast<uint8_t>(bytes.size());
+            std::memcpy(outBcd, bytes.data(), bytes.size());
+            return true;
+        }
+    }
+
+    // Case 2: ASCII SMSC address (optionally quoted with ",145" / ",129" TOA suffix).
+    int toa = -1;
+    const size_t commaPos = s.find(',');
+    if (commaPos != std::string::npos) {
+        toa = std::atoi(s.c_str() + commaPos + 1);
+        s.resize(commaPos);
+    }
+    std::string cleaned;
+    bool isInternational = (toa == 145);
+    bool anyNonZero = false;
+    for (char c : s) {
+        if (c == '+') {
+            isInternational = true;
+        } else if (c >= '0' && c <= '9') {
+            if (c != '0') anyNonZero = true;
+            cleaned.push_back(c);
+        }
+    }
+    if (cleaned.size() < 3 || !anyNonZero) return false;
+
+    const size_t bcdDigitsBytes = (cleaned.size() + 1) / 2;
+    if (1 + bcdDigitsBytes > 12) return false;
+
+    outBcd[0] = isInternational ? 0x91u : 0x81u;
+    for (size_t i = 0; i < cleaned.size(); i += 2) {
+        const uint8_t lo = static_cast<uint8_t>(cleaned[i] - '0');
+        const uint8_t hi = (i + 1 < cleaned.size()) ? static_cast<uint8_t>(cleaned[i + 1] - '0')
+                                                    : 0x0Fu;
+        outBcd[1 + (i / 2)] = static_cast<uint8_t>(lo | (hi << 4));
+    }
+    *outLen = static_cast<uint8_t>(1 + bcdDigitsBytes);
+    return *outLen >= 2;
+}
+
+std::string QuerySimSmscSync(int slotId) {
+    std::string cached = RilBridge::Instance().GetCachedSmsc(slotId);
+    if (!cached.empty()) {
+        return cached;
+    }
+    struct SyncState {
+        std::mutex mu;
+        std::condition_variable cv;
+        bool done = false;
+        std::string smsc;
+    };
+    auto st = std::make_shared<SyncState>();
+    RilBridge::Instance().SendRequest(
+            slotId, SIT_REQ_GET_SMSC_ADDRESS, nullptr, 0, 0,
+            [st, slotId](RadioResponseInfo info, void* resp, size_t len) {
+                std::string val;
+                if (info.error == RadioError::NONE && resp && len > 0) {
+                    val = SafeStr(static_cast<const char*>(resp));
+                    if (!val.empty()) {
+                        RilBridge::Instance().SetCachedSmsc(slotId, val);
+                    }
+                }
+                {
+                    std::lock_guard<std::mutex> lk(st->mu);
+                    st->smsc = std::move(val);
+                    st->done = true;
+                }
+                st->cv.notify_all();
+            },
+            nullptr);
+    std::unique_lock<std::mutex> lk(st->mu);
+    st->cv.wait_for(lk, std::chrono::milliseconds(1500), [&] { return st->done; });
+    return st->smsc;
 }
 
 }  // namespace
@@ -318,6 +437,16 @@ void M86ImsHal::Start() {
             [this]() { OnRilClientConnected(); });
 }
 
+void M86ImsHal::ClearPendingDialLocked(SlotState& st) {
+    st.pendingDial = false;
+    st.pendingDialCancel = false;
+    st.pendingDialLateDeadline = {};
+    st.pendingDialCancelDeadline = {};
+    st.pendingDialCallId = -1;
+    st.pendingDialNumber.clear();
+    st.pendingDialEmergency = false;
+}
+
 void M86ImsHal::OnCallbackBinderDied(void* cookie) {
     if (cookie != nullptr) {
         static_cast<M86ImsHal*>(cookie)->HandleCallbackDied();
@@ -325,8 +454,16 @@ void M86ImsHal::OnCallbackBinderDied(void* cookie) {
 }
 
 void M86ImsHal::HandleCallbackDied() {
-    ALOGW("M86ImsService callback binder died; clearing callback reference");
     std::lock_guard<std::mutex> lk(cbMu_);
+    if (!callback_) {
+        return;
+    }
+    AIBinder* binder = callback_->asBinder().get();
+    if (binder != nullptr && AIBinder_isAlive(binder)) {
+        ALOGI("Ignoring stale death notification; active M86ImsService callback is alive");
+        return;
+    }
+    ALOGW("M86ImsService callback binder died; clearing callback reference");
     callback_.reset();
 }
 
@@ -436,8 +573,8 @@ ScopedAStatus M86ImsHal::dial(int32_t slotId, const std::string& number, int32_t
     {
         std::lock_guard<std::mutex> lk(stateMu_);
         auto& st = slots_[slotId];
+        ClearPendingDialLocked(st);
         st.pendingDial = true;
-        st.pendingDialCallId = -1;
         st.pendingDialNumber = number;
         st.pendingDialCallType = callType;
         st.pendingDialEmergency = isEmergency;
@@ -452,20 +589,30 @@ ScopedAStatus M86ImsHal::dial(int32_t slotId, const std::string& number, int32_t
         ALOGW("slot%d AIMS_DIAL failed: transportOk=%d result=%u", slotId + 1,
               rsp.transportOk ? 1 : 0, rsp.result);
         std::lock_guard<std::mutex> lk(stateMu_);
-        slots_[slotId].pendingDial = false;
-        slots_[slotId].pendingDialCallId = -1;
-        slots_[slotId].pendingDialNumber.clear();
+        ClearPendingDialLocked(slots_[slotId]);
         return ScopedAStatus::ok();
     }
 
     // CP assigns 0-based call_id (0..255) asynchronously in 3011 CALL_STATUS (DIALING); wait
     // briefly to return the exact CP call_id, or kDialPendingCallId (256) so M86ImsCallSession
     // keeps mCallId=-1 and binds on 3011 without mistaking pending dial for call_id=0.
+    // Clear pendingDial once the wait expires so a missing 3011 never wedges HasActiveCalls().
     std::unique_lock<std::mutex> lk(stateMu_);
     dialCv_.wait_for(lk, std::chrono::milliseconds(600), [&] {
         return !slots_[slotId].pendingDial || slots_[slotId].pendingDialCallId >= 0;
     });
-    const int32_t assignedId = slots_[slotId].pendingDialCallId;
+    auto& st = slots_[slotId];
+    const int32_t assignedId = st.pendingDialCallId;
+    if (st.pendingDial) {
+        st.pendingDial = false;
+        st.pendingDialNumber.clear();
+        const auto deadline = std::chrono::steady_clock::now() + kPendingDialCancelWindow;
+        if (st.pendingDialCancel) {
+            st.pendingDialCancelDeadline = deadline;
+        } else {
+            st.pendingDialLateDeadline = deadline;
+        }
+    }
     *outCallId = (assignedId >= 0) ? assignedId : kDialPendingCallId;
     ALOGI("slot%d AIMS_DIAL accepted -> callId=%d", slotId + 1, *outCallId);
     return ScopedAStatus::ok();
@@ -479,13 +626,29 @@ ScopedAStatus M86ImsHal::answer(int32_t slotId, int32_t callId, int32_t callType
         return ScopedAStatus::ok();
     }
 
+    // Binary-verified in modem.bin smiTxNsAimsConnectReq (0x4092b86a) & lib_aims_volte.so:
+    //   wire accept_type=0x0d (13) -> CallAcceptType=0 -> direct SIP 200 OK (normal voice accept)
+    //   wire accept_type=0x00 (0)  -> CallAcceptType=1 -> SIP UPDATE video-to-voice downgrade
+    bool isVideoToVoiceDowngrade = false;
+    {
+        std::lock_guard<std::mutex> lk(stateMu_);
+        for (const auto& c : slots_[slotId].calls) {
+            if ((callId < 0 || c.callId == callId) &&
+                c.callType == aidl_ims::ImsCallInfo::CALL_TYPE_VT &&
+                callType != aidl_ims::ImsCallInfo::CALL_TYPE_VT) {
+                isVideoToVoiceDowngrade = true;
+                break;
+            }
+        }
+    }
+
     AimsAnswerWire wire{};
     wire.call_type = MapAidlToAimsCallType(callType, false);
-    wire.accept_type = 0u;  // ACCEPT
+    wire.accept_type = isVideoToVoiceDowngrade ? 0x00u : 0x0du;
     wire.video_rtp_port = 0u;
 
-    ALOGI("slot%d AIMS_ANSWER (0x65): callId=%d call_type=0x%04x", slotId + 1, callId,
-          wire.call_type);
+    ALOGI("slot%d AIMS_ANSWER (0x65): callId=%d call_type=0x%04x accept_type=0x%02x", slotId + 1,
+          callId, wire.call_type, wire.accept_type);
     const RilClientResponse rsp = RilClientSocket::Instance().SendRequestSync(
             static_cast<uint8_t>(slotId), RILC_REQ_AIMS_ANSWER, &wire, sizeof(wire), 5000);
     *outStatus = (rsp.transportOk && rsp.result == SIT_RIL_E_SUCCESS) ? 0 : -1;
@@ -500,27 +663,60 @@ int32_t M86ImsHal::SendHangupOrReject(int32_t slotId, int32_t callId, bool isRej
     int32_t targetId = callId;
     if (targetId < 0) {
         std::lock_guard<std::mutex> lk(stateMu_);
-        for (const auto& c : slots_[slotId].calls) {
-            if (c.callId >= 0) {
-                targetId = c.callId;
-                break;
+        auto& st = slots_[slotId];
+        if (isReject) {
+            // Only resolve to an incoming/waiting call — never touch active/held calls.
+            for (const auto& c : st.calls) {
+                if (c.callId >= 0 && (c.state == aidl_ims::ImsCallInfo::STATE_INCOMING ||
+                                      c.state == aidl_ims::ImsCallInfo::STATE_WAITING)) {
+                    targetId = c.callId;
+                    break;
+                }
             }
+        } else {
+            // Only resolve to a unique dialing/alerting call; if dial is still awaiting 3011,
+            // mark pendingDialCancel so HandleAimsCallStatusInd immediately hangs it up on arrival.
+            int32_t dialingId = -1;
+            int dialingCount = 0;
+            for (const auto& c : st.calls) {
+                if (c.callId >= 0 && (c.state == aidl_ims::ImsCallInfo::STATE_DIALING ||
+                                      c.state == aidl_ims::ImsCallInfo::STATE_ALERTING)) {
+                    dialingId = c.callId;
+                    ++dialingCount;
+                }
+            }
+            if (dialingCount == 1) {
+                targetId = dialingId;
+                if (st.pendingDial) {
+                    ClearPendingDialLocked(st);
+                }
+            } else if (st.pendingDial ||
+                       (st.pendingDialLateDeadline != std::chrono::steady_clock::time_point{} &&
+                        std::chrono::steady_clock::now() < st.pendingDialLateDeadline)) {
+                st.pendingDial = false;
+                st.pendingDialLateDeadline = {};
+                st.pendingDialCancel = true;
+                st.pendingDialCancelDeadline =
+                        std::chrono::steady_clock::now() + kPendingDialCancelWindow;
+                dialCv_.notify_all();
+                ALOGI("slot%d hangup deferred until pending MO dial receives CP call_id",
+                      slotId + 1);
+                return -1;
+            }
+        }
+    } else if (!isReject) {
+        std::lock_guard<std::mutex> lk(stateMu_);
+        auto& st = slots_[slotId];
+        if (st.pendingDial && (st.pendingDialCallId < 0 || st.pendingDialCallId == targetId)) {
+            ClearPendingDialLocked(st);
+            dialCv_.notify_all();
         }
     }
 
-    if (targetId < 0 && isReject) {
-        // Fallback reject via 0x65 accept_type=0x0d if call_id not yet populated.
-        AimsAnswerWire ans{};
-        ans.call_type = AIMS_CALL_TYPE_VOICE;
-        ans.accept_type = 0x0du;
-        ans.video_rtp_port = 0u;
-        const RilClientResponse rsp = RilClientSocket::Instance().SendRequestSync(
-                static_cast<uint8_t>(slotId), RILC_REQ_AIMS_ANSWER, &ans, sizeof(ans), 5000);
-        return (rsp.transportOk && rsp.result == SIT_RIL_E_SUCCESS) ? 0 : -1;
-    }
-
+    // Never fall back to 0x65 AIMS_ANSWER for reject: accept_type=0x0d actually ANSWERS the call!
     if (targetId < 0 || targetId > 255) {
-        ALOGW("slot%d hangup requested with no active CP call_id (callId=%d)", slotId + 1, callId);
+        ALOGW("slot%d %s requested with no matching CP call_id (callId=%d)", slotId + 1,
+              isReject ? "reject" : "hangup", callId);
         return -1;
     }
 
@@ -558,6 +754,11 @@ int32_t M86ImsHal::SendCallManage(int32_t slotId, uint8_t ssType, int32_t callId
     if (!IsValidSlot(slotId) || callId < 0 || callId > 255) {
         return -1;
     }
+    {
+        std::lock_guard<std::mutex> lk(stateMu_);
+        slots_[slotId].lastCallManageSsType = ssType;
+        slots_[slotId].lastCallManageCallId = callId;
+    }
     AimsCallManageWire wire{};
     wire.ss_type = ssType;
     wire.call_id_1 = static_cast<uint8_t>(callId);
@@ -585,13 +786,13 @@ ScopedAStatus M86ImsHal::resume(int32_t slotId, int32_t callId, int32_t* outStat
 
 int32_t M86ImsHal::SendDtmfWire(int32_t slotId, int32_t callId, uint8_t dtmfType,
                                 const std::string& digit) {
-    if (!IsValidSlot(slotId) || callId < 0 || callId > 255) {
+    if (!IsValidSlot(slotId) || callId < 0 || callId > 255 || digit.empty()) {
         return -1;
     }
     AimsDtmfWire wire{};
     wire.call_id = static_cast<uint8_t>(callId);
     wire.dtmf_type = dtmfType;
-    wire.digit_ascii = digit.empty() ? 0u : static_cast<uint8_t>(digit[0]);
+    wire.digit_ascii = static_cast<uint8_t>(digit[0]);
     const RilClientResponse rsp = RilClientSocket::Instance().SendRequestSync(
             static_cast<uint8_t>(slotId), RILC_REQ_AIMS_SEND_DTMF, &wire, sizeof(wire), 3000);
     return (rsp.transportOk && rsp.result == SIT_RIL_E_SUCCESS) ? 0 : -1;
@@ -614,8 +815,13 @@ ScopedAStatus M86ImsHal::startDtmf(int32_t slotId, int32_t callId, const std::st
 }
 
 ScopedAStatus M86ImsHal::stopDtmf(int32_t slotId, int32_t callId, int32_t* outStatus) {
+    (void)slotId;
+    (void)callId;
+    // Binary-verified in modem.bin smiRxAimsSendDtmfDigit (0x404033c6) & lib_aims_volte.so:
+    // CP ignores dtmf_type and sends digit_ascii directly as a burst; sending STOP with
+    // digit=0x00 transmits a bogus NUL DTMF tone. Treat stopDtmf as a clean no-op.
     if (outStatus) {
-        *outStatus = SendDtmfWire(slotId, callId, 2u /* STOP */, "");
+        *outStatus = 0;
     }
     return ScopedAStatus::ok();
 }
@@ -658,19 +864,23 @@ ScopedAStatus M86ImsHal::sendSms(int32_t slotId, int32_t token, int32_t messageR
     }
 
     AimsSendSmsWire wire{};
-    if (!smscPdu.empty()) {
-        std::vector<uint8_t> bcd = HexToBytes(smscPdu.c_str());
-        const size_t n = std::min<size_t>(bcd.size(), sizeof(wire.smsc_bcd));
-        wire.smsc_bcd_len = static_cast<uint8_t>(n);
-        if (n > 0) {
-            std::memcpy(wire.smsc_bcd, bcd.data(), n);
-        }
+    bool smscEncoded = EncodeSmscToBcd(smscPdu, &wire.smsc_bcd_len, wire.smsc_bcd);
+    if (!smscEncoded) {
+        const std::string simSmsc = QuerySimSmscSync(slotId);
+        smscEncoded = EncodeSmscToBcd(simSmsc, &wire.smsc_bcd_len, wire.smsc_bcd);
     }
-    wire.msg_tpid = static_cast<uint8_t>(token & 0xFF);
+    if (!smscEncoded) {
+        // modem.bin smiProcessAimsSendSms (0x40403ef0) rejects smsc_bcd_len <= 1; fail cleanly
+        // so M86ImsSmsImpl falls back to CS/NAS SMS rather than corrupting the request.
+        ALOGW("slot%d AIMS_SEND_SMS (0x79): no valid SMSC available; falling back to CS SMS",
+              slotId + 1);
+        return ScopedAStatus::ok();
+    }
     wire.sms_pdu_len = static_cast<uint8_t>(pdu.size());
     std::memcpy(wire.sms_pdu, pdu.data(), pdu.size());
 
-    ALOGI("slot%d AIMS_SEND_SMS (0x79): token=%d pdu_len=%u", slotId + 1, token, wire.sms_pdu_len);
+    ALOGI("slot%d AIMS_SEND_SMS (0x79): token=%d smsc_len=%u pdu_len=%u", slotId + 1, token,
+          wire.smsc_bcd_len, wire.sms_pdu_len);
     const bool queued = RilClientSocket::Instance().SendRequestAsync(
             static_cast<uint8_t>(slotId), RILC_REQ_AIMS_SEND_SMS, &wire, sizeof(wire),
             [this, slotId, token, messageRef](const RilClientResponse& rsp) {
@@ -680,15 +890,21 @@ ScopedAStatus M86ImsHal::sendSms(int32_t slotId, int32_t token, int32_t messageR
                     rsp.payload.size() >= sizeof(AimsSendSmsRspWire)) {
                     AimsSendSmsRspWire s{};
                     std::memcpy(&s, rsp.payload.data(), sizeof(s));
-                    if (s.result == 0) {
-                        cb->onSmsSendResult(slotId, token, s.msg_ref, kImsSmsSendStatusOk, 0,
+                    const bool ok = (s.error_code == 0u || s.error_code == 0xFFFFFFFFu);
+                    const int32_t ref = static_cast<int32_t>(s.msg_ref & 0xFFu);
+                    ALOGI("slot%d AIMS_SEND_SMS RSP: msg_ref=%d err=0x%x ok=%d", slotId + 1, ref,
+                          s.error_code, ok ? 1 : 0);
+                    if (ok) {
+                        cb->onSmsSendResult(slotId, token, ref, kImsSmsSendStatusOk, 0,
                                             kSmsResultNoNetworkError);
                     } else {
-                        cb->onSmsSendResult(slotId, token, s.msg_ref, kImsSmsSendStatusErrorFallback,
+                        cb->onSmsSendResult(slotId, token, ref, kImsSmsSendStatusErrorFallback,
                                             kSmsResultErrorGenericFailure,
                                             static_cast<int32_t>(s.error_code));
                     }
                 } else {
+                    ALOGW("slot%d AIMS_SEND_SMS failed: transportOk=%d result=%u payloadLen=%zu",
+                          slotId + 1, rsp.transportOk ? 1 : 0, rsp.result, rsp.payload.size());
                     cb->onSmsSendResult(slotId, token, messageRef, kImsSmsSendStatusErrorFallback,
                                         kSmsResultErrorGenericFailure, kSmsResultNoNetworkError);
                 }
@@ -704,7 +920,8 @@ ScopedAStatus M86ImsHal::acknowledgeSms(int32_t slotId, int32_t token, int32_t m
         return ScopedAStatus::ok();
     }
     AimsAckGsmSmsWire wire{};
-    wire.result = (result == kImsSmsDeliverStatusOk) ? 0u : 1u;
+    // Binary-verified in modem.bin 0x40404478 & 0x40404318: 1=RP-ACK (SUCCESS), 0=RP-ERROR.
+    wire.result = (result == kImsSmsDeliverStatusOk) ? 1u : 0u;
     wire.msg_tpid = static_cast<uint8_t>(token & 0xFF);
     wire.tpdu_len = 0u;
     RilClientSocket::Instance().SendRequestAsync(static_cast<uint8_t>(slotId),
@@ -1196,8 +1413,11 @@ void M86ImsHal::OnRilClientUnsol(uint8_t channel, uint32_t msgId, const uint8_t*
             uint32_t playTone = 0;
             if (payload && len >= sizeof(uint32_t)) {
                 std::memcpy(&playTone, payload, sizeof(playTone));
+            } else if (payload && len >= 1) {
+                playTone = payload[0];
             }
-            ALOGI("slot%d RILC_UNSOL_AUDIO_RINGBACK (2003): playTone=%u", slotId + 1, playTone);
+            ALOGI("slot%d RILC_UNSOL_AUDIO_RINGBACK (2003): playTone=%u (len=%zu)", slotId + 1,
+                  playTone, len);
             if (auto cb = GetCallback()) {
                 cb->onRingbackTone(slotId, playTone != 0);
             }
@@ -1207,8 +1427,8 @@ void M86ImsHal::OnRilClientUnsol(uint8_t channel, uint32_t msgId, const uint8_t*
             if (payload && len >= sizeof(AimsSrvccHoIndWire)) {
                 AimsSrvccHoIndWire ho{};
                 std::memcpy(&ho, payload, sizeof(ho));
-                ALOGI("slot%d RILC_UNSOL_IMS_SRVCC_HO (3003): state=%u cause=%u", slotId + 1,
-                      ho.srvcc_state, ho.cause);
+                ALOGI("slot%d RILC_UNSOL_IMS_SRVCC_HO (3003): hdr=%u state=%u", slotId + 1,
+                      ho.hdr, ho.srvcc_state);
                 OnSrvccStateChanged(slotId, static_cast<int32_t>(ho.srvcc_state));
             }
             break;
@@ -1217,7 +1437,10 @@ void M86ImsHal::OnRilClientUnsol(uint8_t channel, uint32_t msgId, const uint8_t*
             HandleImsSupportServiceInd(slotId, payload, len);
             break;
         case RILC_UNSOL_AIMS_NEW_SMS:
-            HandleAimsNewSmsInd(slotId, payload, len);
+            HandleAimsNewSmsInd(slotId, payload, len, false /* isStatusReport */);
+            break;
+        case RILC_UNSOL_AIMS_NEW_SMS_STATUS_REPORT:
+            HandleAimsNewSmsInd(slotId, payload, len, true /* isStatusReport */);
             break;
         case RILC_UNSOL_AIMS_CALL_MANAGE:
             HandleAimsCallManageInd(slotId, payload, len);
@@ -1358,6 +1581,7 @@ void M86ImsHal::HandleAimsCallRingInd(int slotId, const uint8_t* payload, size_t
             if (c.callId == static_cast<int32_t>(callId)) {
                 existing = &c;
             } else if (c.state != aidl_ims::ImsCallInfo::STATE_TERMINATED &&
+                       c.state != aidl_ims::ImsCallInfo::STATE_DISCONNECTING &&
                        c.state != aidl_ims::ImsCallInfo::STATE_IDLE) {
                 hasOtherActive = true;
             }
@@ -1454,11 +1678,21 @@ void M86ImsHal::HandleAimsCallStatusInd(int slotId, const uint8_t* payload, size
 
     const int32_t aidlState = MapWireCallState(wireState);
     bool notifyDialCv = false;
+    bool autoHangupCanceledDial = false;
+    bool callsBecameEmpty = false;
     std::vector<aidl_ims::ImsCallInfo> snapshot;
 
     {
         std::lock_guard<std::mutex> lk(stateMu_);
         auto& st = slots_[slotId];
+        const auto now = std::chrono::steady_clock::now();
+        if (st.pendingDialCancel && !st.pendingDial &&
+            st.pendingDialCancelDeadline != std::chrono::steady_clock::time_point{} &&
+            now >= st.pendingDialCancelDeadline) {
+            st.pendingDialCancel = false;
+            st.pendingDialCancelDeadline = {};
+        }
+
         auto it = std::find_if(st.calls.begin(), st.calls.end(),
                                [&](const aidl_ims::ImsCallInfo& c) {
                                    return c.callId == static_cast<int32_t>(callId);
@@ -1479,11 +1713,24 @@ void M86ImsHal::HandleAimsCallStatusInd(int slotId, const uint8_t* payload, size
             }
         }
 
-        if (st.pendingDial && !item.isIncoming &&
-            (it == st.calls.end() || wireState == AIMS_CALL_STATE_DIALING)) {
-            st.pendingDialCallId = static_cast<int32_t>(callId);
-            st.pendingDial = false;
-            notifyDialCv = true;
+        if ((st.pendingDial || st.pendingDialCancel ||
+             st.pendingDialLateDeadline != std::chrono::steady_clock::time_point{}) &&
+            !item.isIncoming && (it == st.calls.end() || wireState == AIMS_CALL_STATE_DIALING)) {
+            st.pendingDialLateDeadline = {};
+            if (st.pendingDial) {
+                st.pendingDialCallId = static_cast<int32_t>(callId);
+                st.pendingDial = false;
+                st.pendingDialNumber.clear();
+                notifyDialCv = true;
+            }
+            if (st.pendingDialCancel) {
+                st.pendingDialCancel = false;
+                st.pendingDialCancelDeadline = {};
+                if (wireState != AIMS_CALL_STATE_RELEASED &&
+                    wireState != AIMS_CALL_STATE_DISCONNECTING) {
+                    autoHangupCanceledDial = true;
+                }
+            }
         }
 
         item.state = aidlState;
@@ -1517,8 +1764,12 @@ void M86ImsHal::HandleAimsCallStatusInd(int slotId, const uint8_t* payload, size
                                        return c.callId == static_cast<int32_t>(callId);
                                    }),
                     st.calls.end());
-            if (st.pendingDial && st.pendingDialCallId == static_cast<int32_t>(callId)) {
-                st.pendingDial = false;
+            if (st.calls.empty()) {
+                callsBecameEmpty = true;
+            }
+            if ((st.pendingDial || st.pendingDialCancel) &&
+                st.pendingDialCallId == static_cast<int32_t>(callId)) {
+                ClearPendingDialLocked(st);
                 notifyDialCv = true;
             }
         }
@@ -1526,6 +1777,21 @@ void M86ImsHal::HandleAimsCallStatusInd(int slotId, const uint8_t* payload, size
 
     if (notifyDialCv) {
         dialCv_.notify_all();
+    }
+
+    if (callsBecameEmpty) {
+        RilBridge::Instance().ClearWbAmrForSlot(slotId);
+    }
+
+    if (autoHangupCanceledDial) {
+        ALOGI("slot%d auto-hanging up canceled pending MO dial call_id=%u", slotId + 1, callId);
+        AimsHangupWire hw{};
+        hw.call_id = callId;
+        hw.is_release = 1u;
+        hw.cause = 0x10u;
+        RilClientSocket::Instance().SendRequestAsync(static_cast<uint8_t>(slotId),
+                                                     RILC_REQ_AIMS_HANGUP, &hw, sizeof(hw),
+                                                     nullptr);
     }
 
     ALOGI("slot%d AIMS_CALL_STATUS (3011): call_id=%u wire_state=%u->%d call_type=0x%04x "
@@ -1537,9 +1803,12 @@ void M86ImsHal::HandleAimsCallStatusInd(int slotId, const uint8_t* payload, size
     }
 }
 
-void M86ImsHal::HandleAimsNewSmsInd(int slotId, const uint8_t* payload, size_t len) {
+void M86ImsHal::HandleAimsNewSmsInd(int slotId, const uint8_t* payload, size_t len,
+                                     bool isStatusReport) {
     if (!payload || len < 2) {
-        ALOGW("slot%d AIMS_NEW_SMS (3016) truncated (len=%zu)", slotId + 1, len);
+        ALOGW("slot%d %s (%u) truncated (len=%zu)", slotId + 1,
+              isStatusReport ? "AIMS_NEW_SMS_STATUS_REPORT" : "AIMS_NEW_SMS",
+              isStatusReport ? 3017u : 3016u, len);
         return;
     }
     const uint8_t msgTpid = payload[0];
@@ -1547,9 +1816,12 @@ void M86ImsHal::HandleAimsNewSmsInd(int slotId, const uint8_t* payload, size_t l
     const size_t safeLen = std::min<size_t>({pduLen, len - 2, 244u});
     std::vector<uint8_t> pdu(payload + 2, payload + 2 + safeLen);
 
-    ALOGI("slot%d AIMS_NEW_SMS (3016): tpid=%u pdu_len=%zu", slotId + 1, msgTpid, pdu.size());
+    ALOGI("slot%d %s (%u): tpid=%u pdu_len=%zu", slotId + 1,
+          isStatusReport ? "AIMS_NEW_SMS_STATUS_REPORT" : "AIMS_NEW_SMS",
+          isStatusReport ? 3017u : 3016u, msgTpid, pdu.size());
     if (auto cb = GetCallback()) {
-        cb->onSmsReceived(slotId, static_cast<int32_t>(msgTpid), "3gpp", pdu);
+        cb->onSmsReceived(slotId, static_cast<int32_t>(msgTpid),
+                          isStatusReport ? "3gpp-status-report" : "3gpp", pdu);
     }
 }
 
@@ -1557,14 +1829,41 @@ void M86ImsHal::HandleAimsCallManageInd(int slotId, const uint8_t* payload, size
     if (!payload || len < 3) {
         return;
     }
+    // Binary-verified in lib_aims_volte.so decodeData (0x4d5e6..0x4d63e):
+    // [0]=result (u8), [1]=call_id (u8), [2]=error_code (u8), [3]=sdp_present (u8), [4..5]=sdp_len (u16).
     const uint8_t result = payload[0];
     const uint8_t callId = payload[1];
-    uint16_t errCode = payload[2];
-    if (len >= 4) {
-        errCode = static_cast<uint16_t>(payload[2]) | (static_cast<uint16_t>(payload[3]) << 8);
-    }
+    const uint8_t errCode = payload[2];
     ALOGI("slot%d AIMS_CALL_MANAGE (3023): call_id=%u result=%u err=%u", slotId + 1, callId, result,
           errCode);
+
+    if (result == 0) {
+        return;
+    }
+
+    std::vector<aidl_ims::ImsCallInfo> snapshot;
+    {
+        std::lock_guard<std::mutex> lk(stateMu_);
+        auto& st = slots_[slotId];
+        for (auto& c : st.calls) {
+            if (c.callId == static_cast<int32_t>(callId)) {
+                const bool isResume = (st.lastCallManageCallId == static_cast<int32_t>(callId))
+                                              ? (st.lastCallManageSsType == 2u)
+                                              : (c.state == aidl_ims::ImsCallInfo::STATE_HOLDING);
+                c.disconnectCause = static_cast<int32_t>(errCode);
+                c.disconnectMessage = isResume ? "M86_RESUME_FAILED" : "M86_HOLD_FAILED";
+                snapshot = st.calls;
+                c.disconnectMessage.clear();
+                c.disconnectCause = 0;
+                break;
+            }
+        }
+    }
+    if (!snapshot.empty()) {
+        if (auto cb = GetCallback()) {
+            cb->onCallsChanged(slotId, snapshot);
+        }
+    }
 }
 
 void M86ImsHal::OnWbAmrChanged(int slotId, bool wideband) {
@@ -1585,14 +1884,31 @@ void M86ImsHal::OnWbAmrChanged(int slotId, bool wideband) {
 
 void M86ImsHal::OnSrvccStateChanged(int slotId, int32_t srvccState) {
     if (!IsValidSlot(slotId)) return;
-    if (srvccState == 1 /* HANDOVER_COMPLETED */) {
+    {
         std::lock_guard<std::mutex> lk(stateMu_);
-        slots_[slotId].calls.clear();
-        slots_[slotId].pendingDial = false;
+        auto& st = slots_[slotId];
+        if (st.lastSrvccState == srvccState) {
+            return;
+        }
+        st.lastSrvccState = srvccState;
+        if (srvccState == 1 /* HANDOVER_COMPLETED */) {
+            st.calls.clear();
+            ClearPendingDialLocked(st);
+        }
+        if (srvccState != 0 /* STARTED */) {
+            // Reset dedup latch once handover reaches a terminal state (COMPLETED/FAILED/CANCELED).
+            st.lastSrvccState = -1;
+        }
     }
     if (auto cb = GetCallback()) {
         cb->onSrvccStateChanged(slotId, srvccState);
     }
+}
+
+bool M86ImsHal::HasActiveCalls(int slotId) const {
+    if (!IsValidSlot(slotId)) return false;
+    std::lock_guard<std::mutex> lk(stateMu_);
+    return !slots_[slotId].calls.empty() || slots_[slotId].pendingDial;
 }
 
 void M86ImsHal::OnRadioStateChanged(int slotId, SitRilRadioState state) {
@@ -1612,7 +1928,8 @@ void M86ImsHal::OnRadioStateChanged(int slotId, SitRilRadioState state) {
         st.regSyncPending = false;
         st.regForceResend = false;
         st.deregPending = false;
-        st.pendingDial = false;
+        ClearPendingDialLocked(st);
+        st.lastSrvccState = -1;
         hadCalls = !st.calls.empty();
         st.calls.clear();
         st.regInfo.slotId = slotId;

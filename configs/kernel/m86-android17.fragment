@@ -378,6 +378,27 @@ CONFIG_SHADOW_CALL_STACK=y
 # for Flyme 8 gpsd over UART1 (/dev/ttySAC1). Loaded via vendor_modprobe.
 CONFIG_M86_BCM47531_GPS=m
 
+# ------------------------------------------------------------------------------
+# 15. Network Stack Tier-1 Throughput: RPS/RFS, TCP BBR, and FQ default qdisc
+# ------------------------------------------------------------------------------
+# Fan out single-queue rmnet/wlan RX softirqs off CPU0 (A53) onto the Cortex-A57
+# big cluster (CPU4-7) via RPS/RFS, and default to TCP BBR + FQ pacing (keeping
+# CUBIC compiled in as fallback).
+CONFIG_RPS=y
+CONFIG_RFS_ACCEL=y
+CONFIG_TCP_CONG_ADVANCED=y
+CONFIG_TCP_CONG_CUBIC=y
+CONFIG_TCP_CONG_BBR=y
+CONFIG_DEFAULT_BBR=y
+CONFIG_DEFAULT_TCP_CONG="bbr"
+CONFIG_NET_SCH_DEFAULT=y
+CONFIG_DEFAULT_FQ=y
+
+# ------------------------------------------------------------------------------
+# 16. Phase 5-QuickWins: Exynos 7420 Hardware JPEG Encoder (=m, 0 B boot bloat)
+# ------------------------------------------------------------------------------
+CONFIG_VIDEO_SAMSUNG_S5P_JPEG=m
+
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
 # uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.
 CONFIG_DEBUG_INFO_NONE=y

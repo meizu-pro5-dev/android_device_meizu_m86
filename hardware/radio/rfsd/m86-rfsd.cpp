@@ -7,13 +7,13 @@
  *
  * Implements the disassembly-verified Flyme 8 /sbin/rfsd wire protocol over
  * /dev/umts_rfs0 without root privileges (runs as user radio, group radio/system):
- *   - Serves runtime NV READ/WRITE on /efs/nv_data/nv_normal.bin (file_id=1)
- *     and /efs/nv_data/nv_user.bin (file_id=2) so Shannon 333 persists MRU
+ *   - Serves runtime NV READ/WRITE on /mnt/vendor/efs/nv_data/nv_normal.bin (file_id=1)
+ *     and /mnt/vendor/efs/nv_data/nv_user.bin (file_id=2) so Shannon 333 persists MRU
  *     EARFCN/PLMN/DSDS state and does not stall ~60s on cold boot waiting for
  *     RFS_IO_REQUEST write grants.
- *   - Enforces STRICT READ-ONLY protection on /efs/nv_data/nv_protected.bin
+ *   - Enforces STRICT READ-ONLY protection on /mnt/vendor/efs/nv_data/nv_protected.bin
  *     (file_id=3, containing factory IMEI & RF calibration) and never modifies
- *     /mnv/bak/.
+ *     /mnt/vendor/mnv/bak/.
  */
 
 #define LOG_TAG "m86-rfsd"
@@ -40,7 +40,7 @@
 namespace {
 
 constexpr const char* kRfsDevPath = "/dev/umts_rfs0";
-constexpr const char* kNvDirPath = "/efs/nv_data/";
+constexpr const char* kNvDirPath = "/mnt/vendor/efs/nv_data/";
 constexpr const char* kModemStateProp = "vendor.m86.modem.state";
 
 // Matches Flyme 8 /sbin/rfsd reader buffer (0x840 = 2112) and chunk cap (0x7dc = 2012),
@@ -369,7 +369,7 @@ class RfsServer {
         if (is_protected) {
             flags |= O_RDONLY;
         } else if (is_nv_normal) {
-            // nv_normal.bin must already exist on /efs/nv_data; never truncate/recreate it.
+            // nv_normal.bin must already exist on /mnt/vendor/efs/nv_data; never truncate/recreate it.
             flags |= O_RDWR;
         } else {
             flags |= O_RDWR | O_CREAT;
@@ -575,7 +575,7 @@ class RfsServer {
             ALOGW("fsync(%s) failed: %s", slot.path.c_str(), strerror(errno));
         }
         slot.op = ActiveOp::kIdle;
-        ALOGI("RFS WRITE complete: %s offset=0x%x size=%u bytes synced to /efs",
+        ALOGI("RFS WRITE complete: %s offset=0x%x size=%u bytes synced to /mnt/vendor/efs",
               slot.name.c_str(), slot.io_start_offset, slot.io_total);
         return SendOpStatus(slot.active_seq, kStatusSuccess, file_id);
     }

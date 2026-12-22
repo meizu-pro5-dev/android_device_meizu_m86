@@ -32,11 +32,13 @@ on boot
     chmod 0664 /dev/cpuctl/top-app/cpu.uclamp.min
     write /dev/cpuctl/top-app/cpu.uclamp.latency_sensitive 1
 
-    # GPU (Mali-T760) & LPDDR4 MIF devfreq floors for Power HAL boosts
+    # GPU (Mali-T760) & LPDDR4 MIF devfreq floors and idle scaling policy
     chown system system /sys/class/devfreq/14ac0000.gpu/min_freq
     chmod 0664 /sys/class/devfreq/14ac0000.gpu/min_freq
     chown system system /sys/class/devfreq/bus-mif/min_freq
     chmod 0664 /sys/class/devfreq/bus-mif/min_freq
+    write /sys/class/devfreq/14ac0000.gpu/polling_interval 16
+    write /sys/class/devfreq/bus-mif/governor powersave
 
     # big.LITTLE cpusets (cpu0-3 = Cortex-A53 little, cpu4-7 = Cortex-A57 big)
     chown system system /dev/cpuset/top-app/cpus

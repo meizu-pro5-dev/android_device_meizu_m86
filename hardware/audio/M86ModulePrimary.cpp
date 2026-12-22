@@ -116,6 +116,25 @@ bool isPrimaryOutputMixPortConfig(const std::vector<AudioPort>& ports,
     return port != nullptr && hasPrimaryOutputFlag(port->flags);
 }
 
+// Resolves initial cellular voice route on IN_CALL entry when no explicit Telephony Rx/Tx patch
+// exists: preserve wired headphone/headset or BT-SCO if active on primary, otherwise default to
+// EARPIECE (NEVER Speaker from idle media routing).
+VoiceCallRoute initialVoiceRouteFromPrimaryOutput(OutputRoute primaryRoute) {
+    switch (primaryRoute) {
+        case OutputRoute::BT_SCO:
+            return VoiceCallRoute::BT_SCO;
+        case OutputRoute::HEADPHONE_WM8998:
+        case OutputRoute::SPEAKER_AND_HEADPHONE:
+        case OutputRoute::HEADPHONE_HIFI:
+            return VoiceCallRoute::WIRED_HEADPHONE;
+        case OutputRoute::SPEAKER:
+        case OutputRoute::EARPIECE:
+        case OutputRoute::NONE:
+            return VoiceCallRoute::EARPIECE;
+    }
+    return VoiceCallRoute::EARPIECE;
+}
+
 }  // namespace
 
 // -----------------------------------------------------------------------------
@@ -230,10 +249,12 @@ class M86Telephony final : public BnTelephony {
 
 class M86Bluetooth final : public BnBluetooth {
   public:
+    using ScoConfigHandler = std::function<void(bool enabled, bool nrecEnabled, bool wideband)>;
     using ParamsUpdatedHandler = std::function<void()>;
 
-    M86Bluetooth(std::shared_ptr<M86AudioRouter> router, ParamsUpdatedHandler onParamsUpdated)
-        : mRouter(std::move(router)), mOnParamsUpdated(std::move(onParamsUpdated)) {
+    M86Bluetooth(ScoConfigHandler onScoConfigChanged, ParamsUpdatedHandler onParamsUpdated)
+        : mOnScoConfigChanged(std::move(onScoConfigChanged)),
+          mOnParamsUpdated(std::move(onParamsUpdated)) {
         mScoConfig.isEnabled = Boolean{false};
         mScoConfig.isNrecEnabled = Boolean{true};
         mScoConfig.mode = ScoConfig::Mode::SCO;
@@ -245,6 +266,7 @@ class M86Bluetooth final : public BnBluetooth {
 
     void detach() {
         std::lock_guard<std::mutex> guard(mLock);
+        mOnScoConfigChanged = nullptr;
         mOnParamsUpdated = nullptr;
     }
 
@@ -257,6 +279,7 @@ class M86Bluetooth final : public BnBluetooth {
         bool enabled = false;
         bool nrecEnabled = true;
         bool wideband = false;
+        ScoConfigHandler scoHandler;
         ParamsUpdatedHandler handler;
         {
             std::lock_guard<std::mutex> guard(mLock);
@@ -280,6 +303,7 @@ class M86Bluetooth final : public BnBluetooth {
             nrecEnabled = !mScoConfig.isNrecEnabled.has_value() || mScoConfig.isNrecEnabled->value;
             wideband = (mScoConfig.mode == ScoConfig::Mode::SCO_WB ||
                         mScoConfig.mode == ScoConfig::Mode::SCO_SWB);
+            scoHandler = mOnScoConfigChanged;
             handler = mOnParamsUpdated;
             *_aidl_return = mScoConfig;
         }
@@ -287,8 +311,8 @@ class M86Bluetooth final : public BnBluetooth {
         if (updated) {
             LOG(INFO) << "IBluetooth::setScoConfig enabled=" << enabled << " nrec=" << nrecEnabled
                       << " wb=" << wideband;
-            if (mRouter != nullptr) {
-                mRouter->setBtScoConfig(enabled, nrecEnabled, wideband);
+            if (scoHandler) {
+                scoHandler(enabled, nrecEnabled, wideband);
             }
             if (handler) {
                 handler();
@@ -341,8 +365,8 @@ class M86Bluetooth final : public BnBluetooth {
     }
 
   private:
-    std::shared_ptr<M86AudioRouter> mRouter;
     std::mutex mLock;
+    ScoConfigHandler mOnScoConfigChanged GUARDED_BY(mLock);
     ParamsUpdatedHandler mOnParamsUpdated GUARDED_BY(mLock);
     ScoConfig mScoConfig GUARDED_BY(mLock);
     HfpConfig mHfpConfig GUARDED_BY(mLock);
@@ -355,15 +379,20 @@ class M86Bluetooth final : public BnBluetooth {
 
 class WbAmrPropertyWatcher final {
   public:
-    explicit WbAmrPropertyWatcher(std::shared_ptr<M86AudioRouter> router)
-        : mRouter(std::move(router)) {}
+    using WbAmrHandler = std::function<void(bool wideband)>;
+
+    explicit WbAmrPropertyWatcher(WbAmrHandler onWbAmrChanged)
+        : mOnWbAmrChanged(std::move(onWbAmrChanged)) {}
 
     ~WbAmrPropertyWatcher() { stop(); }
 
     void start() {
         std::lock_guard<std::mutex> guard(mLifecycleLock);
         if (mThread.joinable()) {
-            return;
+            if (!mStopRequested.load(std::memory_order_acquire)) {
+                return;
+            }
+            mThread.join();
         }
         {
             std::lock_guard<std::mutex> waitGuard(mWaitLock);
@@ -372,23 +401,32 @@ class WbAmrPropertyWatcher final {
         // Apply current property state synchronously before returning.
         const bool initialWb =
                 ::android::base::GetBoolProperty(M86AudioRouter::kPropVoiceCallWb, false);
-        if (mRouter != nullptr) {
-            mRouter->setVoiceWideband(initialWb);
+        if (mOnWbAmrChanged) {
+            mOnWbAmrChanged(initialWb);
         }
         mThread = std::thread(&WbAmrPropertyWatcher::watchLoop, this);
     }
 
-    void stop() {
-        std::lock_guard<std::mutex> guard(mLifecycleLock);
-        if (!mThread.joinable()) {
-            return;
-        }
+    // Signals the watcher thread to stop without blocking (call before voice teardown).
+    void requestStop() {
         {
             std::lock_guard<std::mutex> waitGuard(mWaitLock);
             mStopRequested.store(true, std::memory_order_release);
         }
         mCv.notify_all();
-        mThread.join();
+    }
+
+    // Joins a previously stop-requested watcher thread (call after voice teardown).
+    void join() {
+        std::lock_guard<std::mutex> guard(mLifecycleLock);
+        if (mThread.joinable()) {
+            mThread.join();
+        }
+    }
+
+    void stop() {
+        requestStop();
+        join();
     }
 
   private:
@@ -415,14 +453,14 @@ class WbAmrPropertyWatcher final {
         const prop_info* pi = nullptr;
         uint32_t lastSerial = 0;
         bool hasSerial = false;
-        const struct timespec kWaitTimeout = {.tv_sec = 0, .tv_nsec = 100000000L};  // 100 ms
+        const struct timespec kWaitTimeout = {.tv_sec = 0, .tv_nsec = 25000000L};  // 25 ms
 
         while (!stopRequested()) {
             if (pi == nullptr) {
                 pi = __system_property_find(M86AudioRouter::kPropVoiceCallWb);
                 if (pi == nullptr) {
                     std::unique_lock<std::mutex> lk(mWaitLock);
-                    mCv.wait_for(lk, std::chrono::milliseconds(100),
+                    mCv.wait_for(lk, std::chrono::milliseconds(25),
                                  [this]() { return stopRequested(); });
                     continue;
                 }
@@ -433,8 +471,8 @@ class WbAmrPropertyWatcher final {
             if (!hasSerial || ctx.serial != lastSerial) {
                 lastSerial = ctx.serial;
                 hasSerial = true;
-                if (mRouter != nullptr) {
-                    mRouter->setVoiceWideband(ctx.wb);
+                if (!stopRequested() && mOnWbAmrChanged) {
+                    mOnWbAmrChanged(ctx.wb);
                 }
             }
 
@@ -443,7 +481,7 @@ class WbAmrPropertyWatcher final {
         }
     }
 
-    std::shared_ptr<M86AudioRouter> mRouter;
+    WbAmrHandler mOnWbAmrChanged;
     std::mutex mLifecycleLock;
     std::thread mThread GUARDED_BY(mLifecycleLock);
 
@@ -461,7 +499,8 @@ M86ModulePrimary::M86ModulePrimary(std::unique_ptr<Configuration>&& config,
     : Module(Type::DEFAULT, std::move(config)),
       mRouter(std::move(router)),
       mArbiter(std::make_shared<M86StreamArbiter>(mRouter)),
-      mWbAmrWatcher(std::make_unique<WbAmrPropertyWatcher>(mRouter)) {}
+      mWbAmrWatcher(std::make_unique<WbAmrPropertyWatcher>(
+              [this](bool wb) { handleWbAmrChanged(wb); })) {}
 
 M86ModulePrimary::~M86ModulePrimary() {
     {
@@ -474,11 +513,18 @@ M86ModulePrimary::~M86ModulePrimary() {
         }
     }
     if (mWbAmrWatcher != nullptr) {
-        mWbAmrWatcher->stop();
+        mWbAmrWatcher->requestStop();
     }
-    if (mRouter != nullptr && mRouter->isVoiceCallActive()) {
-        mRouter->endVoiceCall();
-        mArbiter->setVoiceCallActive(false);
+    {
+        std::lock_guard<std::mutex> switchGuard(mVoiceSwitchLock);
+        if (mRouter != nullptr && mRouter->isVoiceCallActive()) {
+            mArbiter->setVoiceMixReady(false);
+            mRouter->endVoiceCall();
+            mArbiter->setVoiceCallActive(false);
+        }
+    }
+    if (mWbAmrWatcher != nullptr) {
+        mWbAmrWatcher->join();
     }
 }
 
@@ -498,7 +544,10 @@ ndk::ScopedAStatus M86ModulePrimary::getBluetooth(std::shared_ptr<IBluetooth>* _
     std::lock_guard<std::mutex> guard(mInterfaceLock);
     if (!mBluetooth) {
         auto impl = ndk::SharedRefBase::make<M86Bluetooth>(
-                mRouter, [this]() { (void)bluetoothParametersUpdated(); });
+                [this](bool enabled, bool nrecEnabled, bool wideband) {
+                    handleBtScoConfigChanged(enabled, nrecEnabled, wideband);
+                },
+                [this]() { (void)bluetoothParametersUpdated(); });
         mBluetoothImpl = impl;
         mBluetooth = std::shared_ptr<IBluetooth>(std::move(impl));
     }
@@ -506,39 +555,113 @@ ndk::ScopedAStatus M86ModulePrimary::getBluetooth(std::shared_ptr<IBluetooth>* _
     return ndk::ScopedAStatus::ok();
 }
 
-void M86ModulePrimary::handleAudioModeTransition(AudioMode mode) {
+void M86ModulePrimary::handleWbAmrChanged(bool wideband) {
+    std::lock_guard<std::mutex> switchGuard(mVoiceSwitchLock);
+    if (mRouter == nullptr) {
+        return;
+    }
+    const bool needVoiceMixPause =
+            mRouter->isVoiceCallActive() &&
+            mRouter->activeVoiceCallRoute() != VoiceCallRoute::NONE &&
+            mRouter->isVoiceWideband() != wideband;
+    if (needVoiceMixPause) {
+        mArbiter->setVoiceMixReady(false);
+    }
+    mRouter->setVoiceWideband(wideband);
+    if (needVoiceMixPause && mRouter->isVoiceCallActive()) {
+        mArbiter->setVoiceMixReady(true);
+    }
+}
+
+void M86ModulePrimary::handleBtScoConfigChanged(bool enabled, bool nrecEnabled, bool wideband) {
+    std::lock_guard<std::mutex> switchGuard(mVoiceSwitchLock);
+    if (mRouter == nullptr) {
+        return;
+    }
+    const bool needVoiceMixPause =
+            mRouter->isVoiceCallActive() &&
+            mRouter->activeVoiceCallRoute() == VoiceCallRoute::BT_SCO &&
+            mRouter->isBtScoNrecEnabled() != nrecEnabled;
+    if (needVoiceMixPause) {
+        mArbiter->setVoiceMixReady(false);
+    }
+    mRouter->setBtScoConfig(enabled, nrecEnabled, wideband);
+    if (needVoiceMixPause && mRouter->isVoiceCallActive()) {
+        mArbiter->setVoiceMixReady(true);
+    }
+}
+
+void M86ModulePrimary::handleAudioModeTransition(AudioMode mode, bool allowStartVoiceCall) {
     std::lock_guard<std::mutex> guard(mModeLock);
+    const M86AudioMode prevMode = mRouter->audioMode();
     const M86AudioMode routerMode = toRouterAudioMode(mode);
-    mRouter->setAudioMode(routerMode);
 
     if (mode == AudioMode::IN_CALL) {
-        if (mRouter->isVoiceCallActive()) {
-            return;
+        bool started = false;
+        {
+            std::lock_guard<std::mutex> switchGuard(mVoiceSwitchLock);
+            mRouter->setAudioMode(routerMode);
+            if (prevMode != routerMode) {
+                mArbiter->notifyAllHifiConfigChanged();
+            }
+            if (!allowStartVoiceCall || mRouter->isVoiceCallActive()) {
+                return;
+            }
+            VoiceCallRoute initialRoute = mLastPatchVoiceRoute.load(std::memory_order_acquire);
+            if (initialRoute == VoiceCallRoute::NONE) {
+                initialRoute =
+                        initialVoiceRouteFromPrimaryOutput(mArbiter->peekPrimaryDesiredRoute());
+            }
+            if (initialRoute == VoiceCallRoute::WIRED_HEADPHONE &&
+                mWiredHeadsetConnected.load(std::memory_order_acquire)) {
+                initialRoute = VoiceCallRoute::WIRED_HEADSET;
+            }
+            // Close all hw:0,0 / hw:0,1 streams FIRST because hw:0,0 and hw:0,2 share wm8998-aif1.
+            mArbiter->setVoiceCallActive(true);
+            if (!mRouter->startVoiceCall(initialRoute)) {
+                LOG(ERROR) << "Failed to start cellular voice call hardware; releasing stream "
+                              "preemption";
+                mArbiter->setVoiceCallActive(false);
+                return;
+            }
+            // hw:0,2 + ES705 Preset #502 (Port A master 16 kHz) are now live; allow PRIMARY to mix
+            // in-call AP tones (ringback / DTMF / call-waiting) over hw:0,4.
+            mArbiter->setVoiceMixReady(true);
+            started = true;
         }
-        VoiceCallRoute initialRoute = mLastPatchVoiceRoute.load(std::memory_order_acquire);
-        if (initialRoute == VoiceCallRoute::NONE) {
-            initialRoute = voiceCallRouteFromOutputRoute(mArbiter->peekPrimaryDesiredRoute());
-        }
-        // Close all hw:0,0 / hw:0,1 streams FIRST because hw:0,0 and hw:0,2 share wm8998-aif1.
-        mArbiter->setVoiceCallActive(true);
-        if (!mRouter->startVoiceCall(initialRoute)) {
-            LOG(ERROR) << "Failed to start cellular voice call hardware; releasing stream preemption";
-            mArbiter->setVoiceCallActive(false);
-            return;
-        }
-        if (mWbAmrWatcher != nullptr) {
+        if (started && mWbAmrWatcher != nullptr) {
             mWbAmrWatcher->start();
         }
         return;
     }
 
     // Leaving IN_CALL (or non-call mode transition).
+    // Signal stop before teardown (zero wait), close hw:0,4 & hw:0,2 immediately, then join.
     if (mWbAmrWatcher != nullptr) {
-        mWbAmrWatcher->stop();
+        mWbAmrWatcher->requestStop();
     }
-    if (mRouter->isVoiceCallActive()) {
-        mRouter->endVoiceCall();
-        mArbiter->setVoiceCallActive(false);
+    bool notifiedHifi = false;
+    {
+        std::lock_guard<std::mutex> switchGuard(mVoiceSwitchLock);
+        mRouter->setAudioMode(routerMode);
+        if (mRouter->isVoiceCallActive()) {
+            // Close hw:0,4 BEFORE tearing down hw:0,2 so ES705 Port A stays clocked while I2S1 drains.
+            mArbiter->setVoiceMixReady(false);
+            mRouter->endVoiceCall();
+            mLastPatchVoiceRoute.store(VoiceCallRoute::NONE, std::memory_order_release);
+            mRouter->setVoiceCallRoute(VoiceCallRoute::NONE);
+            if (prevMode != routerMode) {
+                mArbiter->notifyAllHifiConfigChanged();
+                notifiedHifi = true;
+            }
+            mArbiter->setVoiceCallActive(false);
+        }
+    }
+    if (!notifiedHifi && prevMode != routerMode) {
+        mArbiter->notifyAllHifiConfigChanged();
+    }
+    if (mWbAmrWatcher != nullptr) {
+        mWbAmrWatcher->join();
     }
 }
 
@@ -600,16 +723,35 @@ void M86ModulePrimary::reconcileVoiceCallPatches() {
         }
     }
 
-    // Prefer explicit Telephony Rx/Tx device-to-device patches when present; otherwise fall
-    // back to the primary output mix patch sinks used by Android 17 AudioPolicyManager
-    // during MODE_IN_CALL (e.g. primary output -> Earpiece / Speaker / Headset / BT SCO).
-    const VoiceCallRoute resolved =
-            (!rxSinks.empty() || !txSources.empty())
-                    ? resolveVoiceCallRoute(rxSinks, txSources)
-                    : resolveVoiceCallRoute(primaryMixSinks, {});
+    std::lock_guard<std::mutex> switchGuard(mVoiceSwitchLock);
+    // Prefer explicit Telephony Rx/Tx device-to-device patches when present; only fall back to
+    // primary output mix sinks during IN_CALL / active voice call so idle media patches (usually
+    // Speaker) never poison mLastPatchVoiceRoute before a cellular call begins.
+    const bool inVoiceCallMode =
+            (mRouter->audioMode() == M86AudioMode::IN_CALL || mRouter->isVoiceCallActive());
+    VoiceCallRoute resolved = VoiceCallRoute::NONE;
+    if (!rxSinks.empty() || !txSources.empty()) {
+        resolved = resolveVoiceCallRoute(rxSinks, txSources);
+    } else if (inVoiceCallMode) {
+        resolved = resolveVoiceCallRoute(primaryMixSinks, {});
+    } else {
+        mLastPatchVoiceRoute.store(VoiceCallRoute::NONE, std::memory_order_release);
+        mRouter->setVoiceCallRoute(VoiceCallRoute::NONE);
+        return;
+    }
+
     mLastPatchVoiceRoute.store(resolved, std::memory_order_release);
+    const bool needVoiceMixPause =
+            mRouter->isVoiceCallActive() && resolved != VoiceCallRoute::NONE &&
+            mRouter->activeVoiceCallRoute() != resolved;
+    if (needVoiceMixPause) {
+        mArbiter->setVoiceMixReady(false);
+    }
     if (resolved != VoiceCallRoute::NONE || !mRouter->isVoiceCallActive()) {
         mRouter->setVoiceCallRoute(resolved);
+    }
+    if (needVoiceMixPause && mRouter->isVoiceCallActive()) {
+        mArbiter->setVoiceMixReady(true);
     }
 }
 
@@ -641,10 +783,7 @@ ndk::ScopedAStatus M86ModulePrimary::setMicMute(bool in_mute) {
 ndk::ScopedAStatus M86ModulePrimary::updateAudioMode(AudioMode in_mode) {
     ndk::ScopedAStatus status = Module::updateAudioMode(in_mode);
     if (status.isOk() && mRouter != nullptr) {
-        mRouter->setAudioMode(toRouterAudioMode(in_mode));
-        if (in_mode != AudioMode::IN_CALL && mRouter->isVoiceCallActive()) {
-            handleAudioModeTransition(in_mode);
-        }
+        handleAudioModeTransition(in_mode, /*allowStartVoiceCall=*/false);
     }
     return status;
 }
@@ -674,6 +813,13 @@ void M86ModulePrimary::onExternalDeviceConnectionChanged(const AudioPort& audioP
         return;
     }
     const auto& devType = audioPort.ext.get<AudioPortExt::device>().device.type;
+    const bool isAnalogConnection =
+            (devType.connection.empty() ||
+             devType.connection == AudioDeviceDescription::CONNECTION_ANALOG);
+    if (devType.type == ::aidl::android::media::audio::common::AudioDeviceType::OUT_HEADSET &&
+        isAnalogConnection) {
+        mWiredHeadsetConnected.store(connected, std::memory_order_release);
+    }
     if (isWiredHeadphoneDevice(devType)) {
         LOG(INFO) << __func__ << ": wired headphone " << (connected ? "connected" : "disconnected")
                   << " (type=" << toString(devType.type) << ")";

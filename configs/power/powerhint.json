@@ -60,6 +60,7 @@
             "Values": [
                 "0",
                 "544000000",
+                "420000000",
                 "350000000"
             ],
             "DefaultIndex": 0,
@@ -137,20 +138,20 @@
         {
             "PowerHint": "INTERACTION",
             "Node": "DMCMinFreq",
-            "Duration": 100,
+            "Duration": 350,
             "Value": "1026000000"
         },
         {
             "PowerHint": "INTERACTION",
             "Node": "TAUClampBoost",
-            "Duration": 100,
+            "Duration": 350,
             "Value": "50"
         },
         {
             "PowerHint": "INTERACTION",
             "Node": "GPUMinFreq",
-            "Duration": 100,
-            "Value": "350000000"
+            "Duration": 350,
+            "Value": "420000000"
         },
         {
             "PowerHint": "INTERACTION",
@@ -306,7 +307,7 @@
             "PowerHint": "EXPENSIVE_RENDERING",
             "Node": "GPUMinFreq",
             "Duration": 0,
-            "Value": "350000000"
+            "Value": "420000000"
         },
         {
             "PowerHint": "EXPENSIVE_RENDERING",

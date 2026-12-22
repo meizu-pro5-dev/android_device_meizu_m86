@@ -141,20 +141,32 @@ void GnssPsds::onLegacyDownloadRequest() {
     }
 }
 
+void GnssPsds::resetInitState() {
+    std::lock_guard<std::mutex> lock(mHalMutex);
+    mInitialized = false;
+}
+
+void GnssPsds::ensureInitializedLocked() {
+    if (mInitialized) {
+        return;
+    }
+    if (mLegacyIface != nullptr && mLegacyIface->init != nullptr) {
+        int rc = mLegacyIface->init(&mLegacyCallbacks);
+        if (rc == 0) {
+            mInitialized = true;
+        } else {
+            ALOGW("Legacy gps-xtra init failed: rc=%d", rc);
+        }
+    }
+}
+
 ScopedAStatus GnssPsds::setCallback(const std::shared_ptr<IGnssPsdsCallback>& callback) {
     {
         std::lock_guard<std::mutex> lock(mCallbackMutex);
         mCallback = callback;
     }
-    std::call_once(mInitOnce, [this]() {
-        std::lock_guard<std::mutex> lock(mHalMutex);
-        if (mLegacyIface != nullptr && mLegacyIface->init != nullptr) {
-            int rc = mLegacyIface->init(&mLegacyCallbacks);
-            if (rc != 0) {
-                ALOGW("Legacy gps-xtra init failed: rc=%d", rc);
-            }
-        }
-    });
+    std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     return ScopedAStatus::ok();
 }
 
@@ -163,13 +175,15 @@ ScopedAStatus GnssPsds::injectPsdsData(PsdsType psdsType, const std::vector<uint
         return ScopedAStatus::ok();
     }
     std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     if (mLegacyIface == nullptr || mLegacyIface->inject_xtra_data == nullptr) {
-        return ScopedAStatus::ok();
+        return ScopedAStatus::fromServiceSpecificError(IGnss::ERROR_GENERIC);
     }
     std::vector<char> copy(psdsData.begin(), psdsData.end());
     int rc = mLegacyIface->inject_xtra_data(copy.data(), static_cast<int>(copy.size()));
     if (rc != 0) {
         ALOGW("Legacy inject_xtra_data(%zu bytes) returned rc=%d", copy.size(), rc);
+        return ScopedAStatus::fromServiceSpecificError(IGnss::ERROR_GENERIC);
     }
     return ScopedAStatus::ok();
 }
@@ -225,22 +239,34 @@ void AGnss::onLegacyAGpsStatus(LegacyAGpsStatus* status) {
     cb->agnssStatusCb(aidlType, aidlStatus);
 }
 
+void AGnss::resetInitState() {
+    std::lock_guard<std::mutex> lock(mHalMutex);
+    mInitialized = false;
+}
+
+void AGnss::ensureInitializedLocked() {
+    if (mInitialized) {
+        return;
+    }
+    if (mLegacyIface != nullptr && mLegacyIface->init != nullptr) {
+        mLegacyIface->init(&mLegacyCallbacks);
+        mInitialized = true;
+    }
+}
+
 ScopedAStatus AGnss::setCallback(const std::shared_ptr<IAGnssCallback>& callback) {
     {
         std::lock_guard<std::mutex> lock(mCallbackMutex);
         mCallback = callback;
     }
-    std::call_once(mInitOnce, [this]() {
-        std::lock_guard<std::mutex> lock(mHalMutex);
-        if (mLegacyIface != nullptr && mLegacyIface->init != nullptr) {
-            mLegacyIface->init(&mLegacyCallbacks);
-        }
-    });
+    std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     return ScopedAStatus::ok();
 }
 
 ScopedAStatus AGnss::dataConnClosed() {
     std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     if (mLegacyIface != nullptr && mLegacyIface->data_conn_closed != nullptr) {
         mLegacyIface->data_conn_closed();
     }
@@ -249,6 +275,7 @@ ScopedAStatus AGnss::dataConnClosed() {
 
 ScopedAStatus AGnss::dataConnFailed() {
     std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     if (mLegacyIface != nullptr && mLegacyIface->data_conn_failed != nullptr) {
         mLegacyIface->data_conn_failed();
     }
@@ -258,6 +285,7 @@ ScopedAStatus AGnss::dataConnFailed() {
 ScopedAStatus AGnss::setServer(IAGnssCallback::AGnssType type, const std::string& hostname,
                                int32_t port) {
     std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     if (mLegacyIface == nullptr || mLegacyIface->set_server == nullptr || hostname.empty()) {
         return ScopedAStatus::ok();
     }
@@ -271,6 +299,7 @@ ScopedAStatus AGnss::dataConnOpen(int64_t networkHandle, const std::string& apn,
                                   ApnIpType apnIpType) {
     (void)networkHandle;
     std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     if (mLegacyIface == nullptr) {
         return ScopedAStatus::ok();
     }
@@ -341,22 +370,34 @@ void AGnssRil::onLegacyRequestRefLoc(uint32_t flags) {
     }
 }
 
+void AGnssRil::resetInitState() {
+    std::lock_guard<std::mutex> lock(mHalMutex);
+    mInitialized = false;
+}
+
+void AGnssRil::ensureInitializedLocked() {
+    if (mInitialized) {
+        return;
+    }
+    if (mLegacyIface != nullptr && mLegacyIface->init != nullptr) {
+        mLegacyIface->init(&mLegacyCallbacks);
+        mInitialized = true;
+    }
+}
+
 ScopedAStatus AGnssRil::setCallback(const std::shared_ptr<IAGnssRilCallback>& callback) {
     {
         std::lock_guard<std::mutex> lock(mCallbackMutex);
         mCallback = callback;
     }
-    std::call_once(mInitOnce, [this]() {
-        std::lock_guard<std::mutex> lock(mHalMutex);
-        if (mLegacyIface != nullptr && mLegacyIface->init != nullptr) {
-            mLegacyIface->init(&mLegacyCallbacks);
-        }
-    });
+    std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     return ScopedAStatus::ok();
 }
 
 ScopedAStatus AGnssRil::setRefLocation(const AGnssRefLocation& agnssReflocation) {
     std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     if (mLegacyIface == nullptr || mLegacyIface->set_ref_location == nullptr) {
         return ScopedAStatus::ok();
     }
@@ -369,8 +410,10 @@ ScopedAStatus AGnssRil::setRefLocation(const AGnssRefLocation& agnssReflocation)
             legacyLoc.type = kAGpsRefLocationTypeUmtsCellid;
             break;
         case AGnssRefLocationType::LTE_CELLID:
-            legacyLoc.type = kAGpsRefLocationTypeLteCellid;
-            break;
+            // Flyme 8 gpsd (0x7aa78) only accepts GSM(1)/UMTS(2) and clears the
+            // cached SUPL reference location on type 4 (LTE_CELLID).
+            ALOGD("Ignoring unsupported LTE_CELLID(4) ref location for legacy gpsd");
+            return ScopedAStatus::ok();
         default:
             return ScopedAStatus::ok();
     }
@@ -387,6 +430,7 @@ ScopedAStatus AGnssRil::setRefLocation(const AGnssRefLocation& agnssReflocation)
 
 ScopedAStatus AGnssRil::setSetId(SetIdType type, const std::string& setid) {
     std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     if (mLegacyIface == nullptr || mLegacyIface->set_set_id == nullptr) {
         return ScopedAStatus::ok();
     }
@@ -409,14 +453,24 @@ ScopedAStatus AGnssRil::setSetId(SetIdType type, const std::string& setid) {
 
 ScopedAStatus AGnssRil::updateNetworkState(const NetworkAttributes& attributes) {
     std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     if (mLegacyIface == nullptr) {
         return ScopedAStatus::ok();
     }
-    int connected = attributes.isConnected ? 1 : 0;
-    int roaming = (attributes.capabilities & NETWORK_CAPABILITY_NOT_ROAMING) ? 0 : 1;
-    int type = (attributes.capabilities & NETWORK_CAPABILITY_NOT_METERED)
-                       ? kAGpsRilNetworkTypeWifi
-                       : kAGpsRilNetworkTypeMobile;
+    const int connected = attributes.isConnected ? 1 : 0;
+    const int roaming = (attributes.isConnected &&
+                         (attributes.capabilities & NETWORK_CAPABILITY_NOT_ROAMING) == 0)
+                                ? 1
+                                : 0;
+    // AIDL V4 IAGnssRil::NetworkAttributes omits an explicit transport enum.
+    // GnssNetworkConnectivityHandler populates a non-empty APN for cellular
+    // networks and leaves apn empty for Wi-Fi; check apn first before falling
+    // back to metered status when connected.
+    const int type = (!attributes.apn.empty() ||
+                      (attributes.isConnected &&
+                       (attributes.capabilities & NETWORK_CAPABILITY_NOT_METERED) == 0))
+                             ? kAGpsRilNetworkTypeMobile
+                             : kAGpsRilNetworkTypeWifi;
     if (mLegacyIface->update_network_availability != nullptr) {
         mLegacyIface->update_network_availability(connected, attributes.apn.c_str());
     }
@@ -433,6 +487,7 @@ ScopedAStatus AGnssRil::injectNiSuplMessageData(const std::vector<uint8_t>& msgD
         return ScopedAStatus::ok();
     }
     std::lock_guard<std::mutex> lock(mHalMutex);
+    ensureInitializedLocked();
     if (mLegacyIface != nullptr && mLegacyIface->ni_message != nullptr) {
         std::vector<uint8_t> copy(msgData.begin(), msgData.end());
         mLegacyIface->ni_message(copy.data(), copy.size());

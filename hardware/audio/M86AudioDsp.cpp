@@ -78,6 +78,8 @@ const char* toString(StreamPlaybackMode mode) {
             return "OVERLAY_MIX";
         case StreamPlaybackMode::SILENT_PREEMPT:
             return "SILENT_PREEMPT";
+        case StreamPlaybackMode::IN_CALL_MIX:
+            return "IN_CALL_MIX";
     }
     return "UNKNOWN";
 }
@@ -311,7 +313,7 @@ std::array<StreamArbitrationDecision, kOutputStreamRoleCount> arbitrateOutputStr
         } else {
             const bool isNonHeadphonePrimary =
                     (route == OutputRoute::SPEAKER || route == OutputRoute::EARPIECE ||
-                     route == OutputRoute::BT_SCO);
+                     route == OutputRoute::BT_SCO || route == OutputRoute::SPEAKER_AND_HEADPHONE);
             if (isNonHeadphonePrimary) {
                 pcm0Winner = static_cast<int>(i);
                 pcm0HasNonHeadphone = true;
@@ -321,14 +323,20 @@ std::array<StreamArbitrationDecision, kOutputStreamRoleCount> arbitrateOutputStr
         }
     }
 
-    // Defensive jack-switch check: HEADPHONE_HIFI (hw:0,1) and HEADPHONE_WM8998 (hw:0,0)
+    // Defensive jack-switch check: HEADPHONE_HIFI (hw:0,1) and WM8998 headphone routes (hw:0,0)
     // share the 3.5mm analog switch and cannot be active simultaneously.
-    if (pcm1Winner >= 0 && pcm0Winner >= 0 &&
-        streams[pcm0Winner].desiredRoute == OutputRoute::HEADPHONE_WM8998) {
-        if (pcm1Winner >= pcm0Winner) {
-            pcm0Winner = -1;
-        } else {
+    // Alerts/ringtones requesting SPEAKER_AND_HEADPHONE always preempt HEADPHONE_HIFI so
+    // external speaker ringing works alongside wired headphones.
+    if (pcm1Winner >= 0 && pcm0Winner >= 0) {
+        const OutputRoute pcm0Route = streams[pcm0Winner].desiredRoute;
+        if (pcm0Route == OutputRoute::SPEAKER_AND_HEADPHONE) {
             pcm1Winner = -1;
+        } else if (pcm0Route == OutputRoute::HEADPHONE_WM8998) {
+            if (pcm1Winner >= pcm0Winner) {
+                pcm0Winner = -1;
+            } else {
+                pcm1Winner = -1;
+            }
         }
     }
 
@@ -359,14 +367,13 @@ std::array<StreamArbitrationDecision, kOutputStreamRoleCount> arbitrateOutputStr
             } else if (pcm0Winner >= 0) {
                 const auto winnerRole = static_cast<OutputStreamRole>(pcm0Winner);
                 decisions[i].hwOwner = winnerRole;
-                const bool bothHeadphoneWm8998 =
+                const bool overlayEligible =
                         (route == OutputRoute::HEADPHONE_WM8998 &&
-                         streams[pcm0Winner].desiredRoute == OutputRoute::HEADPHONE_WM8998);
-                if (bothHeadphoneWm8998 && winnerRole != OutputStreamRole::DIRECT_PCM) {
-                    decisions[i].mode = StreamPlaybackMode::OVERLAY_MIX;
-                } else {
-                    decisions[i].mode = StreamPlaybackMode::SILENT_PREEMPT;
-                }
+                         streams[pcm0Winner].desiredRoute == OutputRoute::HEADPHONE_WM8998 &&
+                         (winnerRole == OutputStreamRole::HIFI_96K ||
+                          winnerRole == OutputStreamRole::HIFI_192K));
+                decisions[i].mode = overlayEligible ? StreamPlaybackMode::OVERLAY_MIX
+                                                    : StreamPlaybackMode::SILENT_PREEMPT;
             } else {
                 // Preempted across jack switch by a higher-priority HEADPHONE_HIFI stream.
                 decisions[i].hwOwner = static_cast<OutputStreamRole>(pcm1Winner);
@@ -684,8 +691,9 @@ size_t M86OverlayMixer::capacityFrames(OutputStreamRole sourceRole) const {
 // -----------------------------------------------------------------------------
 
 void M86FallbackResampler48k::configure(uint32_t inputRateHz, M86PcmFormat inputFormat,
-                                        uint32_t channels) {
+                                        uint32_t channels, uint32_t targetRateHz) {
     mInputRateHz = std::max<uint32_t>(1, inputRateHz);
+    mTargetRateHz = std::max<uint32_t>(1, targetRateHz);
     mInputFormat = inputFormat;
     mChannels = std::max<uint32_t>(1, channels);
     reset();
@@ -700,12 +708,14 @@ void M86FallbackResampler48k::reset() {
     mPhaseNum = 0;
 }
 
-size_t M86FallbackResampler48k::maxOutputFrames(size_t inputFrames, uint32_t inputRateHz) {
+size_t M86FallbackResampler48k::maxOutputFrames(size_t inputFrames, uint32_t inputRateHz,
+                                                uint32_t targetRateHz) {
     if (inputFrames == 0) {
         return 0;
     }
     const uint64_t inRate = std::max<uint32_t>(1, inputRateHz);
-    return static_cast<size_t>((static_cast<uint64_t>(inputFrames) * kTargetRateHz + inRate - 1) /
+    const uint64_t outRate = std::max<uint32_t>(1, targetRateHz);
+    return static_cast<size_t>((static_cast<uint64_t>(inputFrames) * outRate + inRate - 1) /
                                inRate) +
            2;
 }
@@ -720,8 +730,8 @@ size_t M86FallbackResampler48k::process(const void* input, size_t inputFrames,
         return 0;
     }
 
-    // 1:1 exact 48 kHz path.
-    if (mInputRateHz == kTargetRateHz) {
+    // 1:1 exact rate path (48 -> 48 kHz or 16 -> 16 kHz).
+    if (mInputRateHz == mTargetRateHz) {
         const size_t frames = std::min(inputFrames, maxOutFrames);
         if (mChannels == 2) {
             repackToS16(input, mInputFormat, frames * 2, outStereoS16);
@@ -735,9 +745,10 @@ size_t M86FallbackResampler48k::process(const void* input, size_t inputFrames,
         return frames;
     }
 
-    // Exact 2:1 (96 -> 48 kHz) or 4:1 (192 -> 48 kHz) box-filter decimation with carry-over.
-    if (mInputRateHz == kTargetRateHz * 2 || mInputRateHz == kTargetRateHz * 4) {
-        const uint32_t factor = mInputRateHz / kTargetRateHz;
+    // Exact integer box-filter decimation with carry-over (e.g. 48 -> 16 kHz 3:1 for in-call
+    // ES705 Port A tone mix, 96 -> 48 kHz 2:1, or 192 -> 48 kHz 4:1).
+    if (mInputRateHz > mTargetRateHz && (mInputRateHz % mTargetRateHz) == 0) {
+        const uint32_t factor = mInputRateHz / mTargetRateHz;
         size_t outFrames = 0;
         for (size_t i = 0; i < inputFrames; ++i) {
             const StereoFrameS24 f = readFrameAsS24(input, i);
@@ -760,23 +771,24 @@ size_t M86FallbackResampler48k::process(const void* input, size_t inputFrames,
         return outFrames;
     }
 
-    // Exact rational linear resampler for non-integer ratios (44.1 / 88.2 / 176.4 -> 48 kHz).
+    // Exact rational linear resampler for non-integer ratios (e.g. 44.1 / 88.2 / 176.4 kHz).
     if (!mHasPrevFrame) {
         mPrevFrame = readFrameAsS24(input, 0);
         mHasPrevFrame = true;
     }
 
-    const uint64_t limit = static_cast<uint64_t>(inputFrames) * kTargetRateHz;
+    const uint64_t outRate = static_cast<uint64_t>(mTargetRateHz);
+    const uint64_t limit = static_cast<uint64_t>(inputFrames) * outRate;
     size_t outFrames = 0;
     while (mPhaseNum < limit && outFrames < maxOutFrames) {
-        const size_t idx = static_cast<size_t>(mPhaseNum / kTargetRateHz);
-        const uint64_t rem = mPhaseNum % kTargetRateHz;
+        const size_t idx = static_cast<size_t>(mPhaseNum / outRate);
+        const uint64_t rem = mPhaseNum % outRate;
         const StereoFrameS24 a = (idx == 0) ? mPrevFrame : readFrameAsS24(input, idx - 1);
         const StereoFrameS24 b = readFrameAsS24(input, idx);
-        const int64_t wA = static_cast<int64_t>(kTargetRateHz - rem);
+        const int64_t wA = static_cast<int64_t>(outRate - rem);
         const int64_t wB = static_cast<int64_t>(rem);
-        const int32_t s24L = clampS24((wA * a.l + wB * b.l) / static_cast<int64_t>(kTargetRateHz));
-        const int32_t s24R = clampS24((wA * a.r + wB * b.r) / static_cast<int64_t>(kTargetRateHz));
+        const int32_t s24L = clampS24((wA * a.l + wB * b.l) / static_cast<int64_t>(outRate));
+        const int32_t s24R = clampS24((wA * a.r + wB * b.r) / static_cast<int64_t>(outRate));
         outStereoS16[outFrames * 2 + 0] = clampS16(s24L >> 8);
         outStereoS16[outFrames * 2 + 1] = clampS16(s24R >> 8);
         outFrames++;

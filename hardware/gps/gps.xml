@@ -1,6 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <glgps xmlns="http://www.glpals.com/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance" xsi:schemaLocation="http://www.glpals.com/glconfig.xsd">
-  <!-- Meizu PRO 5 (m86 / Exynos 7420) Broadcom BCM47531 GNSS HAL Configuration -->
+  <!-- Meizu PRO 5 (m86 / Exynos 7420) Broadcom BCM47531 GNSS HAL Configuration.
+       Note: Flyme 8 gpsd (2016 OpenSSL/TLSv1 without Android 17 CA bundle) requires
+       SuplTlsEnable="false"; SUPL server overrides are scoped to MCC 460 in
+       M86CarrierConfigOverlay so non-China SIMs retain AOSP/Google SUPL. -->
   <hal
        PortName="/dev/ttySAC1"
        BaudRate="921600"
@@ -14,7 +17,7 @@
        GpslogdPipePath="/data/vendor/gps/.gpslogd.pipe"
        Log="FILE"
 
-       TcpConnectionTimeout="20"
+       TcpConnectionTimeout="10"
        SuplEnable="true"
        SuplMsbCapable="true"
        SuplMsaCapable="true"

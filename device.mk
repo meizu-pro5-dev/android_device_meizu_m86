@@ -20,7 +20,7 @@ $(call inherit-product, frameworks/native/build/phone-xhdpi-4096-dalvik-heap.mk)
 # enforcement while skipping kernel-config matrix check (FCM 202604 expects 6.18 GKI).
 PRODUCT_OTA_ENFORCE_VINTF_KERNEL_REQUIREMENTS := false
 
-# Vendor firmware & Mesa3D Panfrost GLES 3.1 (arm64 + arm)
+# Vendor firmware & Mesa3D Panfrost GLES 3.1 + panvk-v5 Vulkan 1.3 (arm64 + arm)
 $(call inherit-product, vendor/meizu/m86/m86-vendor.mk)
 $(call inherit-product-if-exists, vendor/meizu/m86/mesa/mesa.mk)
 
@@ -36,7 +36,7 @@ PRODUCT_SOONG_NAMESPACES += \
     vendor/meizu/m86 \
     vendor/meizu/m86/mesa
 
-# Screen density (1080x1920 5.7" AMOLED, xxhdpi 480 dpi)
+# Screen density (1080x1920 5.7" AMOLED, 420 dpi / xxhdpi assets)
 PRODUCT_AAPT_CONFIG := normal
 PRODUCT_AAPT_PREF_CONFIG := xxhdpi
 
@@ -92,7 +92,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/idc/Meizu_PRO_5_ST_FTS.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Meizu_PRO_5_ST_FTS.idc
 
 # Graphics: minigbm (AIDL IAllocator V3 + native mapper@5.0 + CrOS gralloc0 for Mesa u_gralloc) + drm_hwcomposer (AIDL HWC3 V5)
-# Mesa3D Panfrost EGL/GLES3.1 libraries are pulled in by vendor/meizu/m86/mesa/mesa.mk.
+# Mesa3D Panfrost EGL/GLES3.1 + panvk-v5 Vulkan 1.3 libraries are pulled in by vendor/meizu/m86/mesa/mesa.mk.
 PRODUCT_PACKAGES += \
     android.hardware.graphics.allocator-service.minigbm \
     mapper.minigbm \
@@ -249,6 +249,7 @@ PRODUCT_PACKAGES += \
 # LineageOS already provides /product/etc/apns-conf.xml (6,900 APNs).
 PRODUCT_PACKAGES += \
     m86-cpboot \
+    m86-net-tune \
     m86-rfsd \
     libsitril_compat_shim \
     android.hardware.radio-service.m86
@@ -300,7 +301,10 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.sensor.stepcounter.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.stepcounter.xml \
     frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml \
     frameworks/native/data/etc/android.software.picture_in_picture.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.picture_in_picture.xml \
-    frameworks/native/data/etc/android.software.midi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.midi.xml
+    frameworks/native/data/etc/android.software.midi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.midi.xml \
+    frameworks/native/data/etc/android.hardware.vulkan.version-1_3.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.vulkan.version-1_3.xml \
+    frameworks/native/data/etc/android.hardware.vulkan.level-0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.vulkan.level-0.xml \
+    frameworks/native/data/etc/android.hardware.vulkan.compute-0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.vulkan.compute-0.xml
 
 # Phase 2D Stage 1/2/3 TEE, Gatekeeper/KeyMint & Fingerprint probes + hung-task detector on debug builds
 # (reboots on 120s I/O deadlock instead of silent hang)

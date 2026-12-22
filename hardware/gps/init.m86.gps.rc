@@ -28,6 +28,7 @@ service vendor.m86-gpsd /vendor/bin/gpsd /vendor/etc/gps.xml
     user gps
     group gps system inet wakelock
     capabilities BLOCK_SUSPEND
+    onrestart restart vendor.gnss-m86
 
 service vendor.gnss-m86 /vendor/bin/hw/android.hardware.gnss-service.m86
     class hal

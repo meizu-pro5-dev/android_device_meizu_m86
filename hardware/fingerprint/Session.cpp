@@ -10,6 +10,7 @@
 #include <aidl/android/hardware/biometrics/fingerprint/Error.h>
 #include <android-base/logging.h>
 
+#include <algorithm>
 #include <utility>
 
 namespace aidl::android::hardware::biometrics::fingerprint {
@@ -23,7 +24,7 @@ class M86CancellationSignal : public common::BnCancellationSignal {
 
     ndk::ScopedAStatus cancel() override {
         flag_->store(true, std::memory_order_release);
-        engine_->CancelSensor();
+        engine_->CancelOperation(flag_);
         return ndk::ScopedAStatus::ok();
     }
 
@@ -81,6 +82,19 @@ binder_status_t M86Session::linkToDeath(AIBinder* binder) {
     return status;
 }
 
+void M86Session::TrackCancelFlag(const std::shared_ptr<std::atomic<bool>>& flag) {
+    std::lock_guard<std::mutex> lock(op_mutex_);
+    if (closed_->load(std::memory_order_acquire)) {
+        flag->store(true, std::memory_order_release);
+        return;
+    }
+    cancel_flags_.erase(
+            std::remove_if(cancel_flags_.begin(), cancel_flags_.end(),
+                           [](const std::weak_ptr<std::atomic<bool>>& w) { return w.expired(); }),
+            cancel_flags_.end());
+    cancel_flags_.push_back(flag);
+}
+
 ndk::ScopedAStatus M86Session::generateChallenge() {
     auto cb = cb_;
     const int32_t uid = user_id_;
@@ -99,6 +113,7 @@ ndk::ScopedAStatus M86Session::revokeChallenge(int64_t challenge) {
 ndk::ScopedAStatus M86Session::enroll(const keymaster::HardwareAuthToken& hat,
                                       std::shared_ptr<common::ICancellationSignal>* out) {
     auto cancel_flag = std::make_shared<std::atomic<bool>>(false);
+    TrackCancelFlag(cancel_flag);
     auto cb = cb_;
     auto closed = closed_;
     const int32_t uid = user_id_;
@@ -115,6 +130,7 @@ ndk::ScopedAStatus M86Session::enroll(const keymaster::HardwareAuthToken& hat,
 ndk::ScopedAStatus M86Session::authenticate(int64_t operation_id,
                                             std::shared_ptr<common::ICancellationSignal>* out) {
     auto cancel_flag = std::make_shared<std::atomic<bool>>(false);
+    TrackCancelFlag(cancel_flag);
     auto cb = cb_;
     auto closed = closed_;
     const int32_t uid = user_id_;
@@ -131,8 +147,16 @@ ndk::ScopedAStatus M86Session::authenticate(int64_t operation_id,
 ndk::ScopedAStatus M86Session::detectInteraction(
         std::shared_ptr<common::ICancellationSignal>* out) {
     auto cancel_flag = std::make_shared<std::atomic<bool>>(false);
+    TrackCancelFlag(cancel_flag);
     auto cb = cb_;
-    engine_->EnqueueTask([cb]() { cb->onError(Error::UNABLE_TO_PROCESS, 0); });
+    auto closed = closed_;
+    const int32_t uid = user_id_;
+    engine_->EnqueueTask([engine = engine_, uid, cancel_flag, closed, cb]() {
+        if (closed->load(std::memory_order_acquire)) {
+            cancel_flag->store(true, std::memory_order_release);
+        }
+        engine->DetectInteraction(uid, cancel_flag, cb);
+    });
     *out = ndk::SharedRefBase::make<M86CancellationSignal>(cancel_flag, engine_);
     return ndk::ScopedAStatus::ok();
 }
@@ -180,10 +204,20 @@ ndk::ScopedAStatus M86Session::close() {
         return ndk::ScopedAStatus::ok();
     }
     LOG(INFO) << "M86Session closing (sensor=" << sensor_id_ << ", user=" << user_id_ << ")";
+    {
+        std::lock_guard<std::mutex> lock(op_mutex_);
+        for (const auto& weak_flag : cancel_flags_) {
+            if (auto flag = weak_flag.lock()) {
+                flag->store(true, std::memory_order_release);
+            }
+        }
+        cancel_flags_.clear();
+    }
     engine_->CancelSensor();
     auto cb = cb_;
-    if (cb && death_recipient_ != nullptr) {
-        AIBinder_unlinkToDeath(cb->asBinder().get(), death_recipient_, this);
+    if (cb && death_recipient_ != nullptr && death_cookie_ != nullptr) {
+        AIBinder_unlinkToDeath(cb->asBinder().get(), death_recipient_, death_cookie_);
+        death_cookie_ = nullptr;
     }
     engine_->EnqueueTask([cb]() {
         if (cb) cb->onSessionClosed();

@@ -52,6 +52,10 @@ class M86StreamArbiter {
     // - true: yields all hw:0,0 & hw:0,1 streams (output + input) BEFORE hw:0,2 opens.
     // - false: releases preemption and wakes active streams to reclaim hardware.
     void setVoiceCallActive(bool active);
+    // Enables/disables PRIMARY in-call tone mixing over hw:0,4 (ES705 Port A 16 kHz):
+    // - true: called AFTER hw:0,2 voice call is open and ES705 Preset #502 is active.
+    // - false: closes hw:0,4 immediately BEFORE hw:0,2 tears down (keeps mVoiceCallActive=true).
+    void setVoiceMixReady(bool ready);
     bool isVoiceCallActive() const { return mVoiceCallActive.load(std::memory_order_acquire); }
     OutputRoute peekPrimaryDesiredRoute() const;
 
@@ -76,6 +80,7 @@ class M86StreamArbiter {
     std::weak_ptr<M86StreamIn> mInputStream GUARDED_BY(mTransitionLock);
     const M86Stream* mInputOwner GUARDED_BY(mTransitionLock) = nullptr;
     std::atomic<bool> mVoiceCallActive{false};
+    std::atomic<bool> mVoiceMixReady{false};
 };
 
 class M86Stream : public StreamAlsa {
@@ -122,6 +127,7 @@ class M86Stream : public StreamAlsa {
     ::android::status_t startInputLocked() REQUIRES(mStreamIoLock);
     ::android::status_t reopenInputForRouteChangeLocked() REQUIRES(mStreamIoLock);
     ::android::status_t openOutputHardwareLocked(OutputRoute targetRoute) REQUIRES(mStreamIoLock);
+    ::android::status_t openVoiceMixHardwareLocked() REQUIRES(mStreamIoLock);
     void closeOutputHardwareLocked(bool disableRouterRoute) REQUIRES(mStreamIoLock);
     void publishHwStateLocked() REQUIRES(mStreamIoLock);
     ::android::status_t transferOutputHardwareLocked(void* buffer, size_t frameCount,
@@ -144,6 +150,7 @@ class M86Stream : public StreamAlsa {
     enum pcm_format mActiveHwFormat GUARDED_BY(mStreamIoLock) = PCM_FORMAT_S16_LE;
     bool mHifiRouterActive GUARDED_BY(mStreamIoLock) = false;
     bool mDirectRouterOwned GUARDED_BY(mStreamIoLock) = false;
+    bool mVoiceMixOwned GUARDED_BY(mStreamIoLock) = false;
     bool mOverlayLogActive GUARDED_BY(mStreamIoLock) = false;
     // Lock-free snapshot of (mPlaybackMode, !mAlsaDeviceProxies.empty(), mActiveOutputRoute)
     // updated only under mTransitionLock + mStreamIoLock for non-blocking arbiter checks.

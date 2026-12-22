@@ -18,6 +18,7 @@
 #include <aidl/vendor/meizu/m86/ims/ImsPdnInfo.h>
 #include <aidl/vendor/meizu/m86/ims/ImsRegistrationInfo.h>
 
+#include <chrono>
 #include <condition_variable>
 #include <cstddef>
 #include <cstdint>
@@ -85,6 +86,7 @@ class M86ImsHal : public aidl_ims::BnM86Ims {
     void OnWbAmrChanged(int slotId, bool wideband);
     void OnSrvccStateChanged(int slotId, int32_t srvccState);
     void OnRadioStateChanged(int slotId, SitRilRadioState state);
+    bool HasActiveCalls(int slotId) const;
 
     // Builds the mandatory single-shot 903-byte 0x68 AIMS_HIDDEN_MENU wire payload.
     static bool BuildHiddenMenuWire(uint8_t operatorId, AimsHiddenMenuWire* out);
@@ -103,10 +105,16 @@ class M86ImsHal : public aidl_ims::BnM86Ims {
         std::vector<aidl_ims::ImsCallInfo> calls;
 
         bool pendingDial = false;
+        bool pendingDialCancel = false;
+        std::chrono::steady_clock::time_point pendingDialLateDeadline{};
+        std::chrono::steady_clock::time_point pendingDialCancelDeadline{};
         int32_t pendingDialCallId = -1;
         std::string pendingDialNumber;
         int32_t pendingDialCallType = aidl_ims::ImsCallInfo::CALL_TYPE_VOICE;
         bool pendingDialEmergency = false;
+        uint8_t lastCallManageSsType = 0;
+        int32_t lastCallManageCallId = -1;
+        int32_t lastSrvccState = -1;
 
         // Serialized registration worker flags (guarded by stateMu_)
         uint64_t radioEpoch = 0;
@@ -115,6 +123,7 @@ class M86ImsHal : public aidl_ims::BnM86Ims {
         bool deregPending = false;
     };
 
+    static void ClearPendingDialLocked(SlotState& st);
     static void OnCallbackBinderDied(void* cookie);
     void HandleCallbackDied();
     std::shared_ptr<aidl_ims::IM86ImsCallback> GetCallback() const;
@@ -126,7 +135,8 @@ class M86ImsHal : public aidl_ims::BnM86Ims {
     void HandleAimsRegistrationInd(int slotId, const uint8_t* payload, size_t len);
     void HandleAimsCallRingInd(int slotId, const uint8_t* payload, size_t len);
     void HandleAimsCallStatusInd(int slotId, const uint8_t* payload, size_t len);
-    void HandleAimsNewSmsInd(int slotId, const uint8_t* payload, size_t len);
+    void HandleAimsNewSmsInd(int slotId, const uint8_t* payload, size_t len,
+                             bool isStatusReport = false);
     void HandleAimsCallManageInd(int slotId, const uint8_t* payload, size_t len);
     void HandleImsSupportServiceInd(int slotId, const uint8_t* payload, size_t len);
 

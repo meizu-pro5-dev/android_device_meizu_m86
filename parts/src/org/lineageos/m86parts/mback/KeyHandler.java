@@ -35,7 +35,7 @@ import lineageos.providers.LineageSettings;
  *      preserving screen-off Home wake and fingerprint unlock.
  *   2. Guard against accidental capacitive mBack Back (uinput-fpc scancode 158)
  *      triggered when lifting a finger after pressing or long-pressing the physical
- *      Home dome switch (400 ms cooldown window, matching Meizu M6 Note m1721).
+ *      Home dome switch (160 ms cooldown window covering post-release lift).
  *   3. Deliver crisp TI DRV2605 linear motor haptic feedback and optional touch
  *      sound on deliberate mBack light-touch Back events, deduplicated across
  *      interceptKeyBeforeQueueing / interceptKeyBeforeDispatching.
@@ -51,7 +51,7 @@ public class KeyHandler implements DeviceKeyHandler {
     private static final int SCANCODE_MBACK = 158;
 
     // Suppress stray capacitive Back events immediately after releasing the physical Home dome.
-    private static final long POST_HOME_BACK_GUARD_MS = 400L;
+    private static final long POST_HOME_BACK_GUARD_MS = 160L;
 
     private final Context mContext;
     private final PowerManager mPowerManager;

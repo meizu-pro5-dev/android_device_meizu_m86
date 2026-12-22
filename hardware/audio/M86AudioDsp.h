@@ -40,6 +40,7 @@ enum class StreamPlaybackMode : uint8_t {
     HARDWARE,        // Owns target ALSA PCM device (hw:0,1 or hw:0,0)
     OVERLAY_MIX,     // Preempted by hifi_96k/hifi_192k: push to M86OverlayMixer + pace
     SILENT_PREEMPT,  // Preempted by direct_pcm (bit-exact) or hw:0,0 speaker/earpiece: silent pace
+    IN_CALL_MIX,     // Active cellular call: PRIMARY mixes 16 kHz AP tones into hw:0,4 (ES705 Port A)
 };
 
 struct StereoFrameS24 {
@@ -192,15 +193,18 @@ class M86FallbackResampler48k {
   public:
     static constexpr uint32_t kTargetRateHz = kFallbackHwRateHz;
 
-    void configure(uint32_t inputRateHz, M86PcmFormat inputFormat, uint32_t channels);
+    void configure(uint32_t inputRateHz, M86PcmFormat inputFormat, uint32_t channels,
+                   uint32_t targetRateHz = kTargetRateHz);
     void reset();
 
-    static size_t maxOutputFrames(size_t inputFrames, uint32_t inputRateHz);
+    static size_t maxOutputFrames(size_t inputFrames, uint32_t inputRateHz,
+                                  uint32_t targetRateHz = kTargetRateHz);
 
     size_t process(const void* input, size_t inputFrames, int16_t* outStereoS16,
                    size_t maxOutFrames);
 
     uint32_t inputRateHz() const { return mInputRateHz; }
+    uint32_t targetRateHz() const { return mTargetRateHz; }
     M86PcmFormat inputFormat() const { return mInputFormat; }
     uint32_t channels() const { return mChannels; }
 
@@ -208,6 +212,7 @@ class M86FallbackResampler48k {
     StereoFrameS24 readFrameAsS24(const void* input, size_t frameIdx) const;
 
     uint32_t mInputRateHz = kTargetRateHz;
+    uint32_t mTargetRateHz = kTargetRateHz;
     M86PcmFormat mInputFormat = M86PcmFormat::PCM_16_BIT;
     uint32_t mChannels = 2;
 

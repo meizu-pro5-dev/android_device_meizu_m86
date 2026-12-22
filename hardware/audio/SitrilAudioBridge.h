@@ -104,7 +104,7 @@ std::unique_ptr<SitrilAudioBackend> createDefaultSitrilAudioBackend();
 //
 // Lock discipline (deadlock-free with RILC_Reader callback thread):
 //   - mApiLock serializes all backend operations (including Close/pthread_join).
-//   - mCallbackLock is a leaf lock protecting ONLY mWbAmrCallback; the callback
+//   - mCallbackLock is a leaf lock protecting ONLY mRingbackCallback; the callback
 //     trampoline NEVER acquires mApiLock, and user callbacks are invoked outside locks.
 class SitrilAudioBridge {
   public:

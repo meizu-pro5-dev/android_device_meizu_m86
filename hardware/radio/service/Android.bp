@@ -15,6 +15,7 @@ cc_binary {
     compile_multilib: "64",
     init_rc: ["android.hardware.radio-service.m86.rc"],
     vintf_fragments: ["android.hardware.radio-service.m86.xml"],
+    required: ["m86-net-tune"],
     cflags: [
         "-Wall",
         "-Wextra",
@@ -46,6 +47,7 @@ cc_binary {
         "android.hardware.radio.sim-V5-ndk",
         "android.hardware.radio.voice-V5-ndk",
         "vendor.meizu.m86.ims-V1-ndk",
+        "libsitril_compat_shim",
         "libbase",
         "libbinder_ndk",
         "liblog",

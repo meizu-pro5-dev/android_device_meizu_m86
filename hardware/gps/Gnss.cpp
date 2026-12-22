@@ -369,6 +369,15 @@ ScopedAStatus Gnss::close() {
             mGpsInterface->cleanup();
             mLegacyInitialized = false;
         }
+        if (mPsds != nullptr) {
+            mPsds->resetInitState();
+        }
+        if (mAGnss != nullptr) {
+            mAGnss->resetInitState();
+        }
+        if (mAGnssRil != nullptr) {
+            mAGnssRil->resetInitState();
+        }
     }
 
     {
@@ -499,7 +508,7 @@ ScopedAStatus Gnss::stopNmea() {
 
 ScopedAStatus Gnss::getExtensionPsds(std::shared_ptr<IGnssPsds>* iGnssPsds) {
     std::lock_guard<std::mutex> lock(mHalMutex);
-    ensureLegacyLoadedLocked();
+    ensureLegacyInitializedLocked();
     if (mPsds == nullptr) {
         const LegacyGpsXtraInterface* xtra = nullptr;
         if (mGpsInterface != nullptr && mGpsInterface->get_extension != nullptr) {
@@ -520,7 +529,7 @@ ScopedAStatus Gnss::getExtensionPsds(std::shared_ptr<IGnssPsds>* iGnssPsds) {
 ScopedAStatus Gnss::getExtensionGnssConfiguration(
         std::shared_ptr<IGnssConfiguration>* iGnssConfiguration) {
     std::lock_guard<std::mutex> lock(mHalMutex);
-    ensureLegacyLoadedLocked();
+    ensureLegacyInitializedLocked();
     if (mConfiguration == nullptr) {
         const LegacyGnssConfigurationInterface* cfg = nullptr;
         if (mGpsInterface != nullptr && mGpsInterface->get_extension != nullptr) {
@@ -573,7 +582,7 @@ ScopedAStatus Gnss::getExtensionGnssNavigationMessage(
 
 ScopedAStatus Gnss::getExtensionAGnss(std::shared_ptr<IAGnss>* iAGnss) {
     std::lock_guard<std::mutex> lock(mHalMutex);
-    ensureLegacyLoadedLocked();
+    ensureLegacyInitializedLocked();
     if (mAGnss == nullptr) {
         const LegacyAGpsInterface* agps = nullptr;
         if (mGpsInterface != nullptr && mGpsInterface->get_extension != nullptr) {
@@ -588,7 +597,7 @@ ScopedAStatus Gnss::getExtensionAGnss(std::shared_ptr<IAGnss>* iAGnss) {
 
 ScopedAStatus Gnss::getExtensionAGnssRil(std::shared_ptr<IAGnssRil>* iAGnssRil) {
     std::lock_guard<std::mutex> lock(mHalMutex);
-    ensureLegacyLoadedLocked();
+    ensureLegacyInitializedLocked();
     if (mAGnssRil == nullptr) {
         const LegacyAGpsRilInterface* ril = nullptr;
         if (mGpsInterface != nullptr && mGpsInterface->get_extension != nullptr) {

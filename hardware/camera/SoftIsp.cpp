@@ -7,10 +7,16 @@
 
 #include "SoftIsp.h"
 
+#include <fcntl.h>
 #include <jpeglib.h>
+#include <linux/videodev2.h>
 #include <log/log.h>
+#include <poll.h>
+#include <sys/ioctl.h>
+#include <sys/mman.h>
 #include <system/camera_metadata_tags.h>
 #include <time.h>
+#include <unistd.h>
 
 #include <algorithm>
 #include <climits>
@@ -987,20 +993,20 @@ void SoftIsp::renderToYCbCr(const RawFrame& frame, BayerOrder order, const IspSe
                         int32_t r00, g00, b00, r01, g01, b01;
                         readQuad(r0a, r0b, qx0, order, r00, g00, b00);
                         readQuad(r0a, r0b, qx1, order, r01, g01, b01);
-                        int32_t R0, G0, B0, R1, G1, B1;
-                        quadToSrgb(r00, g00, b00, R0, G0, B0);
-                        quadToSrgb(r01, g01, b01, R1, G1, B1);
+                        int32_t sr0, sg0, sb0, sr1, sg1, sb1;
+                        quadToSrgb(r00, g00, b00, sr0, sg0, sb0);
+                        quadToSrgb(r01, g01, b01, sr1, sg1, sb1);
 
-                        const uint8_t y0 = clampU8((77 * R0 + 150 * G0 + 29 * B0 + 128) >> 8);
-                        const uint8_t y1 = clampU8((77 * R1 + 150 * G1 + 29 * B1 + 128) >> 8);
+                        const uint8_t y0 = clampU8((77 * sr0 + 150 * sg0 + 29 * sb0 + 128) >> 8);
+                        const uint8_t y1 = clampU8((77 * sr1 + 150 * sg1 + 29 * sb1 + 128) >> 8);
                         yOut0[dx] = y0;
                         yOut0[dx + 1] = y1;
                         yOut1[dx] = y0;
                         yOut1[dx + 1] = y1;
 
-                        const int32_t avgR = (R0 + R1 + 1) >> 1;
-                        const int32_t avgG = (G0 + G1 + 1) >> 1;
-                        const int32_t avgB = (B0 + B1 + 1) >> 1;
+                        const int32_t avgR = (sr0 + sr1 + 1) >> 1;
+                        const int32_t avgG = (sg0 + sg1 + 1) >> 1;
+                        const int32_t avgB = (sb0 + sb1 + 1) >> 1;
                         cbOut[cIdx] = clampU8(((-43 * avgR - 85 * avgG + 128 * avgB + 128) >> 8) + 128);
                         crOut[cIdx] = clampU8(((128 * avgR - 107 * avgG - 21 * avgB + 128) >> 8) + 128);
                     }
@@ -1052,6 +1058,343 @@ void SoftIsp::renderToYCbCr(const RawFrame& frame, BayerOrder order, const IspSe
     runParallel(renderSlice);
 }
 
+// Locate the Exynos 7420 s5p-jpeg V4L2 M2M hardware encoder node (CAPTURE = JPEG).
+int openHwJpegEncoder() {
+    for (int idx = 0; idx < 16; ++idx) {
+        char path[32];
+        std::snprintf(path, sizeof(path), "/dev/video%d", idx);
+        int fd = ::open(path, O_RDWR | O_NONBLOCK);
+        if (fd < 0) continue;
+
+        v4l2_capability cap {};
+        if (::ioctl(fd, VIDIOC_QUERYCAP, &cap) == 0 &&
+            std::strncmp(reinterpret_cast<const char*>(cap.driver), "s5p-jpeg", 8) == 0 &&
+            ((cap.device_caps & V4L2_CAP_VIDEO_M2M) != 0)) {
+            bool capHasJpeg = false;
+            for (uint32_t fi = 0; fi < 16; ++fi) {
+                v4l2_fmtdesc fdesc {};
+                fdesc.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+                fdesc.index = fi;
+                if (::ioctl(fd, VIDIOC_ENUM_FMT, &fdesc) != 0) break;
+                if (fdesc.pixelformat == V4L2_PIX_FMT_JPEG) {
+                    capHasJpeg = true;
+                    break;
+                }
+            }
+            if (capHasJpeg) return fd;
+        }
+        ::close(fd);
+    }
+    return -1;
+}
+
+size_t tryHwJpegEncode(const RawFrame& frame, BayerOrder order, const IspSettings& settings,
+                       uint32_t cropX, uint32_t cropY, uint32_t cropW, uint32_t cropH,
+                       int32_t rScale, int32_t gScale, int32_t bScale,
+                       const uint8_t* srgbLut,
+                       const std::vector<uint8_t>& exif,
+                       uint32_t dstW, uint32_t dstH, uint8_t* dstBuf, size_t maxJpegBytes) {
+    // Exynos s5p-jpeg YUYV 4:2:2 requires 16x8 alignment.
+    if ((dstW & 15u) != 0 || (dstH & 7u) != 0) return 0;
+
+    int fd = openHwJpegEncoder();
+    if (fd < 0) return 0;
+
+    void* outMap = MAP_FAILED;
+    void* capMap = MAP_FAILED;
+    size_t outMapLen = 0;
+    size_t capMapLen = 0;
+    bool outStreamOn = false;
+    bool capStreamOn = false;
+
+    auto cleanup = [&]() {
+        v4l2_buf_type tOut = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+        v4l2_buf_type tCap = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+        if (outStreamOn) ::ioctl(fd, VIDIOC_STREAMOFF, &tOut);
+        if (capStreamOn) ::ioctl(fd, VIDIOC_STREAMOFF, &tCap);
+        if (outMap != MAP_FAILED) ::munmap(outMap, outMapLen);
+        if (capMap != MAP_FAILED) ::munmap(capMap, capMapLen);
+        ::close(fd);
+    };
+
+    v4l2_format fmtOut {};
+    fmtOut.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+    fmtOut.fmt.pix.width = dstW;
+    fmtOut.fmt.pix.height = dstH;
+    fmtOut.fmt.pix.pixelformat = V4L2_PIX_FMT_YUYV;
+    fmtOut.fmt.pix.field = V4L2_FIELD_NONE;
+    if (::ioctl(fd, VIDIOC_S_FMT, &fmtOut) != 0 ||
+        fmtOut.fmt.pix.width != dstW || fmtOut.fmt.pix.height != dstH ||
+        fmtOut.fmt.pix.pixelformat != V4L2_PIX_FMT_YUYV) {
+        cleanup();
+        return 0;
+    }
+
+    v4l2_format fmtCap {};
+    fmtCap.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    fmtCap.fmt.pix.width = dstW;
+    fmtCap.fmt.pix.height = dstH;
+    fmtCap.fmt.pix.pixelformat = V4L2_PIX_FMT_JPEG;
+    fmtCap.fmt.pix.field = V4L2_FIELD_NONE;
+    fmtCap.fmt.pix.sizeimage = static_cast<uint32_t>(
+            std::min<size_t>(maxJpegBytes, static_cast<size_t>(dstW) * dstH));
+    if (::ioctl(fd, VIDIOC_S_FMT, &fmtCap) != 0 ||
+        fmtCap.fmt.pix.pixelformat != V4L2_PIX_FMT_JPEG) {
+        cleanup();
+        return 0;
+    }
+
+    v4l2_control ctrl {};
+    ctrl.id = V4L2_CID_JPEG_COMPRESSION_QUALITY;
+    ctrl.value = std::clamp(settings.jpegQuality, 50, 98);
+    (void)::ioctl(fd, VIDIOC_S_CTRL, &ctrl);
+
+    v4l2_requestbuffers reqOut {};
+    reqOut.count = 1;
+    reqOut.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+    reqOut.memory = V4L2_MEMORY_MMAP;
+    if (::ioctl(fd, VIDIOC_REQBUFS, &reqOut) != 0 || reqOut.count < 1) {
+        cleanup();
+        return 0;
+    }
+
+    v4l2_requestbuffers reqCap {};
+    reqCap.count = 1;
+    reqCap.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    reqCap.memory = V4L2_MEMORY_MMAP;
+    if (::ioctl(fd, VIDIOC_REQBUFS, &reqCap) != 0 || reqCap.count < 1) {
+        cleanup();
+        return 0;
+    }
+
+    v4l2_buffer qOut {};
+    qOut.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+    qOut.memory = V4L2_MEMORY_MMAP;
+    qOut.index = 0;
+    if (::ioctl(fd, VIDIOC_QUERYBUF, &qOut) != 0) {
+        cleanup();
+        return 0;
+    }
+    outMapLen = qOut.length;
+    outMap = ::mmap(nullptr, outMapLen, PROT_READ | PROT_WRITE, MAP_SHARED, fd, qOut.m.offset);
+    if (outMap == MAP_FAILED) {
+        cleanup();
+        return 0;
+    }
+
+    v4l2_buffer qCap {};
+    qCap.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    qCap.memory = V4L2_MEMORY_MMAP;
+    qCap.index = 0;
+    if (::ioctl(fd, VIDIOC_QUERYBUF, &qCap) != 0) {
+        cleanup();
+        return 0;
+    }
+    capMapLen = qCap.length;
+    capMap = ::mmap(nullptr, capMapLen, PROT_READ | PROT_WRITE, MAP_SHARED, fd, qCap.m.offset);
+    if (capMap == MAP_FAILED) {
+        cleanup();
+        return 0;
+    }
+
+    const uint32_t maxSx = frame.width - 2;
+    const uint32_t maxSy = frame.height - 2;
+    const uint32_t stride = frame.stridePixels;
+    const uint32_t copyX0 = (cropX > 0) ? (cropX - 1) : 0;
+    const uint32_t copyEnd = std::min(frame.width, cropX + cropW + 2);
+    const uint32_t copyW = copyEnd - copyX0;
+    const size_t copyBytes = static_cast<size_t>(copyW) * sizeof(uint16_t);
+    const uint32_t yuyvStride = fmtOut.fmt.pix.bytesperline ? fmtOut.fmt.pix.bytesperline
+                                                            : (dstW * 2u);
+    auto* yuyvBase = static_cast<uint8_t*>(outMap);
+
+    std::vector<uint32_t> xLocal(dstW);
+    for (uint32_t dx = 0; dx < dstW; ++dx) {
+        uint32_t sx = cropX + static_cast<uint32_t>((static_cast<uint64_t>(dx) * cropW) / dstW);
+        sx = std::clamp(sx, 1u, maxSx);
+        xLocal[dx] = sx - copyX0;
+    }
+
+    auto demosaicYuyvBand = [&](uint32_t yBegin, uint32_t yEnd) {
+        std::vector<uint16_t> rowBuf[3];
+        uint32_t cachedY[3] = {UINT32_MAX, UINT32_MAX, UINT32_MAX};
+        for (int i = 0; i < 3; ++i) rowBuf[i].resize(copyW);
+
+        auto getRow = [&](uint32_t y) -> const uint16_t* {
+            uint32_t slot = y % 3;
+            if (cachedY[slot] != y) {
+                std::memcpy(rowBuf[slot].data(),
+                            frame.data + static_cast<size_t>(y) * stride + copyX0, copyBytes);
+                cachedY[slot] = y;
+            }
+            return rowBuf[slot].data();
+        };
+
+        auto sampleRgb = [&](const uint16_t* rPrev, const uint16_t* rCur, const uint16_t* rNext,
+                             uint32_t lx, bool oddY, int32_t& outR, int32_t& outG, int32_t& outB) {
+            const bool oddX = ((lx + copyX0) & 1u) != 0;
+            int32_t r = 0, g = 0, b = 0;
+            const int32_t c = blSub10(rCur[lx]);
+            const int32_t n = blSub10(rPrev[lx]);
+            const int32_t s = blSub10(rNext[lx]);
+            const int32_t w = blSub10(rCur[lx - 1]);
+            const int32_t e = blSub10(rCur[lx + 1]);
+            const int32_t nw = blSub10(rPrev[lx - 1]);
+            const int32_t ne = blSub10(rPrev[lx + 1]);
+            const int32_t sw = blSub10(rNext[lx - 1]);
+            const int32_t se = blSub10(rNext[lx + 1]);
+
+            if (order == BayerOrder::RGGB) {
+                if (!oddY && !oddX) {
+                    r = c; g = (n + s + w + e) >> 2; b = (nw + ne + sw + se) >> 2;
+                } else if (!oddY && oddX) {
+                    r = (w + e) >> 1; g = c; b = (n + s) >> 1;
+                } else if (oddY && !oddX) {
+                    r = (n + s) >> 1; g = c; b = (w + e) >> 1;
+                } else {
+                    r = (nw + ne + sw + se) >> 2; g = (n + s + w + e) >> 2; b = c;
+                }
+            } else {
+                if (!oddY && !oddX) {
+                    r = (w + e) >> 1; g = c; b = (n + s) >> 1;
+                } else if (!oddY && oddX) {
+                    r = c; g = (n + s + w + e) >> 2; b = (nw + ne + sw + se) >> 2;
+                } else if (oddY && !oddX) {
+                    r = (nw + ne + sw + se) >> 2; g = (n + s + w + e) >> 2; b = c;
+                } else {
+                    r = (n + s) >> 1; g = c; b = (w + e) >> 1;
+                }
+            }
+            int32_t cr, cg, cb;
+            applyCcm10(clamp10((r * rScale) >> 8), clamp10((g * gScale) >> 8),
+                       clamp10((b * bScale) >> 8), cr, cg, cb);
+            outR = srgbLut[cr];
+            outG = srgbLut[cg];
+            outB = srgbLut[cb];
+        };
+
+        for (uint32_t dy = yBegin; dy < yEnd; ++dy) {
+            uint32_t sy = cropY + static_cast<uint32_t>((static_cast<uint64_t>(dy) * cropH) / dstH);
+            sy = std::clamp(sy, 1u, maxSy);
+            const bool oddY = (sy & 1u) != 0;
+            const uint16_t* rPrev = getRow(sy - 1);
+            const uint16_t* rCur = getRow(sy);
+            const uint16_t* rNext = getRow(sy + 1);
+            uint8_t* dstRow = yuyvBase + static_cast<size_t>(dy) * yuyvStride;
+
+            for (uint32_t dx = 0; dx < dstW; dx += 2) {
+                int32_t r0, g0, b0, r1, g1, b1;
+                sampleRgb(rPrev, rCur, rNext, xLocal[dx], oddY, r0, g0, b0);
+                sampleRgb(rPrev, rCur, rNext, xLocal[dx + 1], oddY, r1, g1, b1);
+
+                const int32_t y0 = (77 * r0 + 150 * g0 + 29 * b0 + 128) >> 8;
+                const int32_t y1 = (77 * r1 + 150 * g1 + 29 * b1 + 128) >> 8;
+                const int32_t rm = (r0 + r1) >> 1;
+                const int32_t gm = (g0 + g1) >> 1;
+                const int32_t bm = (b0 + b1) >> 1;
+                const int32_t u = ((-43 * rm - 85 * gm + 128 * bm + 128) >> 8) + 128;
+                const int32_t v = ((128 * rm - 107 * gm - 21 * bm + 128) >> 8) + 128;
+
+                dstRow[dx * 2 + 0] = clampU8(y0);
+                dstRow[dx * 2 + 1] = clampU8(u);
+                dstRow[dx * 2 + 2] = clampU8(y1);
+                dstRow[dx * 2 + 3] = clampU8(v);
+            }
+        }
+    };
+
+    const uint32_t numThreads = (dstW * dstH >= 1280u * 720u) ? 4u : 1u;
+    if (numThreads == 1u) {
+        demosaicYuyvBand(0, dstH);
+    } else {
+        std::vector<std::thread> workers;
+        workers.reserve(numThreads - 1);
+        for (uint32_t t = 0; t < numThreads - 1; ++t) {
+            uint32_t b = (dstH * t) / numThreads;
+            uint32_t e = (dstH * (t + 1)) / numThreads;
+            workers.emplace_back(demosaicYuyvBand, b, e);
+        }
+        demosaicYuyvBand((dstH * (numThreads - 1)) / numThreads, dstH);
+        for (auto& w : workers) w.join();
+    }
+
+    qOut.bytesused = fmtOut.fmt.pix.sizeimage;
+    if (::ioctl(fd, VIDIOC_QBUF, &qOut) != 0 || ::ioctl(fd, VIDIOC_QBUF, &qCap) != 0) {
+        cleanup();
+        return 0;
+    }
+
+    v4l2_buf_type tOut = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+    v4l2_buf_type tCap = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    if (::ioctl(fd, VIDIOC_STREAMON, &tOut) != 0) {
+        cleanup();
+        return 0;
+    }
+    outStreamOn = true;
+    if (::ioctl(fd, VIDIOC_STREAMON, &tCap) != 0) {
+        cleanup();
+        return 0;
+    }
+    capStreamOn = true;
+
+    pollfd pfd {};
+    pfd.fd = fd;
+    pfd.events = POLLIN;
+    int pr = ::poll(&pfd, 1, 1500);
+    if (pr <= 0 || !(pfd.revents & POLLIN)) {
+        ALOGW("s5p-jpeg HW encode poll timeout/err (%d), falling back to libjpeg", pr);
+        cleanup();
+        return 0;
+    }
+
+    v4l2_buffer dqCap {};
+    dqCap.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+    dqCap.memory = V4L2_MEMORY_MMAP;
+    v4l2_buffer dqOut {};
+    dqOut.type = V4L2_BUF_TYPE_VIDEO_OUTPUT;
+    dqOut.memory = V4L2_MEMORY_MMAP;
+    if (::ioctl(fd, VIDIOC_DQBUF, &dqCap) != 0) {
+        cleanup();
+        return 0;
+    }
+    (void)::ioctl(fd, VIDIOC_DQBUF, &dqOut);
+
+    const auto* hwBytes = static_cast<const uint8_t*>(capMap);
+    size_t hwLen = dqCap.bytesused;
+    // Exynos s5p-jpeg pads bitstream length to 4-byte boundary with trailing 0x00.
+    while (hwLen > 4 && hwBytes[hwLen - 1] == 0x00 &&
+           !(hwBytes[hwLen - 2] == 0xFF && hwBytes[hwLen - 1] == 0xD9)) {
+        --hwLen;
+    }
+    size_t totalOut = 0;
+
+    if (hwLen >= 4 && hwBytes[0] == 0xFF && hwBytes[1] == 0xD8 &&
+        hwBytes[hwLen - 2] == 0xFF && hwBytes[hwLen - 1] == 0xD9) {
+        const bool hasExif = !exif.empty() && exif.size() + 2 <= 65535;
+        const size_t exifBlock = hasExif ? (4 + exif.size()) : 0;
+        if (hwLen + exifBlock <= maxJpegBytes) {
+            dstBuf[0] = 0xFF;
+            dstBuf[1] = 0xD8;
+            size_t pos = 2;
+            if (hasExif) {
+                const uint16_t segLen = static_cast<uint16_t>(exif.size() + 2);
+                dstBuf[pos++] = 0xFF;
+                dstBuf[pos++] = 0xE1;
+                dstBuf[pos++] = static_cast<uint8_t>((segLen >> 8) & 0xFF);
+                dstBuf[pos++] = static_cast<uint8_t>(segLen & 0xFF);
+                std::memcpy(dstBuf + pos, exif.data(), exif.size());
+                pos += exif.size();
+            }
+            std::memcpy(dstBuf + pos, hwBytes + 2, hwLen - 2);
+            totalOut = pos + (hwLen - 2);
+            ALOGI("s5p-jpeg HW encoded %ux%u JPEG (%zu bytes)", dstW, dstH, totalOut);
+        }
+    }
+
+    cleanup();
+    return totalOut;
+}
+
 size_t SoftIsp::renderToJpeg(const RawFrame& frame, BayerOrder order, const IspSettings& settings,
                              uint32_t dstW, uint32_t dstH, uint8_t* dstBuf,
                              size_t maxJpegBytes) const {
@@ -1072,6 +1415,14 @@ size_t SoftIsp::renderToJpeg(const RawFrame& frame, BayerOrder order, const IspS
                 frame, order, cropX, cropY, cropW, cropH, rScale, gScale, bScale, mSrgbLut,
                 static_cast<uint32_t>(settings.exif.thumbW),
                 static_cast<uint32_t>(settings.exif.thumbH), settings.exif.thumbQuality);
+    }
+
+    auto exif = buildExifApp1(settings, dstW, dstH, thumbJpeg);
+    if (size_t hwBytes = tryHwJpegEncode(frame, order, settings, cropX, cropY, cropW, cropH,
+                                         rScale, gScale, bScale, mSrgbLut, exif,
+                                         dstW, dstH, dstBuf, maxJpegBytes);
+        hwBytes > 0) {
+        return hwBytes;
     }
 
     jpeg_compress_struct cinfo {};
@@ -1107,7 +1458,6 @@ size_t SoftIsp::renderToJpeg(const RawFrame& frame, BayerOrder order, const IspS
     jpeg_start_compress(&cinfo, TRUE);
 
     // Emit full EXIF APP1 (Make, Model, DateTime, Exposure, ISO, FNumber, FocalLength, Thumbnail)
-    auto exif = buildExifApp1(settings, dstW, dstH, thumbJpeg);
     jpeg_write_marker(&cinfo, JPEG_APP0 + 1, exif.data(), static_cast<unsigned int>(exif.size()));
 
     const uint32_t maxSx = frame.width - 2;

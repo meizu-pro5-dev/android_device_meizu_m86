@@ -23,7 +23,7 @@ $(call inherit-product, vendor/lineage/config/common_full_phone.mk)
 # Inherit Meizu PRO 5 device configuration
 $(call inherit-product, device/meizu/m86/device.mk)
 
-# Screen & Boot Animation (5.7" 1080x1920 AMOLED, xxhdpi 480 dpi)
+# Screen & Boot Animation (5.7" 1080x1920 AMOLED, 420 dpi)
 TARGET_SCREEN_HEIGHT := 1920
 TARGET_SCREEN_WIDTH := 1080
 TARGET_BOOTANIMATION_HALF_RES := true

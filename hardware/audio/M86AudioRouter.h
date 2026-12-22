@@ -26,6 +26,7 @@ enum class OutputRoute {
     SPEAKER,
     EARPIECE,
     HEADPHONE_WM8998,
+    SPEAKER_AND_HEADPHONE,
     HEADPHONE_HIFI,
     BT_SCO,
 };
@@ -134,6 +135,7 @@ VoiceCallRoute resolveVoiceCallRouteFromKinds(const std::vector<AudioDeviceKind>
 VoiceCallRoute voiceCallRouteFromOutputRoute(OutputRoute outputRoute);
 bool isFixedMaxCpVolumeRoute(VoiceCallRoute route);
 bool isPdmInputRoute(InputRoute route);
+bool isWm8998HeadphoneOutputRoute(OutputRoute route);
 int pcmDeviceForOutputRoute(OutputRoute route);
 
 // Raw WM8998 HPDET impedance includes ~35 ohm series resistance (analog switch + jack).
@@ -205,12 +207,17 @@ class M86AudioRouter {
     static constexpr int kHifiPcmDevice = 1;
     static constexpr int kVoicePcmDevice = 2;
     static constexpr int kBtScoPcmDevice = 3;
+    static constexpr int kVoiceMixPcmDevice = 4;
 
-    // Canonical kernel Part B DAI link parameters (hw:0,2 Voice Call, hw:0,3 WM8998 BT-SCO).
+    // Canonical kernel Part B DAI link parameters (hw:0,2 Voice Call, hw:0,3 WM8998 BT-SCO,
+    // hw:0,4 ES705 Port A in-call AP tone mix).
     static constexpr unsigned int kVoicePcmRateHz = 16000;
     static constexpr unsigned int kVoicePcmChannels = 2;
     static constexpr unsigned int kVoicePcmPeriodSize = 1024;
     static constexpr unsigned int kVoicePcmPeriodCount = 2;
+
+    static constexpr unsigned int kVoiceMixRateHz = 16000;
+    static constexpr unsigned int kVoiceMixPeriodSize = 320;  // 20 ms @ 16 kHz
 
     static constexpr unsigned int kBtScoNbRateHz = 8000;
     static constexpr unsigned int kBtScoWbRateHz = 16000;
@@ -270,20 +277,28 @@ class M86AudioRouter {
     bool enableInputRoute(InputRoute route);
     void disableInputRoute();
 
-    // Persisted Hi-Fi enable state.
+    // Persisted Hi-Fi enable state (raw user preference) and live routing allowance
+    // (disabled temporarily during voice calls, VoIP IN_COMMUNICATION, and RINGTONE).
     bool isHifiEnabled() const { return mHifiEnabled.load(std::memory_order_acquire); }
+    bool isHifiRoutingAllowed() const {
+        return isHifiEnabled() && audioMode() == M86AudioMode::NORMAL;
+    }
     bool setHifiEnabled(bool enabled);
 
     // Requested Hi-Fi gain mode (auto / low / high / lineout).
     HifiGainMode getHifiGainMode() const { return mHifiGainMode.load(std::memory_order_acquire); }
     bool setHifiGainMode(HifiGainMode mode);
 
-    // Effective applied Hi-Fi gain (false = Low Gain, true = High Gain), re-evaluating live
-    // headphone impedance from kernel HPDET when available.
-    bool isHifiEffectiveHighGain();
+    // Effective applied Hi-Fi gain (false = Low Gain, true = High Gain) and effective
+    // headphone impedance in ohms (raw - 35, clamped >= 1; -1 if unplugged/unknown).
+    // Lock-free atomic cache refreshed on boot, jack events, gain changes, and headphone routes.
+    bool isHifiEffectiveHighGain() const {
+        return mCachedEffectiveHighGain.load(std::memory_order_acquire);
+    }
 
-    // Effective headphone impedance in ohms (raw - 35, clamped >= 1), or -1 if unplugged/unknown.
-    int getHeadphoneImpedanceOhms();
+    int getHeadphoneImpedanceOhms() const {
+        return mCachedImpedanceOhms.load(std::memory_order_acquire);
+    }
 
     // Called on wired headphone/headset connect or disconnect.
     // Auto-resets Line Out -> Auto on both disconnect and replug for ear/IEM protection.
@@ -359,6 +374,10 @@ class M86AudioRouter {
     void disableInputRouteLocked() REQUIRES(mLock);
     bool enableSpeakerDspLocked() REQUIRES(mLock);
     void clearSpeakerDspLocked() REQUIRES(mLock);
+    void enableSpeakerPathLocked() REQUIRES(mLock);
+    void disableSpeakerPathLocked() REQUIRES(mLock);
+    void enableWm8998HeadphonePathLocked() REQUIRES(mLock);
+    void disableWm8998HeadphonePathLocked() REQUIRES(mLock);
     void enableBtScoDownlinkMixerLocked() REQUIRES(mLock);
     void clearBtScoDownlinkMixerLocked() REQUIRES(mLock);
     void enableBtScoUplinkMixerLocked() REQUIRES(mLock);
@@ -368,9 +387,10 @@ class M86AudioRouter {
     bool syncBtScoPcmLocked() REQUIRES(mLock);
     void closeBtScoPcmLocked() REQUIRES(mLock);
     bool applyVoiceCallRouteLocked(VoiceCallRoute route) REQUIRES(mLock);
-    void clearVoiceCallRouteLocked() REQUIRES(mLock);
+    void clearVoiceCallMixersLocked() REQUIRES(mLock);
     bool applyVoiceHeadphoneVolumeLocked() REQUIRES(mLock);
     void applyVoiceVolumeToModemLocked() REQUIRES(mVoiceLock);
+    void publishCachedHifiStateLocked() REQUIRES(mLock);
     void refreshHeadphoneImpedanceLocked() REQUIRES(mLock);
     bool applyHifiGainAndVolumeLocked() REQUIRES(mLock);
     bool applyHifiFilterLocked(HifiFilterMode mode) REQUIRES(mLock);
@@ -422,6 +442,8 @@ class M86AudioRouter {
     std::atomic<HifiGainMode> mHifiGainMode{HifiGainMode::AUTO};
     std::atomic<HifiFilterMode> mHifiFilterMode{HifiFilterMode::CUSTOM};
     std::atomic<uint32_t> mHifiActiveMask{0};
+    std::atomic<int> mCachedImpedanceOhms{-1};
+    std::atomic<bool> mCachedEffectiveHighGain{false};
     std::atomic<M86AudioMode> mAudioMode{M86AudioMode::NORMAL};
     std::atomic<bool> mVoiceCallActive{false};
 };

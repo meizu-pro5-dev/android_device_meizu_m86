@@ -34,6 +34,7 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdio>
+#include <deque>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -110,11 +111,15 @@ class RilBridge {
     SitRilRadioState QueryRadioState(int slotId) const;
     void ResetWbAmr();
     void SetWbAmrForSlot(int slotId, bool wideband);
-    void ClearWbAmrForSlot(int slotId);
+    void ClearWbAmrForSlot(int slotId, bool force = false);
+    bool IsWbAmrActiveForSlot(int slotId) const;
     void SetSlotDataRoaming(int slotId, bool roaming);
     bool IsSlotDataRoaming(int slotId) const;
     void SetCachedPlmn(int slotId, const std::string& plmn);
     std::string GetCachedPlmn(int slotId) const;
+    std::string GetSimOperatorNumeric(int slotId) const;
+    void SetCachedSmsc(int slotId, const std::string& smsc);
+    std::string GetCachedSmsc(int slotId) const;
 
     // Shannon 333 4G+2G DSDS main-slot arbitration (matches Flyme 8 SubscriptionController)
     void SetPreferredDataSlot(int slotId);
@@ -129,6 +134,9 @@ class RilBridge {
     bool NeedsAllowDataUpdate(int slotId) const;
     void ClearDsAppliedForSlot(int slotId);
     static int32_t LegacyNetTypeToDsArg(int32_t legacyType);
+    void ApplyPreferredDataModem(int targetSlot, int32_t serial,
+                                 std::function<void(RadioResponseInfo)> onDone = nullptr);
+    void ReconcilePreferredDataModemOnRadioOn(int slotId);
 
     // Indication callback registrations (thread-safe)
     void SetConfigIndication(std::shared_ptr<aidl_config::IRadioConfigIndication> ind);
@@ -216,6 +224,7 @@ class RilBridge {
     std::string cachedAtr_[kNumSlots];
     std::string cachedIccid_[kNumSlots];
     std::string cachedPlmn_[kNumSlots];
+    std::string cachedSmsc_[kNumSlots];
     int wbAmrSlot_ = -1;
     bool slotDataRoaming_[kNumSlots] = {false, false};
     int preferredDataSlot_ = -1;
@@ -223,7 +232,19 @@ class RilBridge {
     int lastDsSlot_ = -1;
     int32_t lastDsArg_ = -1;
     int32_t lastAppliedNetType_[kNumSlots] = {-1, -1};
+    struct PendingDataModemApply {
+        int targetSlot = -1;
+        int32_t serial = 0;
+        std::function<void(RadioResponseInfo)> onDone;
+    };
+
+    void FinishPreferredDataModemApply(std::function<void(RadioResponseInfo)> onDone,
+                                       RadioResponseInfo info);
+
     int lastAllowDataSlot_ = -1;
+    bool applyPreferredDataInFlight_ = false;
+    bool pendingDataModemReconcile_ = false;
+    std::deque<PendingDataModemApply> pendingDataModemApplies_;
 
     std::mutex timerMu_;
     std::condition_variable timerCv_;

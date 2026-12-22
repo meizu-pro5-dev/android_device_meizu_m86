@@ -73,7 +73,7 @@ ndk::ScopedAStatus M86Fingerprint::getSensorProps(std::vector<SensorProps>* out)
     props.sensorType = FingerprintSensorType::HOME_BUTTON;
     props.sensorLocations = {std::move(loc)};
     props.supportsNavigationGestures = false;
-    props.supportsDetectInteraction = false;
+    props.supportsDetectInteraction = true;
     props.halHandlesDisplayTouches = false;
     props.halControlsIllumination = false;
     props.touchDetectionParameters = std::nullopt;

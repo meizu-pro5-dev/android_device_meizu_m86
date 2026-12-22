@@ -866,7 +866,7 @@ static_assert(offsetof(AimsDialVoiceWire, video_rtp_port) == 0x20d,
 
 struct __attribute__((packed)) AimsAnswerWire {
     uint16_t call_type;       // +0x00: LE 0x0105=Voice, 0x0301=Video
-    uint8_t accept_type;      // +0x02: 0=ACCEPT, 1=ACCEPT_VIDEO_AS_VOICE, 0x0d=REJECT
+    uint8_t accept_type;      // +0x02: 0x0d=NORMAL_ACCEPT (SIP 200 OK), 0x00=VIDEO_TO_VOICE_DOWNGRADE
     uint16_t video_rtp_port;  // +0x03: LE 0 for voice
 };
 static_assert(sizeof(AimsAnswerWire) == 5, "AimsAnswerWire must be 5 bytes");
@@ -899,32 +899,34 @@ struct __attribute__((packed)) AimsMediaStateIndWire {
 static_assert(sizeof(AimsMediaStateIndWire) == 2, "AimsMediaStateIndWire must be 2 bytes");
 
 struct __attribute__((packed)) AimsSrvccHoIndWire {
-    uint8_t srvcc_state;  // +0x00: 0=STARTED, 1=COMPLETED, 2=FAILED, 3=CANCELED
-    uint32_t cause;       // +0x01: LE
+    uint8_t hdr;          // +0x00: RIL-CLIENT wire header / reserved byte
+    uint8_t srvcc_state;  // +0x01: 0=STARTED, 1=COMPLETED, 2=FAILED, 3=CANCELED
 };
-static_assert(sizeof(AimsSrvccHoIndWire) == 5, "AimsSrvccHoIndWire must be 5 bytes");
+static_assert(sizeof(AimsSrvccHoIndWire) == 2, "AimsSrvccHoIndWire must be 2 bytes");
 
+// Verified against modem.bin smiProcessAimsSendSms (0x40403ed2):
+// [0]=smsc_bcd_len, [1..12]=smsc_bcd[12], [13]=sms_pdu_len, [14..257]=sms_pdu[244].
 struct __attribute__((packed)) AimsSendSmsWire {
-    uint8_t smsc_bcd_len;   // +0x00: 0..12
-    uint8_t smsc_bcd[12];   // +0x01: zero-padded BCD SMSC
-    uint8_t msg_tpid;       // +0x0d: token & 0xFF
-    uint8_t sms_pdu_len;    // +0x0e: <= 244
-    uint8_t sms_pdu[244];   // +0x0f: zero-padded 3GPP TPDU
+    uint8_t smsc_bcd_len;   // +0x00: 2..12 (modem rejects <= 1 with "SMSC Length is Zero")
+    uint8_t smsc_bcd[12];   // +0x01: zero-padded BCD SMSC (TON/NPI + semi-octets, no length byte)
+    uint8_t sms_pdu_len;    // +0x0d: <= 244
+    uint8_t sms_pdu[244];   // +0x0e: zero-padded 3GPP TPDU
 };
-static_assert(sizeof(AimsSendSmsWire) == 259, "AimsSendSmsWire must be 259 bytes");
+static_assert(sizeof(AimsSendSmsWire) == 258, "AimsSendSmsWire must be 258 bytes");
 
+// Verified against modem.bin smiTxAimsSendSms (0x404040ac) & lib_aims_volte.so decodeData (0x4b9ea):
 struct __attribute__((packed)) AimsSendSmsRspWire {
-    uint8_t result;        // +0x00: 0=OK
-    uint8_t error_class;   // +0x01
-    uint8_t msg_ref;       // +0x02
-    uint32_t error_code;   // +0x03: LE
-    uint32_t sip_error;    // +0x07: LE
-    uint32_t retry_after;  // +0x0b: LE
+    uint32_t msg_ref;       // +0x00: LE TP-MR
+    uint8_t ack_pdu_len;    // +0x04: 0..244
+    uint8_t ack_pdu[244];   // +0x05: optional RP-ACK/RP-ERROR TPDU
+    uint32_t error_code;    // +0xf9: LE 0 or 0xFFFFFFFF = OK, else network/SIP error
 };
-static_assert(sizeof(AimsSendSmsRspWire) == 15, "AimsSendSmsRspWire must be 15 bytes");
+static_assert(sizeof(AimsSendSmsRspWire) == 253, "AimsSendSmsRspWire must be 253 bytes");
 
+// Verified against modem.bin smiRxAimsSendAckIncomingSms (0x40404478) & 0x7b (0x40404318):
+// Result=1 is RP-ACK (SUCCESS); Result=0 is RP-ERROR (FAILURE).
 struct __attribute__((packed)) AimsAckGsmSmsWire {
-    uint32_t result;     // +0x00: LE 0=RP-ACK, non-zero=RP-ERROR
+    uint32_t result;     // +0x00: LE 1=RP-ACK (SUCCESS), 0=RP-ERROR (FAILURE)
     uint8_t msg_tpid;    // +0x04
     uint8_t tpdu_len;    // +0x05: 0 for simple ack
     uint8_t tpdu[244];   // +0x06: zero-padded optional TPDU

@@ -16,9 +16,26 @@
 
 namespace m86::fp {
 
-struct fpc_tee_t;
+struct fpc_tac_t;
+struct fpc_tac_shared_mem_t {
+    void* addr;
+};
+struct fpc_tee_t {
+    fpc_tac_t* tac;
+    fpc_tac_shared_mem_t* shared_buffer;
+};
 struct fpc_tee_sensor_t;
 struct fpc_tee_bio_t;
+
+struct fpc_ta_cmd_header_t {
+    uint32_t target;
+    uint32_t command;
+    int32_t response;
+};
+
+inline constexpr uint32_t kFpcTaSensorTarget = 10;
+inline constexpr uint32_t kFpcTaSensorCheckFingerLostCmd = 0;
+inline constexpr uint32_t kFpcTaSensorWakeupSetupNavCmd = 12;
 
 enum FpcError : int {
     FPC_ERROR_INPUT = 1,
@@ -70,7 +87,10 @@ struct FpcTacApi {
     int (*capture_image)(fpc_tee_sensor_t*, void (*)(int), void (*)(int)) = nullptr;
     int (*wait_finger_down)(fpc_tee_sensor_t*, void (*)(int)) = nullptr;
     int (*wait_finger_lost)(fpc_tee_sensor_t*, void (*)(int)) = nullptr;
+    int (*wait_irq)(fpc_tee_sensor_t*, int) = nullptr;
     int (*deep_sleep)(fpc_tee_sensor_t*) = nullptr;
+    int (*tac_transfer)(fpc_tac_t*, fpc_tac_shared_mem_t*) = nullptr;
+    int (*get_error)(fpc_tee_t*) = nullptr;
 
     fpc_tee_bio_t* (*bio_init)(fpc_tee_t*) = nullptr;
     void (*bio_release)(fpc_tee_bio_t*) = nullptr;
@@ -130,7 +150,10 @@ struct FpcTacApi {
                 LoadSym(handle, "fpc_tee_capture_image", &capture_image) &&
                 LoadSym(handle, "fpc_tee_wait_finger_down", &wait_finger_down) &&
                 LoadSym(handle, "fpc_tee_wait_finger_lost", &wait_finger_lost) &&
+                LoadSym(handle, "fpc_tee_wait_irq", &wait_irq) &&
                 LoadSym(handle, "fpc_tee_deep_sleep", &deep_sleep) &&
+                LoadSym(handle, "fpc_tac_transfer", &tac_transfer) &&
+                LoadSym(handle, "fpc_tee_get_error", &get_error) &&
                 LoadSym(handle, "fpc_tee_bio_init", &bio_init) &&
                 LoadSym(handle, "fpc_tee_bio_release", &bio_release) &&
                 LoadSym(handle, "fpc_tee_set_gid", &set_gid) &&

@@ -94,8 +94,8 @@ static_assert(sizeof(StageFrameHeader) == 12, "StageFrameHeader must be 12 bytes
 
 struct Config {
     std::string modem_bin = "/vendor/firmware/modem.bin";
-    std::string nv_normal = "/efs/nv_data/nv_normal.bin";
-    std::string nv_protected = "/efs/nv_data/nv_protected.bin";
+    std::string nv_normal = "/mnt/vendor/efs/nv_data/nv_normal.bin";
+    std::string nv_protected = "/mnt/vendor/efs/nv_data/nv_protected.bin";
     std::string boot_dev = "/dev/umts_boot0";
     std::string spi_dev = "/dev/spi_boot_link";
     bool oneshot = false;
@@ -179,7 +179,7 @@ bool LoadNvImage(const std::string& path, size_t expected_size, std::vector<uint
         return false;
     }
 
-    // Never modify /efs on disk; pad short images with zeros in RAM only.
+    // Never modify /mnt/vendor/efs on disk; pad short images with zeros in RAM only.
     out->assign(expected_size, 0);
     const size_t to_read = file_size < expected_size ? file_size : expected_size;
     if (file_size != expected_size) {
@@ -597,8 +597,8 @@ void PrintUsage(const char* argv0) {
     std::fprintf(stderr,
                  "Usage: %s [options]\n"
                  "  --bin <path>           Modem firmware image (default: /vendor/firmware/modem.bin)\n"
-                 "  --nv-normal <path>     NV normal file (default: /efs/nv_data/nv_normal.bin)\n"
-                 "  --nv-protected <path>  NV protected file (default: /efs/nv_data/nv_protected.bin)\n"
+                 "  --nv-normal <path>     NV normal file (default: /mnt/vendor/efs/nv_data/nv_normal.bin)\n"
+                 "  --nv-protected <path>  NV protected file (default: /mnt/vendor/efs/nv_data/nv_protected.bin)\n"
                  "  --boot-dev <path>      Boot device (default: /dev/umts_boot0)\n"
                  "  --spi-dev <path>       SPI boot device (default: /dev/spi_boot_link)\n"
                  "  --oneshot              Exit after CP reaches ONLINE instead of monitoring\n",
@@ -650,7 +650,7 @@ int main(int argc, char** argv) {
 
     if (!WaitForPath(cfg.nv_normal, kWaitDeviceTimeoutSec) ||
         !WaitForPath(cfg.nv_protected, kWaitDeviceTimeoutSec)) {
-        ALOGE("Timed out waiting for /efs NV files (%s, %s)",
+        ALOGE("Timed out waiting for /mnt/vendor/efs NV files (%s, %s)",
               cfg.nv_normal.c_str(), cfg.nv_protected.c_str());
         SetModemStateProp("offline");
         return 1;

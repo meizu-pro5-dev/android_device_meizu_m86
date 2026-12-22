@@ -11,7 +11,8 @@ type m86_rfsd_exec, exec_type, vendor_file_type, file_type;
 
 init_daemon_domain(m86_rfsd)
 
-# Read/write runtime NV data under /efs/nv_data/ (nv_protected.bin is kept read-only in code)
+# Read/write runtime NV data under /mnt/vendor/efs/nv_data/ (nv_protected.bin is kept read-only in code)
+allow m86_rfsd mnt_vendor_file:dir search;
 allow m86_rfsd efs_file:dir rw_dir_perms;
 allow m86_rfsd efs_file:file create_file_perms;
 

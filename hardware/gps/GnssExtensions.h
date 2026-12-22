@@ -63,15 +63,17 @@ class GnssPsds : public BnGnssPsds {
     ndk::ScopedAStatus injectPsdsData(PsdsType psdsType,
                                       const std::vector<uint8_t>& psdsData) override;
     ndk::ScopedAStatus setCallback(const std::shared_ptr<IGnssPsdsCallback>& callback) override;
+    void resetInitState();
 
   private:
     static void onLegacyDownloadRequest();
+    void ensureInitializedLocked();
 
     const m86::gps::legacy::LegacyGpsXtraInterface* mLegacyIface;
     m86::gps::legacy::LegacyGpsXtraCallbacks mLegacyCallbacks{};
     mutable std::mutex mHalMutex;
     mutable std::mutex mCallbackMutex;
-    std::once_flag mInitOnce;
+    bool mInitialized = false;
     std::shared_ptr<IGnssPsdsCallback> mCallback;
 
     static std::atomic<GnssPsds*> sInstance;
@@ -89,15 +91,17 @@ class AGnss : public BnAGnss {
                                  int32_t port) override;
     ndk::ScopedAStatus dataConnOpen(int64_t networkHandle, const std::string& apn,
                                     ApnIpType apnIpType) override;
+    void resetInitState();
 
   private:
     static void onLegacyAGpsStatus(m86::gps::legacy::LegacyAGpsStatus* status);
+    void ensureInitializedLocked();
 
     const m86::gps::legacy::LegacyAGpsInterface* mLegacyIface;
     m86::gps::legacy::LegacyAGpsCallbacks mLegacyCallbacks{};
     mutable std::mutex mHalMutex;
     mutable std::mutex mCallbackMutex;
-    std::once_flag mInitOnce;
+    bool mInitialized = false;
     std::shared_ptr<IAGnssCallback> mCallback;
 
     static std::atomic<AGnss*> sInstance;
@@ -114,16 +118,18 @@ class AGnssRil : public BnAGnssRil {
     ndk::ScopedAStatus updateNetworkState(const NetworkAttributes& attributes) override;
     ndk::ScopedAStatus injectNiSuplMessageData(const std::vector<uint8_t>& msgData,
                                                int32_t slotIndex) override;
+    void resetInitState();
 
   private:
     static void onLegacyRequestSetId(uint32_t flags);
     static void onLegacyRequestRefLoc(uint32_t flags);
+    void ensureInitializedLocked();
 
     const m86::gps::legacy::LegacyAGpsRilInterface* mLegacyIface;
     m86::gps::legacy::LegacyAGpsRilCallbacks mLegacyCallbacks{};
     mutable std::mutex mHalMutex;
     mutable std::mutex mCallbackMutex;
-    std::once_flag mInitOnce;
+    bool mInitialized = false;
     std::shared_ptr<IAGnssRilCallback> mCallback;
 
     static std::atomic<AGnssRil*> sInstance;

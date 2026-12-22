@@ -259,12 +259,9 @@ RilClientResponse RilClientSocket::SendRequestSync(uint8_t channel, uint32_t msg
 
 bool RilClientSocket::SendRequestAsync(uint8_t channel, uint32_t msgId, const void* payload,
                                        size_t payloadLen, ResponseCallback cb) {
+    // Contract: if SendRequestAsync returns false, cb is NOT invoked (caller handles sync failure).
+    // If SendRequestAsync returns true, cb is guaranteed to be invoked exactly once asynchronously.
     if (!connected_.load(std::memory_order_acquire)) {
-        if (cb) {
-            RilClientResponse err{};
-            err.result = SIT_RIL_E_RADIO_NOT_AVAILABLE;
-            cb(err);
-        }
         return false;
     }
 
@@ -275,27 +272,20 @@ bool RilClientSocket::SendRequestAsync(uint8_t channel, uint32_t msgId, const vo
         std::lock_guard<std::mutex> lk(pendingMu_);
         token = AllocateTokenLocked();
         if (token == 0) {
-            if (call->asyncCb) {
-                RilClientResponse err{};
-                err.result = SIT_RIL_E_NO_RESOURCES;
-                call->asyncCb(err);
-            }
             return false;
         }
         pending_.emplace(token, call);
     }
 
     if (!SendFrame(channel, token, msgId, payload, payloadLen)) {
+        bool erasedHere = false;
         {
             std::lock_guard<std::mutex> lk(pendingMu_);
-            pending_.erase(token);
+            erasedHere = (pending_.erase(token) > 0);
         }
-        if (call->asyncCb) {
-            RilClientResponse err{};
-            err.result = SIT_RIL_E_RADIO_NOT_AVAILABLE;
-            call->asyncCb(err);
-        }
-        return false;
+        // If erasedHere is false, ReaderLoop/FailAllPending already took ownership and will
+        // invoke call->asyncCb with an error response — return true so caller doesn't double-fail.
+        return !erasedHere;
     }
     return true;
 }

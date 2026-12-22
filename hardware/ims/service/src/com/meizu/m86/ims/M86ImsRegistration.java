@@ -51,8 +51,10 @@ public final class M86ImsRegistration extends ImsRegistrationImplBase {
         }
         final int newState = info.regState;
         final int newTech = mapTech(info.registrationTech);
+        final int prevState;
 
         synchronized (mLock) {
+            prevState = mRegState;
             mRegState = newState;
             mRegTech = (newState == ImsRegistrationInfo.REG_STATE_DEREGISTERED)
                     ? REGISTRATION_TECH_NONE
@@ -60,9 +62,12 @@ public final class M86ImsRegistration extends ImsRegistrationImplBase {
         }
 
         if (newState == ImsRegistrationInfo.REG_STATE_REGISTERED) {
-            ImsRegistrationAttributes attrs = new ImsRegistrationAttributes.Builder(newTech)
+            final int attrTech = (newTech != REGISTRATION_TECH_NONE)
+                    ? newTech
+                    : REGISTRATION_TECH_LTE;
+            ImsRegistrationAttributes attrs = new ImsRegistrationAttributes.Builder(attrTech)
                     .build();
-            Log.i(TAG, "slot" + (mSlotId + 1) + ": IMS REGISTERED (tech=" + newTech
+            Log.i(TAG, "slot" + (mSlotId + 1) + ": IMS REGISTERED (tech=" + attrTech
                     + ", caps=0x" + Integer.toHexString(info.capabilityMask) + ")");
             onRegistered(attrs);
             if (info.associatedUris != null && info.associatedUris.length > 0) {
@@ -77,14 +82,22 @@ public final class M86ImsRegistration extends ImsRegistrationImplBase {
                 }
             }
         } else if (newState == ImsRegistrationInfo.REG_STATE_REGISTERING) {
-            ImsRegistrationAttributes attrs = new ImsRegistrationAttributes.Builder(newTech)
+            final int attrTech = (newTech != REGISTRATION_TECH_NONE)
+                    ? newTech
+                    : REGISTRATION_TECH_LTE;
+            ImsRegistrationAttributes attrs = new ImsRegistrationAttributes.Builder(attrTech)
                     .build();
-            Log.i(TAG, "slot" + (mSlotId + 1) + ": IMS REGISTERING (tech=" + newTech + ")");
+            Log.i(TAG, "slot" + (mSlotId + 1) + ": IMS REGISTERING (tech=" + attrTech + ")");
             onRegistering(attrs);
         } else {
+            if (prevState == ImsRegistrationInfo.REG_STATE_DEREGISTERED && info.sipCode == 0) {
+                return;
+            }
             int code = info.errorCode != 0
                     ? info.errorCode
-                    : ImsReasonInfo.CODE_LOCAL_NETWORK_NO_LTE_COVERAGE;
+                    : (info.sipCode > 0
+                            ? ImsReasonInfo.CODE_UNSPECIFIED
+                            : ImsReasonInfo.CODE_LOCAL_NETWORK_NO_LTE_COVERAGE);
             ImsReasonInfo reason = new ImsReasonInfo(code, info.sipCode,
                     info.errorMessage != null ? info.errorMessage : "");
             Log.i(TAG, "slot" + (mSlotId + 1) + ": IMS DEREGISTERED (code=" + code
@@ -111,6 +124,8 @@ public final class M86ImsRegistration extends ImsRegistrationImplBase {
                 return REGISTRATION_TECH_LTE;
             case ImsRegistrationInfo.REG_TECH_IWLAN:
                 return REGISTRATION_TECH_IWLAN;
+            case ImsRegistrationInfo.REG_TECH_NONE:
+                return REGISTRATION_TECH_NONE;
             default:
                 return REGISTRATION_TECH_LTE;
         }

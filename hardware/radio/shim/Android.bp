@@ -14,6 +14,9 @@ cc_library_shared {
         "-Wextra",
         "-Werror",
     ],
+    header_libs: [
+        "m86_radio_headers",
+    ],
     srcs: [
         "sitril_compat_shim.cpp",
     ],

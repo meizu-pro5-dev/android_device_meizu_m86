@@ -26,7 +26,7 @@ on early-init
     # Exynos 7420 s5p-mfc v9 hardware video codec (/dev/video0 dec, /dev/video1 enc),
     # and FIMC-BNS/MIPI-CSIS camera stack (imx230 MUST precede ov5670 so gpv6-2
     # XBOOTLDO is active before ov5670 probes) before ueventd coldboot.
-    exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules mcDrvModule m86-fp-secbuf s5p-mfc imx-mipi-csis fimc-bns imx230 ov5670
+    exec u:r:vendor_modprobe:s0 -- /vendor/bin/modprobe -a -d /vendor/lib/modules mcDrvModule m86-fp-secbuf s5p-mfc s5p-jpeg imx-mipi-csis fimc-bns imx230 ov5670
 
     # ZRAM VM tuning
     write /proc/sys/vm/page-cluster 0
@@ -48,6 +48,10 @@ on init
     symlink /sdcard /storage/sdcard0
 
 on fs
+    # Create vendor-owned mountpoints under /mnt/vendor (always present on GSI
+    # and full AOSP rootfs) before mount_all mounts sda22 (efs) and sda30 (mnv).
+    mkdir /mnt/vendor/efs 0771 radio system
+    mkdir /mnt/vendor/mnv 0755 root root
     wait /dev/block/platform/soc@0/15570000.ufs/by-name/userdata 5
     mount_all /vendor/etc/fstab.m86 --early
 
@@ -153,6 +157,20 @@ on boot
     chmod 0664 /sys/class/typec/port0/data_role
     chown system system /sys/class/typec/port0/port_type
     chmod 0664 /sys/class/typec/port0/port_type
+
+    # Network stack Tier-1 throughput tuning: 4 MiB UDP/QUIC socket ceilings
+    # (8 MiB kernel-doubled, safe on 3 GB RAM while exceeding LTE Cat.6 BDP),
+    # deeper softnet backlog, RFS global flow table, TCP BBR (default_qdisc=fq
+    # and default_tcp_cong=bbr are compiled into the kernel; default_qdisc
+    # sysctl requires CAP_NET_ADMIN which vendor_init lacks), no cwnd reset
+    # after short idle, and PMTUD blackhole probing.
+    write /proc/sys/net/core/rmem_max 4194304
+    write /proc/sys/net/core/wmem_max 4194304
+    write /proc/sys/net/core/netdev_max_backlog 4096
+    write /proc/sys/net/core/rps_sock_flow_entries 32768
+    write /proc/sys/net/ipv4/tcp_congestion_control bbr
+    write /proc/sys/net/ipv4/tcp_slow_start_after_idle 0
+    write /proc/sys/net/ipv4/tcp_mtu_probing 1
 
 # ZRAM swap setup & periodic LZ4->ZSTD recompression are owned by Android 17
 # mmd_setup / mmd (/system/etc/init/mmd.rc, configured via mmd.zram.* in

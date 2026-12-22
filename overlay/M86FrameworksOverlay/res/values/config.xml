@@ -134,27 +134,21 @@
     <integer name="config_multiuserMaximumUsers">4</integer>
     <bool name="config_enableMultiUserUI">true</bool>
 
-    <!-- Telephony (Shannon 333 dual-SIM GSM/WCDMA/LTE; VoLTE/IMS deferred to M3) -->
+    <!-- Telephony (Shannon 333 dual-SIM GSM/WCDMA/LTE; VoLTE/IMS flags owned by M86ImsOverlay) -->
     <bool name="config_voice_capable">true</bool>
     <bool name="config_sms_capable">true</bool>
     <bool name="config_hotswapCapable">true</bool>
     <bool name="config_use_sim_language_file">true</bool>
     <bool name="config_switch_phone_on_voice_reg_state_change">false</bool>
-    <bool name="config_device_volte_available">false</bool>
-    <bool name="config_carrier_volte_available">false</bool>
-    <bool name="config_device_vt_available">false</bool>
-    <bool name="config_device_wfc_ims_available">false</bool>
 
-    <!-- GNSS PSDS (Broadcom v5 multi-constellation LTO: GPS+GLONASS+BeiDou+Galileo+QZSS)
-         and SUPL baseline for BCM47531. Android 17 GnssConfiguration.loadPropertiesFromResource()
-         reads config_gnssParameters (not /vendor/etc/gps.conf). -->
+    <!-- GNSS PSDS (Broadcom v5 multi-constellation LTO over HTTPS: GPS+GLONASS+BeiDou+Galileo+QZSS)
+         baseline for BCM47531. Android 17 GnssConfiguration.loadPropertiesFromResource()
+         reads config_gnssParameters (not /vendor/etc/gps.conf). China MCC 460 SUPL overrides
+         live in M86CarrierConfigOverlay vendor.xml so non-China SIMs keep AOSP/Google TLS SUPL. -->
     <string-array name="config_gnssParameters" translatable="false">
         <item>LONGTERM_PSDS_SERVER_1=https://glltos1.glpals.com/7day/v5/latest/lto2.dat</item>
         <item>LONGTERM_PSDS_SERVER_2=https://glltos2.glpals.com/7day/v5/latest/lto2.dat</item>
-        <item>LONGTERM_PSDS_SERVER_3=http://gllto1.glpals.com/7day/v5/latest/lto2.dat</item>
         <item>ENABLE_PSDS_PERIODIC_DOWNLOAD=true</item>
-        <item>SUPL_HOST=supl.qxwz.com</item>
-        <item>SUPL_PORT=7276</item>
         <item>SUPL_VER=0x10000</item>
         <item>SUPL_MODE=1</item>
     </string-array>

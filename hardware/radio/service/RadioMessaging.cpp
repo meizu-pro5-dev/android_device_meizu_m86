@@ -92,39 +92,14 @@ ScopedAStatus RadioMessaging::sendSmsExpectMore(int32_t serial,
 
 ScopedAStatus RadioMessaging::sendImsSms(int32_t serial,
                                          const aidl_messaging::ImsSmsMessage& message) {
+    (void)message;
+    // libsitril.so does not implement SIT_REQ_IMS_SEND_SMS (113); SMS-over-IMS is handled
+    // via IM86Ims::sendSms (0x79 AIMS_SEND_SMS). Return REQUEST_NOT_SUPPORTED cleanly.
     auto r = GetResponse();
-    if (message.tech != RadioTechnologyFamily::THREE_GPP || message.gsmMessage.empty()) {
-        if (r) {
-            aidl_messaging::SendSmsResult empty{};
-            r->sendImsSmsResponse(MakeResponseInfo(serial, RadioError::REQUEST_NOT_SUPPORTED),
-                                  empty);
-        }
-        return ScopedAStatus::ok();
+    if (r) {
+        aidl_messaging::SendSmsResult empty{};
+        r->sendImsSmsResponse(MakeResponseInfo(serial, RadioError::REQUEST_NOT_SUPPORTED), empty);
     }
-
-    struct SitImsSmsMessage {
-        int32_t tech;        // 1 = RADIO_TECH_3GPP
-        uint8_t retry;
-        int32_t messageRef;
-        char** gsmMessage;
-    };
-
-    std::string smsc = message.gsmMessage[0].smscPdu;
-    std::string pdu = message.gsmMessage[0].pdu;
-    char* gsmArgs[2] = {smsc.empty() ? nullptr : smsc.data(), pdu.data()};
-    SitImsSmsMessage raw{
-        .tech = 1,
-        .retry = static_cast<uint8_t>(message.retry ? 1 : 0),
-        .messageRef = message.messageRef,
-        .gsmMessage = gsmArgs,
-    };
-
-    RilBridge::Instance().SendRequest(
-            slotId_, SIT_REQ_IMS_SEND_SMS, &raw, sizeof(raw), serial,
-            [r](RadioResponseInfo info, void* resp, size_t len) {
-                if (r) r->sendImsSmsResponse(info, ParseSendSmsResult(resp, len));
-            },
-            MakeAck());
     return ScopedAStatus::ok();
 }
 
@@ -143,9 +118,11 @@ ScopedAStatus RadioMessaging::acknowledgeLastIncomingGsmSms(
 
 ScopedAStatus RadioMessaging::acknowledgeIncomingGsmSmsWithPdu(int32_t serial, bool success,
                                                                const std::string& ackPdu) {
-    std::string okStr = success ? "1" : "0";
+    // Verified in libsitril.so SmsAcknowledgePdu::encode (0xa909c): reads raw byte [0] via ldrb
+    // (0=RP-ERROR, non-zero=RP-ACK), NOT ASCII "0"/"1" ('0'=0x30 would always evaluate non-zero!).
+    char okBuf[2] = {static_cast<char>(success ? 1 : 0), '\0'};
     std::string pdu = ackPdu;
-    char* args[2] = {okStr.data(), pdu.data()};
+    char* args[2] = {okBuf, pdu.data()};
     auto r = GetResponse();
     RilBridge::Instance().SendRequest(
             slotId_, SIT_REQ_ACKNOWLEDGE_INCOMING_GSM_SMS_WITH_PDU, args, sizeof(args), serial,
@@ -158,10 +135,14 @@ ScopedAStatus RadioMessaging::acknowledgeIncomingGsmSmsWithPdu(int32_t serial, b
 
 ScopedAStatus RadioMessaging::getSmscAddress(int32_t serial) {
     auto r = GetResponse();
+    const int slot = slotId_;
     RilBridge::Instance().SendRequest(
             slotId_, SIT_REQ_GET_SMSC_ADDRESS, nullptr, 0, serial,
-            [r](RadioResponseInfo info, void* resp, size_t len) {
+            [r, slot](RadioResponseInfo info, void* resp, size_t len) {
                 std::string smsc = (resp && len > 0) ? SafeStr(static_cast<const char*>(resp)) : "";
+                if (info.error == RadioError::NONE && !smsc.empty()) {
+                    RilBridge::Instance().SetCachedSmsc(slot, smsc);
+                }
                 if (r) r->getSmscAddressResponse(info, smsc);
             },
             MakeAck());
@@ -170,10 +151,14 @@ ScopedAStatus RadioMessaging::getSmscAddress(int32_t serial) {
 
 ScopedAStatus RadioMessaging::setSmscAddress(int32_t serial, const std::string& smsc) {
     std::string s = smsc;
+    const int slot = slotId_;
     auto r = GetResponse();
     RilBridge::Instance().SendRequest(
             slotId_, SIT_REQ_SET_SMSC_ADDRESS, s.data(), s.size() + 1, serial,
-            [r](RadioResponseInfo info, void*, size_t) {
+            [r, slot, s](RadioResponseInfo info, void*, size_t) {
+                if (info.error == RadioError::NONE && !s.empty()) {
+                    RilBridge::Instance().SetCachedSmsc(slot, s);
+                }
                 if (r) r->setSmscAddressResponse(info);
             },
             MakeAck());

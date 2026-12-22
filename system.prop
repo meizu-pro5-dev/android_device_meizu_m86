@@ -9,42 +9,11 @@
 ro.arch=exynos7420
 ro.boot.bootdevice=soc@0/15570000.ufs
 
-# Display density (5.7" 1080x1920 AMOLED, xxhdpi)
-ro.sf.lcd_density=480
-
 # Dalvik / ART
 dalvik.vm.dex2oat64.enabled=true
 
-# SurfaceFlinger / RenderEngine / HWUI (Mali-T760 Midgard Panfrost GLES 3.1)
-ro.surface_flinger.max_frame_buffer_acquired_buffers=3
-ro.sf.blurs_are_expensive=1
-ro.zygote.disable_gl_preload=1
-debug.renderengine.backend=skiaglthreaded
-debug.sf.predict_hwc_composition_strategy=0
-# ADPF CPU hints for SurfaceFlinger & HWUI (uclamp.min 600 holds SF on A57
-# cpu4-7 above A53 capacity 419 until the first ADPF session is established).
-debug.sf.enable_adpf_cpu_hint=true
-ro.surface_flinger.uclamp.min=600
-debug.hwui.use_hint_manager=true
-# SurfaceFlinger phase-offset durations calibrated for PRO 5 1080x1920 @ 60.00 Hz
-# (exact panel mode period 16,666,729 ns): wakes app 1 vsync ahead instead of 2
-# (16.67 + 10.50 = 27.17 ms) while leaving 15.67 ms for early/GL composition.
-debug.sf.use_phase_offsets_as_durations=1
-debug.sf.late.app.duration=16666729
-debug.sf.early.app.duration=16666729
-debug.sf.earlyGl.app.duration=16666729
-debug.sf.late.sf.duration=10500000
-debug.sf.early.sf.duration=15666729
-debug.sf.earlyGl.sf.duration=15666729
-
-# Media: no IOmx service declared in pure-AIDL Phase 1
-debug.stagefright.c2inputsurface=-1
-
 # LMKD
 ro.lmk.log_stats=true
-
-# Preserve TWRP on sda27 recovery partition
-persist.vendor.recovery_update=false
 
 # Phase 1 bring-up: bring up ADB automatically on boot
 persist.sys.usb.config=adb

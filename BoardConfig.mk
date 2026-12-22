@@ -68,7 +68,9 @@ BOARD_VENDOR_KERNEL_MODULES_LOAD := \
     v4l2-cci.ko \
     v4l2-fwnode.ko \
     v4l2-dv-timings.ko \
+    v4l2-mem2mem.ko \
     s5p-mfc.ko \
+    s5p-jpeg.ko \
     imx-mipi-csis.ko \
     fimc-bns.ko \
     imx230.ko \
@@ -161,22 +163,23 @@ TARGET_USERIMAGES_USE_EXT4 := true
 TARGET_USERIMAGES_USE_F2FS := true
 BOARD_HAS_LARGE_FILESYSTEM := true
 
-# Mountpoints created in read-only EROFS rootfs (/) for Shannon 333 NV partitions
-#   sda22 efs -> /efs (rw, NV runtime data)
-#   sda30 mnv -> /mnv (ro,noload, factory NV backup)
-BOARD_ROOT_EXTRA_FOLDERS += efs mnv
+# Shannon 333 NV partitions (sda22 efs -> /mnt/vendor/efs, sda30 mnv -> /mnt/vendor/mnv)
+# use vendor-owned mountpoints created in init.m86.rc on fs so any GSI system.img mounts cleanly
+# without requiring custom rootfs directories.
 
 # Recovery (separate physical sda27 partition)
 TARGET_RECOVERY_FSTAB := $(DEVICE_PATH)/configs/fstab.m86
 TARGET_RECOVERY_PIXEL_FORMAT := RGBX_8888
 TARGET_OTA_ASSERT_DEVICE := m86
 
-# Display (5.7" 1080x1920 AMOLED, xxhdpi 480 dpi)
-TARGET_SCREEN_DENSITY := 480
+# Display (5.7" 1080x1920 AMOLED, 420 dpi)
+TARGET_SCREEN_DENSITY := 420
 HWUI_COMPILE_FOR_PERF := true
 
-# Graphics: DECON7 exynos-drm + minigbm + drm_hwcomposer + Mesa Panfrost (Mali-T760)
+# Graphics: DECON7 exynos-drm + minigbm + drm_hwcomposer + Mesa Panfrost GLES 3.1 / panvk-v5 Vulkan 1.3
+M86_USE_VULKAN_RENDERER ?= true
 TARGET_USES_HWC2 := true
+TARGET_USES_VULKAN := $(M86_USE_VULKAN_RENDERER)
 NUM_FRAMEBUFFER_SURFACE_BUFFERS := 3
 
 # Wi-Fi (BCM43455 PCIe via mainline brcmfmac over standard nl80211; uses stock

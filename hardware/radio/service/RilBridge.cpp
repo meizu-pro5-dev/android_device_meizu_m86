@@ -7,6 +7,7 @@
 
 #include "RilBridge.h"
 #include "M86ImsHal.h"
+#include "sitril_compat_shim.h"
 
 #include <aidl/android/hardware/radio/RadioConst.h>
 #include <aidl/android/hardware/radio/RadioTechnology.h>
@@ -515,8 +516,12 @@ void RilBridge::SetWbAmrForSlot(int slotId, bool wideband) {
     }
 }
 
-void RilBridge::ClearWbAmrForSlot(int slotId) {
+void RilBridge::ClearWbAmrForSlot(int slotId, bool force) {
     if (slotId < 0 || slotId >= kNumSlots) return;
+    if (!force && M86ImsHal::Instance()->HasActiveCalls(slotId)) {
+        // Active VoLTE calls are invisible to CS GET_CURRENT_CALLS; keep WB-AMR intact.
+        return;
+    }
     bool shouldClear = false;
     {
         std::lock_guard<std::mutex> lk(cacheMu_);
@@ -528,6 +533,12 @@ void RilBridge::ClearWbAmrForSlot(int slotId) {
     if (shouldClear) {
         android::base::SetProperty("vendor.audio.voice_call_wb", "0");
     }
+}
+
+bool RilBridge::IsWbAmrActiveForSlot(int slotId) const {
+    if (slotId < 0 || slotId >= kNumSlots) return false;
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    return wbAmrSlot_ == slotId;
 }
 
 void RilBridge::SetSlotDataRoaming(int slotId, bool roaming) {
@@ -552,6 +563,51 @@ std::string RilBridge::GetCachedPlmn(int slotId) const {
     if (slotId < 0 || slotId >= kNumSlots) return {};
     std::lock_guard<std::mutex> lk(cacheMu_);
     return cachedPlmn_[slotId];
+}
+
+std::string RilBridge::GetSimOperatorNumeric(int slotId) const {
+    if (slotId < 0 || slotId >= kNumSlots) return {};
+
+    auto isValidNumeric = [](const std::string& s) {
+        if (s.size() < 5 || s.size() > 6) return false;
+        for (unsigned char c : s) {
+            if (!std::isdigit(c)) return false;
+        }
+        return true;
+    };
+
+    const std::string csv = android::base::GetProperty("gsm.sim.operator.numeric", "");
+    size_t start = 0;
+    int idx = 0;
+    while (start <= csv.size()) {
+        size_t comma = csv.find(',', start);
+        if (comma == std::string::npos) comma = csv.size();
+        if (idx == slotId) {
+            std::string tok = csv.substr(start, comma - start);
+            if (isValidNumeric(tok)) {
+                return tok;
+            }
+            break;
+        }
+        if (comma == csv.size()) break;
+        start = comma + 1;
+        ++idx;
+    }
+
+    std::string fallback = GetCachedPlmn(slotId);
+    return isValidNumeric(fallback) ? fallback : std::string();
+}
+
+void RilBridge::SetCachedSmsc(int slotId, const std::string& smsc) {
+    if (slotId < 0 || slotId >= kNumSlots) return;
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    cachedSmsc_[slotId] = smsc;
+}
+
+std::string RilBridge::GetCachedSmsc(int slotId) const {
+    if (slotId < 0 || slotId >= kNumSlots) return {};
+    std::lock_guard<std::mutex> lk(cacheMu_);
+    return cachedSmsc_[slotId];
 }
 
 void RilBridge::SetPreferredDataSlot(int slotId) {
@@ -753,6 +809,7 @@ void IccidRefreshTimerCb(void* param) {
 void RilBridge::UpdateCachedCardState(int slotId, int32_t cardState) {
     if (slotId < 0 || slotId >= kNumSlots) return;
     bool changed = false;
+    bool simNotPresent = false;
     {
         std::lock_guard<std::mutex> lk(cacheMu_);
         if (cachedCardState_[slotId] != cardState) {
@@ -768,12 +825,18 @@ void RilBridge::UpdateCachedCardState(int slotId, int32_t cardState) {
                 }
             }
         } else {
+            simNotPresent = true;
             if (!cachedIccid_[slotId].empty() || !cachedAtr_[slotId].empty()) {
                 cachedIccid_[slotId].clear();
                 cachedAtr_[slotId].clear();
                 changed = true;
             }
+            cachedPlmn_[slotId].clear();
+            cachedSmsc_[slotId].clear();
         }
+    }
+    if (simNotPresent) {
+        sitril_shim_clear_initial_attach_apn(slotId);
     }
     if (changed) {
         NotifySimSlotsStatusChanged();
@@ -813,15 +876,24 @@ void RilBridge::UpdateCachedSlotIccid(int slotId, const std::string& iccid) {
     if (norm.empty()) return;
 
     bool changed = false;
+    bool simSwapped = false;
     {
         std::lock_guard<std::mutex> lk(cacheMu_);
         if (cachedCardState_[slotId] != aidl_sim::CardStatus::STATE_PRESENT) {
             return;
         }
         if (cachedIccid_[slotId] != norm) {
+            if (!cachedIccid_[slotId].empty()) {
+                cachedPlmn_[slotId].clear();
+                cachedSmsc_[slotId].clear();
+                simSwapped = true;
+            }
             cachedIccid_[slotId] = norm;
             changed = true;
         }
+    }
+    if (simSwapped) {
+        sitril_shim_clear_initial_attach_apn(slotId);
     }
     if (changed) {
         ALOGI("slot%d ICCID populated (len=%zu); notifying slot & SIM status change", slotId + 1,
@@ -1021,13 +1093,16 @@ void RilBridge::HandleUnsolicited(int unsolResponse, const void* data, size_t da
         case SIT_UNSOL_RESPONSE_RADIO_STATE_CHANGED: {
             const SitRilRadioState st = QueryRadioState(slotId);
             if (st != SIT_RADIO_STATE_ON) {
-                ClearWbAmrForSlot(slotId);
+                ClearWbAmrForSlot(slotId, /*force=*/true);
                 SetSlotDataRoaming(slotId, false);
                 ClearDsAppliedForSlot(slotId);
             }
             M86ImsHal::Instance()->OnRadioStateChanged(slotId, st);
             if (modemInd) {
                 modemInd->radioStateChanged(kUnsol, static_cast<aidl_modem::RadioState>(st));
+            }
+            if (st == SIT_RADIO_STATE_ON) {
+                ReconcilePreferredDataModemOnRadioOn(slotId);
             }
             break;
         }
@@ -1204,7 +1279,9 @@ void RilBridge::HandleUnsolicited(int unsolResponse, const void* data, size_t da
             if (data && datalen >= sizeof(int32_t)) {
                 int32_t st = 0;
                 std::memcpy(&st, data, sizeof(st));
-                M86ImsHal::Instance()->OnSrvccStateChanged(slotId, st);
+                // Do NOT forward 1039 to M86ImsHal: libsitril.so ImsService::OnImsSetSrvccInfo
+                // already delivers RILC_UNSOL_IMS_SRVCC_HO (3003) with full state fidelity
+                // (preserving CANCELED=3, whereas 1039 collapses 3 -> 2).
                 if (voiceInd) {
                     voiceInd->srvccStateNotify(kUnsol, static_cast<aidl_voice::SrvccState>(st));
                 }
@@ -1234,6 +1311,167 @@ void RilBridge::HandleUnsolicited(int unsolResponse, const void* data, size_t da
                   datalen);
             break;
     }
+}
+
+void RilBridge::FinishPreferredDataModemApply(std::function<void(RadioResponseInfo)> onDone,
+                                              RadioResponseInfo info) {
+    if (onDone) {
+        onDone(info);
+    }
+
+    PendingDataModemApply next{};
+    bool hasNext = false;
+    bool doReconcile = false;
+    {
+        std::lock_guard<std::mutex> lk(cacheMu_);
+        applyPreferredDataInFlight_ = false;
+        if (!pendingDataModemApplies_.empty()) {
+            next = std::move(pendingDataModemApplies_.front());
+            pendingDataModemApplies_.pop_front();
+            hasNext = true;
+        } else if (pendingDataModemReconcile_) {
+            pendingDataModemReconcile_ = false;
+            doReconcile = true;
+        }
+    }
+
+    if (hasNext) {
+        ApplyPreferredDataModem(next.targetSlot, next.serial, std::move(next.onDone));
+    } else if (doReconcile) {
+        ReconcilePreferredDataModemOnRadioOn(-1);
+    }
+}
+
+void RilBridge::ApplyPreferredDataModem(int targetSlot, int32_t serial,
+                                        std::function<void(RadioResponseInfo)> onDone) {
+    if (targetSlot < 0 || targetSlot >= kNumSlots) {
+        if (onDone) {
+            onDone(MakeResponseInfo(serial, RadioError::INVALID_ARGUMENTS));
+        }
+        return;
+    }
+
+    {
+        std::lock_guard<std::mutex> lk(cacheMu_);
+        if (applyPreferredDataInFlight_) {
+            if (onDone) {
+                pendingDataModemApplies_.push_back(
+                        PendingDataModemApply{targetSlot, serial, std::move(onDone)});
+                ALOGI("ApplyPreferredDataModem: queueing slot%d (serial=%d) behind in-flight switch",
+                      targetSlot + 1, serial);
+            } else {
+                pendingDataModemReconcile_ = true;
+                ALOGI("ApplyPreferredDataModem: coalescing slot%d reconcile behind in-flight switch",
+                      targetSlot + 1);
+            }
+            return;
+        }
+        applyPreferredDataInFlight_ = true;
+    }
+
+    const int otherSlot = (targetSlot == 0) ? 1 : 0;
+    const int32_t mainNetType = GetRequestedNetType(targetSlot);
+    const int32_t dsArg = LegacyNetTypeToDsArg(mainNetType);
+    const bool otherIsOn = (QueryRadioState(otherSlot) == SIT_RADIO_STATE_ON);
+    const bool needDemote = otherIsOn && NeedsPrefNetTypeUpdate(otherSlot, 1 /* GSM_ONLY */);
+    const bool needDs = NeedsDsUpdate(targetSlot, dsArg);
+    const bool needMainPref = needDs || NeedsPrefNetTypeUpdate(targetSlot, mainNetType);
+    const bool needAllowData = needDs || NeedsAllowDataUpdate(targetSlot);
+
+    if (!needDemote && !needDs && !needMainPref && !needAllowData) {
+        ALOGI("ApplyPreferredDataModem: slot%d already active (dsArg=%d, mainNetType=%d); no-op",
+              targetSlot + 1, dsArg, mainNetType);
+        FinishPreferredDataModemApply(std::move(onDone), MakeResponseInfo(serial, RadioError::NONE));
+        return;
+    }
+
+    ALOGI("ApplyPreferredDataModem: switching Shannon 333 4G main stack to slot%d "
+          "(demote=%d, ds=%d, pref=%d, allow=%d, dsArg=%d, mainNetType=%d)",
+          targetSlot + 1, needDemote ? 1 : 0, needDs ? 1 : 0, needMainPref ? 1 : 0,
+          needAllowData ? 1 : 0, dsArg, mainNetType);
+
+    auto runStep4 = [targetSlot, otherSlot, needAllowData, serial, onDone]() {
+        if (!needAllowData) {
+            RilBridge::Instance().FinishPreferredDataModemApply(
+                    onDone, MakeResponseInfo(serial, RadioError::NONE));
+            return;
+        }
+        RilBridge::Instance().SendSimpleIntRequest(
+                otherSlot, SIT_REQ_ALLOW_DATA, 0, serial,
+                [targetSlot, serial, onDone](RadioResponseInfo /*ignored*/, void*, size_t) {
+                    RilBridge::Instance().SendSimpleIntRequest(
+                            targetSlot, SIT_REQ_ALLOW_DATA, 1, serial,
+                            [targetSlot, onDone](RadioResponseInfo info, void*, size_t) {
+                                ALOGI("slot%d SIT_REQ_ALLOW_DATA(1) -> err=%d", targetSlot + 1,
+                                      static_cast<int>(info.error));
+                                if (info.error == RadioError::NONE) {
+                                    RilBridge::Instance().NoteAllowDataApplied(targetSlot);
+                                }
+                                RilBridge::Instance().FinishPreferredDataModemApply(onDone, info);
+                            });
+                });
+    };
+
+    auto runStep3 = [targetSlot, mainNetType, needMainPref, serial, runStep4]() {
+        if (!needMainPref) {
+            runStep4();
+            return;
+        }
+        RilBridge::Instance().SendSimpleIntRequest(
+                targetSlot, SIT_REQ_SET_PREFERRED_NETWORK_TYPE, mainNetType, serial,
+                [targetSlot, mainNetType, runStep4](RadioResponseInfo prefInfo, void*, size_t) {
+                    ALOGI("slot%d SIT_REQ_SET_PREFERRED_NETWORK_TYPE(%d) -> err=%d",
+                          targetSlot + 1, mainNetType, static_cast<int>(prefInfo.error));
+                    if (prefInfo.error == RadioError::NONE) {
+                        RilBridge::Instance().NotePrefNetTypeApplied(targetSlot, mainNetType);
+                    }
+                    runStep4();
+                });
+    };
+
+    auto runStep2 = [targetSlot, dsArg, needDs, serial, runStep3]() {
+        if (!needDs) {
+            runStep3();
+            return;
+        }
+        RilBridge::Instance().SendSimpleIntRequest(
+                targetSlot, SIT_REQ_SET_DS_NETWORK_TYPE, dsArg, serial,
+                [targetSlot, dsArg, runStep3](RadioResponseInfo dsInfo, void*, size_t) {
+                    ALOGI("slot%d SIT_REQ_SET_DS_NETWORK_TYPE(%d) -> err=%d", targetSlot + 1,
+                          dsArg, static_cast<int>(dsInfo.error));
+                    if (dsInfo.error == RadioError::NONE) {
+                        RilBridge::Instance().NoteDsApplied(targetSlot, dsArg);
+                    }
+                    runStep3();
+                });
+    };
+
+    if (needDemote) {
+        SendSimpleIntRequest(
+                otherSlot, SIT_REQ_SET_PREFERRED_NETWORK_TYPE, 1 /* GSM_ONLY */, serial,
+                [otherSlot, runStep2](RadioResponseInfo otherInfo, void*, size_t) {
+                    ALOGI("slot%d demote SIT_REQ_SET_PREFERRED_NETWORK_TYPE(1/GSM_ONLY) -> err=%d",
+                          otherSlot + 1, static_cast<int>(otherInfo.error));
+                    if (otherInfo.error == RadioError::NONE) {
+                        RilBridge::Instance().NotePrefNetTypeApplied(otherSlot, 1 /* GSM_ONLY */);
+                    }
+                    runStep2();
+                });
+    } else {
+        runStep2();
+    }
+}
+
+void RilBridge::ReconcilePreferredDataModemOnRadioOn(int slotId) {
+    (void)slotId;
+    const int targetSlot = GetPreferredDataSlot();
+    if (targetSlot < 0 || targetSlot >= kNumSlots) {
+        return;
+    }
+    if (QueryRadioState(targetSlot) != SIT_RADIO_STATE_ON) {
+        return;
+    }
+    ApplyPreferredDataModem(targetSlot, 0 /* serial */);
 }
 
 }  // namespace m86::radio

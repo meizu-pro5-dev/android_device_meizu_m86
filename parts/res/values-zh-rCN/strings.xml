@@ -8,12 +8,14 @@
     <string name="hifi_enable_summary_off">已关闭（默认 WM8998 耳机通路）</string>
     <string name="hifi_enable_summary_standby">已开启（插入 3.5mm 耳机播放时自动激活）</string>
     <string name="hifi_enable_summary_active">已激活（ES9018K2M + OPA1612）</string>
+    <string name="hifi_enable_summary_bypassed">已开启（通话/响铃期间暂停，暂由 WM8998 输出）</string>
 
     <string name="hifi_status_title">硬件状态</string>
     <string name="hifi_status_summary_format">通路状态：%1$s\n耳机阻抗：%2$s\n实际增益：%3$s</string>
     <string name="hifi_status_state_off">已关闭（WM8998）</string>
     <string name="hifi_status_state_standby">待机</string>
     <string name="hifi_status_state_active">已激活（ES9018K2M）</string>
+    <string name="hifi_status_state_bypassed">已暂停（通话/响铃中 · WM8998）</string>
     <string name="hifi_status_impedance_ohms">%1$d Ω</string>
     <string name="hifi_status_impedance_unplugged">未插入耳机</string>
     <string name="hifi_status_impedance_unknown">未知</string>
@@ -46,6 +48,7 @@
 
     <string name="hifi_tile_label">Hi-Fi 音频</string>
     <string name="hifi_tile_subtitle_off">已关闭</string>
+    <string name="hifi_tile_subtitle_bypassed">已暂停 · 通话/响铃</string>
     <string name="hifi_tile_subtitle_standby_auto">待机 · 自动</string>
     <string name="hifi_tile_subtitle_standby_low">待机 · 低增益</string>
     <string name="hifi_tile_subtitle_standby_high">待机 · 高增益</string>

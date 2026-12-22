@@ -8,12 +8,14 @@
     <string name="hifi_enable_summary_off">Off (using WM8998 headphone path)</string>
     <string name="hifi_enable_summary_standby">Enabled (activates automatically with 3.5mm playback)</string>
     <string name="hifi_enable_summary_active">Active (ES9018K2M + OPA1612)</string>
+    <string name="hifi_enable_summary_bypassed">Enabled (paused during call/ringtone — using WM8998)</string>
 
     <string name="hifi_status_title">Hardware status</string>
     <string name="hifi_status_summary_format">State: %1$s\nImpedance: %2$s\nApplied gain: %3$s</string>
     <string name="hifi_status_state_off">Off (WM8998)</string>
     <string name="hifi_status_state_standby">Standby</string>
     <string name="hifi_status_state_active">Active (ES9018K2M)</string>
+    <string name="hifi_status_state_bypassed">Paused for call/ringtone (WM8998)</string>
     <string name="hifi_status_impedance_ohms">%1$d Ω</string>
     <string name="hifi_status_impedance_unplugged">Unplugged</string>
     <string name="hifi_status_impedance_unknown">Unknown</string>
@@ -46,6 +48,7 @@
 
     <string name="hifi_tile_label">Hi-Fi Audio</string>
     <string name="hifi_tile_subtitle_off">Off</string>
+    <string name="hifi_tile_subtitle_bypassed">Paused · Call/Ringtone</string>
     <string name="hifi_tile_subtitle_standby_auto">Standby · Auto</string>
     <string name="hifi_tile_subtitle_standby_low">Standby · Low</string>
     <string name="hifi_tile_subtitle_standby_high">Standby · High</string>

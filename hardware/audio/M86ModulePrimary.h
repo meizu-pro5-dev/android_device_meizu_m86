@@ -64,7 +64,10 @@ class M86ModulePrimary final : public Module {
             const ::aidl::android::media::audio::common::AudioPortConfig& portConfig) override;
 
   private:
-    void handleAudioModeTransition(::aidl::android::media::audio::common::AudioMode mode);
+    void handleAudioModeTransition(::aidl::android::media::audio::common::AudioMode mode,
+                                   bool allowStartVoiceCall = true);
+    void handleWbAmrChanged(bool wideband);
+    void handleBtScoConfigChanged(bool enabled, bool nrecEnabled, bool wideband);
     void reconcileVoiceCallPatches();
 
     std::shared_ptr<M86AudioRouter> mRouter;
@@ -76,8 +79,11 @@ class M86ModulePrimary final : public Module {
     std::shared_ptr<M86StreamArbiter> mArbiter;
     std::unique_ptr<WbAmrPropertyWatcher> mWbAmrWatcher;
 
+    // Strict lock order: mModeLock -> mVoiceSwitchLock -> mTransitionLock / mVoiceLock -> mLock.
     std::mutex mModeLock;
+    std::mutex mVoiceSwitchLock;
     std::atomic<VoiceCallRoute> mLastPatchVoiceRoute{VoiceCallRoute::NONE};
+    std::atomic<bool> mWiredHeadsetConnected{false};
 };
 
 }  // namespace aidl::android::hardware::audio::core::m86

@@ -12,4 +12,7 @@
 
     <!-- Display live TI BQ27532 battery cycle count in Settings -> Battery information -->
     <bool name="config_show_battery_cycle_count">true</bool>
+
+    <!-- PRO 5 physical mBack Home button houses a front-facing FPC1150B fingerprint sensor -->
+    <bool name="config_is_front_facing_fps">true</bool>
 </resources>

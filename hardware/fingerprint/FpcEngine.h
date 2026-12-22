@@ -51,6 +51,9 @@ class FpcEngine {
     // Signals the active sensor capture/wait (or idle nav) to cancel immediately.
     void CancelSensor();
 
+    // Signals cancellation only if |flag| belongs to the currently executing operation.
+    void CancelOperation(const std::shared_ptr<std::atomic<bool>>& flag);
+
     // Clears any pending sensor cancel once a task finishes.
     void ClearCancelIfArmed();
 
@@ -64,6 +67,9 @@ class FpcEngine {
     void Authenticate(int32_t user_id, int64_t operation_id,
                       const std::shared_ptr<std::atomic<bool>>& cancel_flag,
                       const std::shared_ptr<aidl_fp::ISessionCallback>& cb);
+    void DetectInteraction(int32_t user_id,
+                           const std::shared_ptr<std::atomic<bool>>& cancel_flag,
+                           const std::shared_ptr<aidl_fp::ISessionCallback>& cb);
     void EnumerateEnrollments(int32_t user_id,
                               const std::shared_ptr<aidl_fp::ISessionCallback>& cb);
     void RemoveEnrollments(int32_t user_id, const std::vector<int32_t>& enrollment_ids,
@@ -80,6 +86,9 @@ class FpcEngine {
   private:
     void WorkerLoop();
     void RunIdleNavStep();
+    int NavSendSensorCmd(uint32_t cmd, int32_t* out_response);
+    int NavWaitFingerDown();
+    int NavWaitFingerLost();
     void ArmCancelLocked();
     void ClearCancelLocked();
     bool EnsureTeeInitializedLocked();
@@ -111,6 +120,8 @@ class FpcEngine {
     bool stop_worker_ = false;
     bool in_idle_nav_ = false;
     bool cancel_armed_ = false;
+    bool nav_need_finger_clear_ = true;
+    std::weak_ptr<std::atomic<bool>> active_cancel_flag_;
     std::atomic<bool> nav_interrupted_{false};
     std::atomic<bool> tee_ready_atomic_{false};
     std::atomic<int32_t> dump_user_id_{-1};

@@ -1,0 +1,24 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+// Oneshot CAP_NET_ADMIN helper configuring Shannon 333 rmnet0..7 RPS/RFS.
+//
+
+cc_binary {
+    name: "m86-net-tune",
+    vendor: true,
+    compile_multilib: "64",
+    cflags: [
+        "-Wall",
+        "-Wextra",
+        "-Werror",
+    ],
+    srcs: [
+        "m86-net-tune.cpp",
+    ],
+    shared_libs: [
+        "libbase",
+        "liblog",
+    ],
+}

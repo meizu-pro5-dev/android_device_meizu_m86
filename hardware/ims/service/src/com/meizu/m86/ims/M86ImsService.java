@@ -44,16 +44,53 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
             SubscriptionManager.INVALID_SUBSCRIPTION_ID,
     };
 
-    private ExecutorService mExecutor;
+    private static final Executor INBOUND_EXECUTOR = Runnable::run;
+
+    private ExecutorService mEventExecutor;
+    private ExecutorService mRpcExecutor;
+    private final Executor mSafeRpcExecutor = this::executeHalRpc;
     private M86ImsHalClient mHalClient;
     private M86ImsPdnManager mPdnManager;
+
+    private void executeHalEvent(Runnable task) {
+        ExecutorService exec = mEventExecutor;
+        if (exec == null || exec.isShutdown()) {
+            return;
+        }
+        exec.execute(() -> {
+            try {
+                task.run();
+            } catch (Throwable t) {
+                Log.e(TAG, "Uncaught exception on M86ImsEventWorker", t);
+            }
+        });
+    }
+
+    private void executeHalRpc(Runnable task) {
+        ExecutorService exec = mRpcExecutor;
+        if (exec == null || exec.isShutdown()) {
+            return;
+        }
+        exec.execute(() -> {
+            try {
+                task.run();
+            } catch (Throwable t) {
+                Log.e(TAG, "Uncaught exception on M86ImsRpcWorker", t);
+            }
+        });
+    }
 
     @Override
     public void onCreate() {
         super.onCreate();
         Log.i(TAG, "Creating M86ImsService (slots=" + NUM_SLOTS + ")");
-        mExecutor = Executors.newSingleThreadExecutor(r -> {
-            Thread t = new Thread(r, "M86ImsServiceWorker");
+        mEventExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "M86ImsEventWorker");
+            t.setDaemon(true);
+            return t;
+        });
+        mRpcExecutor = Executors.newSingleThreadExecutor(r -> {
+            Thread t = new Thread(r, "M86ImsRpcWorker");
             t.setDaemon(true);
             return t;
         });
@@ -62,8 +99,8 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
 
         synchronized (mLock) {
             for (int slot = 0; slot < NUM_SLOTS; slot++) {
-                mRegistrations[slot] = new M86ImsRegistration(slot, mExecutor);
-                mConfigs[slot] = new M86ImsConfig(slot, mHalClient, mExecutor);
+                mRegistrations[slot] = new M86ImsRegistration(slot, INBOUND_EXECUTOR);
+                mConfigs[slot] = new M86ImsConfig(slot, mHalClient, INBOUND_EXECUTOR);
             }
         }
         mHalClient.start();
@@ -78,15 +115,18 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         if (mHalClient != null) {
             mHalClient.stop();
         }
-        if (mExecutor != null) {
-            mExecutor.shutdownNow();
+        if (mRpcExecutor != null) {
+            mRpcExecutor.shutdownNow();
+        }
+        if (mEventExecutor != null) {
+            mEventExecutor.shutdownNow();
         }
         super.onDestroy();
     }
 
     @Override
     public Executor getExecutor() {
-        return mExecutor != null ? mExecutor : Runnable::run;
+        return INBOUND_EXECUTOR;
     }
 
     @Override
@@ -119,13 +159,21 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         }
         Log.i(TAG, "createMmTelFeatureForSubscription(slot=" + slotId
                 + ", subId=" + subscriptionId + ")");
+        M86MmTelFeature oldFeature;
+        M86MmTelFeature feature;
         synchronized (mLock) {
-            M86MmTelFeature feature = new M86MmTelFeature(slotId, subscriptionId, mHalClient,
-                    mRegistrations[slotId], mExecutor,
-                    () -> mExecutor.execute(() -> syncSlotStateFromHal(slotId)));
+            oldFeature = mFeatures[slotId];
+            feature = new M86MmTelFeature(slotId, subscriptionId, mHalClient,
+                    mRegistrations[slotId], INBOUND_EXECUTOR, mSafeRpcExecutor,
+                    () -> executeHalRpc(() -> syncSlotStateFromHal(slotId)));
             mFeatures[slotId] = feature;
-            return feature;
         }
+        if (oldFeature != null) {
+            oldFeature.clearAllSessions(ImsReasonInfo.CODE_LOCAL_IMS_SERVICE_DOWN,
+                    "MmTelFeature replaced");
+            oldFeature.getSmsImpl().failAllPendingSms();
+        }
+        return feature;
     }
 
     @Override
@@ -163,13 +211,15 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         if (mPdnManager != null) {
             mPdnManager.requestImsPdn(slotId, subscriptionId);
         }
-        if (mHalClient != null) {
-            mHalClient.setImsEnabled(slotId, true);
-            if (feature != null) {
-                feature.pushEnabledCapabilitiesToHal();
+        executeHalRpc(() -> {
+            if (mHalClient != null) {
+                mHalClient.setImsEnabled(slotId, true);
+                if (feature != null) {
+                    feature.pushEnabledCapabilitiesToHal();
+                }
+                syncSlotStateFromHal(slotId);
             }
-            syncSlotStateFromHal(slotId);
-        }
+        });
     }
 
     @Override
@@ -186,26 +236,38 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
             reg = mRegistrations[slotId];
             feature = mFeatures[slotId];
         }
-        if (mHalClient != null) {
-            mHalClient.setImsEnabled(slotId, false);
-        }
         if (mPdnManager != null) {
             mPdnManager.releaseImsPdn(slotId);
         }
-        if (feature != null) {
-            feature.updateHalCapabilities(0);
-            feature.clearAllSessions(ImsReasonInfo.CODE_LOCAL_POWER_OFF, "IMS disabled");
-        }
-        if (reg != null) {
-            reg.notifyDeregisteredLocal(ImsReasonInfo.CODE_LOCAL_POWER_OFF, "IMS disabled");
-        }
+        executeHalRpc(() -> {
+            if (mHalClient != null) {
+                mHalClient.setImsEnabled(slotId, false);
+            }
+        });
+        executeHalEvent(() -> {
+            boolean stillDisabled;
+            synchronized (mLock) {
+                stillDisabled = !mImsEnabled[slotId];
+            }
+            if (!stillDisabled) {
+                return;
+            }
+            if (feature != null) {
+                feature.updateHalCapabilities(0);
+                feature.clearAllSessions(ImsReasonInfo.CODE_LOCAL_POWER_OFF, "IMS disabled");
+                feature.getSmsImpl().failAllPendingSms();
+            }
+            if (reg != null) {
+                reg.notifyDeregisteredLocal(ImsReasonInfo.CODE_LOCAL_POWER_OFF, "IMS disabled");
+            }
+        });
     }
 
     // ---- M86ImsHalClient.EventListener ----
 
     @Override
     public void onHalConnected() {
-        mExecutor.execute(() -> {
+        executeHalRpc(() -> {
             Log.i(TAG, "IM86Ims HAL connected; re-syncing enabled slots");
             if (mPdnManager != null) {
                 mPdnManager.resendActivePdnsToHal();
@@ -230,7 +292,7 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
 
     @Override
     public void onHalDisconnected() {
-        mExecutor.execute(() -> {
+        executeHalEvent(() -> {
             Log.w(TAG, "IM86Ims HAL disconnected; marking slots deregistered");
             for (int slot = 0; slot < NUM_SLOTS; slot++) {
                 M86ImsRegistration reg;
@@ -243,6 +305,7 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
                     feature.updateHalCapabilities(0);
                     feature.clearAllSessions(ImsReasonInfo.CODE_LOCAL_IMS_SERVICE_DOWN,
                             "Vendor IMS HAL disconnected");
+                    feature.getSmsImpl().failAllPendingSms();
                 }
                 if (reg != null) {
                     reg.notifyDeregisteredLocal(ImsReasonInfo.CODE_LOCAL_IMS_SERVICE_DOWN,
@@ -257,7 +320,7 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         if (info == null || !isValidSlot(info.slotId)) {
             return;
         }
-        mExecutor.execute(() -> {
+        executeHalEvent(() -> {
             M86ImsRegistration reg;
             M86MmTelFeature feature;
             synchronized (mLock) {
@@ -281,7 +344,7 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         if (!isValidSlot(slotId)) {
             return;
         }
-        mExecutor.execute(() -> {
+        executeHalEvent(() -> {
             M86MmTelFeature feature;
             synchronized (mLock) {
                 feature = mFeatures[slotId];
@@ -297,7 +360,7 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         if (!isValidSlot(slotId)) {
             return;
         }
-        mExecutor.execute(() -> {
+        executeHalEvent(() -> {
             M86MmTelFeature feature;
             synchronized (mLock) {
                 feature = mFeatures[slotId];
@@ -313,7 +376,7 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         if (!isValidSlot(slotId)) {
             return;
         }
-        mExecutor.execute(() -> {
+        executeHalEvent(() -> {
             M86MmTelFeature feature;
             synchronized (mLock) {
                 feature = mFeatures[slotId];
@@ -329,7 +392,7 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         if (!isValidSlot(slotId)) {
             return;
         }
-        mExecutor.execute(() -> {
+        executeHalEvent(() -> {
             M86MmTelFeature feature;
             synchronized (mLock) {
                 feature = mFeatures[slotId];
@@ -345,7 +408,7 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         if (!isValidSlot(slotId)) {
             return;
         }
-        mExecutor.execute(() -> {
+        executeHalEvent(() -> {
             M86MmTelFeature feature;
             synchronized (mLock) {
                 feature = mFeatures[slotId];
@@ -362,7 +425,7 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         if (!isValidSlot(slotId)) {
             return;
         }
-        mExecutor.execute(() -> {
+        executeHalEvent(() -> {
             M86MmTelFeature feature;
             synchronized (mLock) {
                 feature = mFeatures[slotId];
@@ -379,7 +442,7 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
         if (!isValidSlot(slotId)) {
             return;
         }
-        mExecutor.execute(() -> {
+        executeHalEvent(() -> {
             M86MmTelFeature feature;
             synchronized (mLock) {
                 feature = mFeatures[slotId];
@@ -391,14 +454,30 @@ public final class M86ImsService extends ImsService implements M86ImsHalClient.E
     }
 
     private void syncSlotStateFromHal(int slotId) {
-        ImsRegistrationInfo info = mHalClient.getRegistrationInfo(slotId);
-        if (info != null) {
-            onRegistrationChanged(info);
-        }
-        ImsCallInfo[] calls = mHalClient.getCurrentCalls(slotId);
-        if (calls != null && calls.length > 0) {
-            onCallsChanged(slotId, calls);
-        }
+        final ImsRegistrationInfo info = mHalClient.getRegistrationInfo(slotId);
+        final ImsCallInfo[] calls = mHalClient.getCurrentCalls(slotId);
+        executeHalEvent(() -> {
+            M86ImsRegistration reg;
+            M86MmTelFeature feature;
+            synchronized (mLock) {
+                reg = mRegistrations[slotId];
+                feature = mFeatures[slotId];
+            }
+            if (info != null) {
+                if (reg != null) {
+                    reg.updateRegistration(info);
+                }
+                if (feature != null) {
+                    feature.updateHalCapabilities(
+                            info.regState == ImsRegistrationInfo.REG_STATE_REGISTERED
+                                    ? info.capabilityMask
+                                    : 0);
+                }
+            }
+            if (calls != null && calls.length > 0 && feature != null) {
+                feature.handleCallsChanged(calls);
+            }
+        });
     }
 
     private static boolean isValidSlot(int slotId) {

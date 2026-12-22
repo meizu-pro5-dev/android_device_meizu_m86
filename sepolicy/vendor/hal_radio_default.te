@@ -11,7 +11,8 @@
 # and wakelocks. Only PRO 5-specific least-privilege deltas belong here.
 #
 
-# Persistent vendor radio working state (/data/vendor/radio)
+# Persistent vendor radio working state (/data/vendor/radio) and /mnt/vendor/{efs,mnv} traversal
+allow hal_radio_default mnt_vendor_file:dir search;
 allow hal_radio_default m86_radio_data_file:dir create_dir_perms;
 allow hal_radio_default m86_radio_data_file:file create_file_perms;
 

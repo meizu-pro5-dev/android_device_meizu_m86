@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Meizu PRO 5 Mainline Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# Init permissions for mounting Shannon 333 NV partitions (/efs on sda22, /mnv on sda30).
+# Init permissions for mounting Shannon 333 NV partitions (/mnt/vendor/efs on sda22, /mnt/vendor/mnv on sda30).
 #
 
 allow init m86_efs_block_device:blk_file relabelto;

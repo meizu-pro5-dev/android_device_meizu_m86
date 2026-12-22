@@ -52,13 +52,9 @@ public final class M86ImsHalClient {
 
     private IM86Ims mService;
     private IBinder mBinder;
+    private IBinder.DeathRecipient mActiveDeathRecipient;
     private boolean mStarted;
     private long mRetryDelayMs = INITIAL_RETRY_MS;
-
-    private final IBinder.DeathRecipient mDeathRecipient = () -> {
-        Log.w(TAG, "Vendor IM86Ims HAL died; scheduling reconnect");
-        handleDisconnect();
-    };
 
     private final IM86ImsCallback.Stub mCallback = new IM86ImsCallback.Stub() {
         @Override
@@ -139,12 +135,15 @@ public final class M86ImsHalClient {
     public void stop() {
         IM86Ims svc;
         IBinder binder;
+        IBinder.DeathRecipient dr;
         synchronized (mLock) {
             mStarted = false;
             svc = mService;
             binder = mBinder;
+            dr = mActiveDeathRecipient;
             mService = null;
             mBinder = null;
+            mActiveDeathRecipient = null;
         }
         mReconnectHandler.removeCallbacksAndMessages(null);
         if (svc != null) {
@@ -154,9 +153,9 @@ public final class M86ImsHalClient {
                 Log.w(TAG, "unregisterCallback failed during stop: " + e.getMessage());
             }
         }
-        if (binder != null) {
+        if (binder != null && dr != null) {
             try {
-                binder.unlinkToDeath(mDeathRecipient, 0);
+                binder.unlinkToDeath(dr, 0);
             } catch (NoSuchElementException ignored) {
             }
         }
@@ -188,13 +187,19 @@ public final class M86ImsHalClient {
             return;
         }
 
+        final IBinder targetBinder = binder;
+        final IBinder.DeathRecipient dr = () -> {
+            Log.w(TAG, "Vendor IM86Ims HAL died; scheduling reconnect");
+            handleDisconnectForBinder(targetBinder);
+        };
+
         try {
-            binder.linkToDeath(mDeathRecipient, 0);
+            targetBinder.linkToDeath(dr, 0);
             svc.registerCallback(mCallback);
         } catch (RemoteException e) {
             Log.w(TAG, "Failed to bind IM86Ims HAL: " + e.getMessage());
             try {
-                binder.unlinkToDeath(mDeathRecipient, 0);
+                targetBinder.unlinkToDeath(dr, 0);
             } catch (NoSuchElementException ignored) {
             }
             scheduleReconnect();
@@ -205,12 +210,22 @@ public final class M86ImsHalClient {
             if (!mStarted) {
                 try {
                     svc.unregisterCallback(mCallback);
-                    binder.unlinkToDeath(mDeathRecipient, 0);
+                    targetBinder.unlinkToDeath(dr, 0);
                 } catch (RemoteException | NoSuchElementException ignored) {
                 }
                 return;
             }
-            mBinder = binder;
+            if (!targetBinder.isBinderAlive()) {
+                Log.w(TAG, "Vendor IM86Ims HAL died during connect; scheduling reconnect");
+                try {
+                    targetBinder.unlinkToDeath(dr, 0);
+                } catch (NoSuchElementException ignored) {
+                }
+                scheduleReconnect();
+                return;
+            }
+            mBinder = targetBinder;
+            mActiveDeathRecipient = dr;
             mService = svc;
             mRetryDelayMs = INITIAL_RETRY_MS;
         }
@@ -219,17 +234,21 @@ public final class M86ImsHalClient {
         mListener.onHalConnected();
     }
 
-    private void handleDisconnect() {
+    private void handleDisconnectForBinder(IBinder deadBinder) {
         boolean wasConnected;
         synchronized (mLock) {
+            if (deadBinder != null && mBinder != deadBinder) {
+                return;
+            }
             wasConnected = (mService != null);
-            if (mBinder != null) {
+            if (mBinder != null && mActiveDeathRecipient != null) {
                 try {
-                    mBinder.unlinkToDeath(mDeathRecipient, 0);
+                    mBinder.unlinkToDeath(mActiveDeathRecipient, 0);
                 } catch (NoSuchElementException ignored) {
                 }
             }
             mBinder = null;
+            mActiveDeathRecipient = null;
             mService = null;
         }
         if (wasConnected) {
@@ -267,7 +286,7 @@ public final class M86ImsHalClient {
             svc.setImsEnabled(slotId, enabled);
         } catch (RemoteException e) {
             Log.w(TAG, "setImsEnabled failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
         }
     }
 
@@ -280,7 +299,7 @@ public final class M86ImsHalClient {
             svc.setFeatureCapabilities(slotId, capabilityMask);
         } catch (RemoteException e) {
             Log.w(TAG, "setFeatureCapabilities failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
         }
     }
 
@@ -293,7 +312,7 @@ public final class M86ImsHalClient {
             return svc.getRegistrationInfo(slotId);
         } catch (RemoteException e) {
             Log.w(TAG, "getRegistrationInfo failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return null;
         }
     }
@@ -307,7 +326,7 @@ public final class M86ImsHalClient {
             return svc.dial(slotId, number != null ? number : "", clir, callType, isEmergency);
         } catch (RemoteException e) {
             Log.w(TAG, "dial failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -321,7 +340,7 @@ public final class M86ImsHalClient {
             return svc.answer(slotId, callId, callType);
         } catch (RemoteException e) {
             Log.w(TAG, "answer failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -335,7 +354,7 @@ public final class M86ImsHalClient {
             return svc.hangup(slotId, callId, reason);
         } catch (RemoteException e) {
             Log.w(TAG, "hangup failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -349,7 +368,7 @@ public final class M86ImsHalClient {
             return svc.reject(slotId, callId, reason);
         } catch (RemoteException e) {
             Log.w(TAG, "reject failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -363,7 +382,7 @@ public final class M86ImsHalClient {
             return svc.hold(slotId, callId);
         } catch (RemoteException e) {
             Log.w(TAG, "hold failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -377,7 +396,7 @@ public final class M86ImsHalClient {
             return svc.resume(slotId, callId);
         } catch (RemoteException e) {
             Log.w(TAG, "resume failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -391,7 +410,7 @@ public final class M86ImsHalClient {
             return svc.sendDtmf(slotId, callId, digit != null ? digit : "");
         } catch (RemoteException e) {
             Log.w(TAG, "sendDtmf failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -405,7 +424,7 @@ public final class M86ImsHalClient {
             return svc.startDtmf(slotId, callId, digit != null ? digit : "");
         } catch (RemoteException e) {
             Log.w(TAG, "startDtmf failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -419,7 +438,7 @@ public final class M86ImsHalClient {
             return svc.stopDtmf(slotId, callId);
         } catch (RemoteException e) {
             Log.w(TAG, "stopDtmf failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -433,7 +452,7 @@ public final class M86ImsHalClient {
             return svc.setMute(slotId, muted);
         } catch (RemoteException e) {
             Log.w(TAG, "setMute failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -448,7 +467,7 @@ public final class M86ImsHalClient {
             return calls != null ? calls : new ImsCallInfo[0];
         } catch (RemoteException e) {
             Log.w(TAG, "getCurrentCalls failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return new ImsCallInfo[0];
         }
     }
@@ -464,7 +483,7 @@ public final class M86ImsHalClient {
                     pdu != null ? pdu : new byte[0], isRetry);
         } catch (RemoteException e) {
             Log.w(TAG, "sendSms failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
             return -1;
         }
     }
@@ -478,7 +497,7 @@ public final class M86ImsHalClient {
             svc.acknowledgeSms(slotId, token, messageRef, result);
         } catch (RemoteException e) {
             Log.w(TAG, "acknowledgeSms failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
         }
     }
 
@@ -491,7 +510,7 @@ public final class M86ImsHalClient {
             svc.notifyPdnState(pdnInfo);
         } catch (RemoteException e) {
             Log.w(TAG, "notifyPdnState failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
         }
     }
 
@@ -504,7 +523,7 @@ public final class M86ImsHalClient {
             svc.setConfigInt(slotId, item, value);
         } catch (RemoteException e) {
             Log.w(TAG, "setConfigInt failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
         }
     }
 
@@ -517,7 +536,7 @@ public final class M86ImsHalClient {
             svc.setConfigString(slotId, item, value != null ? value : "");
         } catch (RemoteException e) {
             Log.w(TAG, "setConfigString failed: " + e.getMessage());
-            handleDisconnect();
+            handleDisconnectForBinder(svc.asBinder());
         }
     }
 }

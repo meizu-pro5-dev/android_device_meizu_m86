@@ -12,7 +12,9 @@
 #include <aidl/android/hardware/keymaster/HardwareAuthenticatorType.h>
 #include <android-base/logging.h>
 #include <endian.h>
+#include <fcntl.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
 #include <chrono>
 #include <cinttypes>
@@ -31,10 +33,56 @@ constexpr int64_t kMbackMaxTapMs = 500;
 // Maximum age of a Gatekeeper HAT accepted by resetLockout() (10 minutes).
 constexpr uint64_t kMaxResetLockoutHatAgeMs = 10ULL * 60ULL * 1000ULL;
 constexpr uint64_t kMaxFutureSkewMs = 5000ULL;
+constexpr int kMaxConsecutiveSensorErrors = 5;
+constexpr char kFpcWakeupEnableSysfs[] = "/sys/bus/spi/devices/spi4.0/wakeup_enable";
 
 // Non-null callback passed as func_finger_lost to fpc_tee_capture_image() when
 // we want lib_fpc_tac_shared.so to wait for finger lift before the next capture.
 void NoopFingerLiftCallback(int /*unused*/) {}
+
+void WriteSysfsWakeup(const char* value) {
+    const int fd = open(kFpcWakeupEnableSysfs, O_WRONLY | O_CLOEXEC);
+    if (fd < 0) {
+        PLOG(WARNING) << "Failed to open " << kFpcWakeupEnableSysfs << " for \"" << value << "\"";
+        return;
+    }
+    const ssize_t len = static_cast<ssize_t>(std::strlen(value));
+    if (write(fd, value, len) != len) {
+        PLOG(WARNING) << "Failed to write \"" << value << "\" to " << kFpcWakeupEnableSysfs;
+    }
+    close(fd);
+}
+
+void SleepCancelableMs(int ms, const std::shared_ptr<std::atomic<bool>>& cancel_flag) {
+    constexpr int kStepMs = 10;
+    for (int elapsed = 0; elapsed < ms; elapsed += kStepMs) {
+        if (cancel_flag->load(std::memory_order_acquire)) {
+            return;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(kStepMs));
+    }
+}
+
+class ActiveCancelGuard {
+  public:
+    ActiveCancelGuard(std::mutex& mutex, std::weak_ptr<std::atomic<bool>>& slot,
+                      const std::shared_ptr<std::atomic<bool>>& flag)
+        : mutex_(mutex), slot_(slot) {
+        std::lock_guard<std::mutex> lock(mutex_);
+        slot_ = flag;
+    }
+    ~ActiveCancelGuard() {
+        std::lock_guard<std::mutex> lock(mutex_);
+        slot_.reset();
+    }
+
+    ActiveCancelGuard(const ActiveCancelGuard&) = delete;
+    ActiveCancelGuard& operator=(const ActiveCancelGuard&) = delete;
+
+  private:
+    std::mutex& mutex_;
+    std::weak_ptr<std::atomic<bool>>& slot_;
+};
 
 }  // namespace
 
@@ -99,8 +147,19 @@ void FpcEngine::EnqueueTask(std::function<void()> task) {
 
 void FpcEngine::CancelSensor() {
     std::lock_guard<std::mutex> lock(queue_mutex_);
+    if (auto active = active_cancel_flag_.lock(); active != nullptr) {
+        active->store(true, std::memory_order_release);
+    }
     nav_interrupted_.store(true, std::memory_order_release);
     ArmCancelLocked();
+}
+
+void FpcEngine::CancelOperation(const std::shared_ptr<std::atomic<bool>>& flag) {
+    std::lock_guard<std::mutex> lock(queue_mutex_);
+    auto active = active_cancel_flag_.lock();
+    if (active != nullptr && active.get() == flag.get()) {
+        ArmCancelLocked();
+    }
 }
 
 int64_t FpcEngine::MonotonicNowMs() const {
@@ -180,7 +239,12 @@ bool FpcEngine::EnsureTeeInitializedLocked() {
     }
 
     tee_ready_ = true;
+    nav_need_finger_clear_ = true;
     tee_ready_atomic_.store(true, std::memory_order_release);
+    // Kernel fpc1155_mback boots with wakeup_enabled=true; disable it once TEE
+    // initializes so devices with 0 enrolled prints do not spuriously wake from
+    // S2R in pocket (capture_image and DetectInteraction re-arm wakeup as needed).
+    WriteSysfsWakeup("disable");
     LOG(INFO) << "TrustZone FPC1150B TA (0401.tlbin + 0702.tlbin Secure SPI4) initialized";
     return true;
 }
@@ -283,6 +347,7 @@ void FpcEngine::WorkerLoop() {
                 task = std::move(tasks_.front());
                 tasks_.pop();
                 in_idle_nav_ = false;
+                nav_need_finger_clear_ = true;
                 // Drain any cancel byte that woke RunIdleNavStep() before starting the task.
                 ClearCancelLocked();
             } else if (!tee_ready_) {
@@ -305,33 +370,131 @@ void FpcEngine::WorkerLoop() {
 
         // Idle state: interrupt-driven zero-CPU mBack capacitive touch loop.
         RunIdleNavStep();
+        bool left_idle_nav = false;
         {
             std::lock_guard<std::mutex> lock(queue_mutex_);
             in_idle_nav_ = false;
             ClearCancelLocked();
+            left_idle_nav = nav_interrupted_.load(std::memory_order_acquire) || !tasks_.empty() ||
+                            stop_worker_;
         }
+        if (left_idle_nav && tee_ready_ && sensor_ != nullptr && api_.deep_sleep != nullptr) {
+            (void)api_.deep_sleep(sensor_);
+        }
+    }
+}
+
+int FpcEngine::NavSendSensorCmd(uint32_t cmd, int32_t* out_response) {
+    if (tee_ == nullptr || tee_->tac == nullptr || tee_->shared_buffer == nullptr ||
+        tee_->shared_buffer->addr == nullptr || api_.tac_transfer == nullptr ||
+        api_.get_error == nullptr) {
+        return -FPC_ERROR_NOT_INITIALIZED;
+    }
+
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        auto* hdr = static_cast<fpc_ta_cmd_header_t*>(tee_->shared_buffer->addr);
+        hdr->target = kFpcTaSensorTarget;
+        hdr->command = cmd;
+        hdr->response = 0;
+
+        const int rc = api_.tac_transfer(tee_->tac, tee_->shared_buffer);
+        if (rc != 0) {
+            return rc;
+        }
+        const int32_t resp = hdr->response;
+        if (resp < 0) {
+            api_.get_error(tee_);
+            if (resp == -FPC_ERROR_RESET_HARDWARE && attempt == 0) {
+                std::this_thread::sleep_for(std::chrono::milliseconds(10));
+                continue;
+            }
+            return resp;
+        }
+        if (out_response != nullptr) {
+            *out_response = resp;
+        }
+        return 0;
+    }
+    return -FPC_ERROR_HARDWARE;
+}
+
+int FpcEngine::NavWaitFingerDown() {
+    if (sensor_ == nullptr || api_.sensor_cancelled == nullptr || api_.wait_irq == nullptr) {
+        return -FPC_ERROR_NOT_INITIALIZED;
+    }
+    if (api_.sensor_cancelled(sensor_) != 0 || nav_interrupted_.load(std::memory_order_acquire)) {
+        return -FPC_ERROR_CANCELLED;
+    }
+
+    // Use Flyme 8 FPC_TA_SENSOR_WAKEUP_SETUP_NAV_CMD (cmd=12) instead of biometric capture
+    // wakeup (cmd=2) so light mBack taps trigger the hardware interrupt reliably.
+    int32_t resp = 0;
+    const int rc = NavSendSensorCmd(kFpcTaSensorWakeupSetupNavCmd, &resp);
+    if (rc != 0) {
+        return rc;
+    }
+    if (resp != 0) {
+        return resp;
+    }
+    return api_.wait_irq(sensor_, 1);
+}
+
+int FpcEngine::NavWaitFingerLost() {
+    if (sensor_ == nullptr || api_.sensor_cancelled == nullptr) {
+        return -FPC_ERROR_NOT_INITIALIZED;
+    }
+    while (true) {
+        if (api_.sensor_cancelled(sensor_) != 0 ||
+            nav_interrupted_.load(std::memory_order_acquire)) {
+            return -FPC_ERROR_CANCELLED;
+        }
+        int32_t resp = 0;
+        const int rc = NavSendSensorCmd(kFpcTaSensorCheckFingerLostCmd, &resp);
+        if (rc != 0) {
+            return rc;
+        }
+        if (resp > 0) {
+            return 0;
+        }
+        if (resp < 0) {
+            return resp;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(20));
     }
 }
 
 void FpcEngine::RunIdleNavStep() {
     if (!tee_ready_ || sensor_ == nullptr) return;
 
-    const int down_rc = api_.wait_finger_down(sensor_, nullptr);
-    if (down_rc != 0) {
-        if (down_rc != -FPC_ERROR_CANCELLED && !nav_interrupted_.load(std::memory_order_acquire)) {
-            LOG(WARNING) << "Idle mBack wait_finger_down returned " << down_rc << " ("
-                         << api_.error_str(down_rc) << "); backing off 500 ms";
+    auto handleErrorBackoff = [this](const char* stage, int rc) -> bool {
+        if (rc == 0) {
+            return false;
+        }
+        if (rc != -FPC_ERROR_CANCELLED && !nav_interrupted_.load(std::memory_order_acquire)) {
+            LOG(WARNING) << "Idle mBack " << stage << " returned " << rc << " ("
+                         << api_.error_str(rc) << "); backing off 500 ms";
             std::unique_lock<std::mutex> lock(queue_mutex_);
             queue_cv_.wait_for(lock, std::chrono::milliseconds(500),
                                [this] { return stop_worker_ || !tasks_.empty(); });
         }
+        return true;
+    };
+
+    if (nav_need_finger_clear_) {
+        const int clear_rc = NavWaitFingerLost();
+        if (handleErrorBackoff("wait_finger_clear", clear_rc)) {
+            return;
+        }
+        nav_need_finger_clear_ = false;
+    }
+
+    const int down_rc = NavWaitFingerDown();
+    if (handleErrorBackoff("NavWaitFingerDown", down_rc)) {
         return;
     }
 
     const int64_t down_ms = MonotonicNowMs();
-    // fpc_tee_wait_finger_lost() invokes its callback unconditionally after 2 s hold
-    // and on finger lift (no NULL check in lib_fpc_tac_shared.so); always pass a valid cb.
-    const int lost_rc = api_.wait_finger_lost(sensor_, &NoopFingerLiftCallback);
+    const int lost_rc = NavWaitFingerLost();
     if (lost_rc != 0 || nav_interrupted_.load(std::memory_order_acquire)) {
         return;
     }
@@ -368,6 +531,7 @@ void FpcEngine::RevokeChallenge(int32_t /*user_id*/, int64_t challenge,
 void FpcEngine::Enroll(int32_t user_id, const aidl_km::HardwareAuthToken& hat,
                        const std::shared_ptr<std::atomic<bool>>& cancel_flag,
                        const std::shared_ptr<aidl_fp::ISessionCallback>& cb) {
+    ActiveCancelGuard active_guard(queue_mutex_, active_cancel_flag_, cancel_flag);
     if (!EnsureUserLoadedLocked(user_id)) {
         cb->onError(Error::HW_UNAVAILABLE, 0);
         return;
@@ -412,6 +576,7 @@ void FpcEngine::Enroll(int32_t user_id, const aidl_km::HardwareAuthToken& hat,
     bool completed = false;
     bool need_lift = false;
     Error terminal_err = Error::UNKNOWN;
+    int consecutive_errors = 0;
 
     while (!cancel_flag->load(std::memory_order_acquire)) {
         const int cap = api_.capture_image(sensor_, need_lift ? &NoopFingerLiftCallback : nullptr,
@@ -421,24 +586,38 @@ void FpcEngine::Enroll(int32_t user_id, const aidl_km::HardwareAuthToken& hat,
             break;
         }
         if (cap == FPC_CAPTURE_FINGER_LOST) {
+            consecutive_errors = 0;
             cb->onAcquired(AcquiredInfo::TOO_FAST, 0);
             need_lift = false;
             continue;
         }
         if (cap < 0) {
-            LOG(ERROR) << "Enroll capture_image failed: " << cap << " (" << api_.error_str(cap)
+            ++consecutive_errors;
+            LOG(ERROR) << "Enroll capture_image failed (" << consecutive_errors << "/"
+                       << kMaxConsecutiveSensorErrors << "): " << cap << " (" << api_.error_str(cap)
                        << ")";
+            if (consecutive_errors < kMaxConsecutiveSensorErrors) {
+                cb->onAcquired(AcquiredInfo::INSUFFICIENT, 0);
+                if (api_.deep_sleep != nullptr) {
+                    (void)api_.deep_sleep(sensor_);
+                }
+                SleepCancelableMs(50, cancel_flag);
+                need_lift = false;
+                continue;
+            }
             terminal_err = Error::HW_UNAVAILABLE;
             break;
         }
         if (cap != FPC_CAPTURE_OK) {
             // Handles FPC_CAPTURE_BAD_QUALITY (2), FPC_QUALIFY_REPEAT (3),
             // and FPC_QUALIFY_CAPTURE_ABORT (4) without invoking enrol() on invalid frame.
+            consecutive_errors = 0;
             cb->onAcquired(AcquiredInfo::INSUFFICIENT, 0);
             need_lift = true;
             continue;
         }
 
+        consecutive_errors = 0;
         need_lift = true;
         uint32_t remaining = 0;
         const int enr = api_.enrol(bio_, &remaining);
@@ -510,6 +689,7 @@ void FpcEngine::Enroll(int32_t user_id, const aidl_km::HardwareAuthToken& hat,
 void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
                              const std::shared_ptr<std::atomic<bool>>& cancel_flag,
                              const std::shared_ptr<aidl_fp::ISessionCallback>& cb) {
+    ActiveCancelGuard active_guard(queue_mutex_, active_cancel_flag_, cancel_flag);
     if (!EnsureUserLoadedLocked(user_id)) {
         cb->onError(Error::HW_UNAVAILABLE, 0);
         return;
@@ -549,6 +729,7 @@ void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
     }
 
     bool need_lift = false;
+    int consecutive_errors = 0;
     while (!cancel_flag->load(std::memory_order_acquire)) {
         const int cap = api_.capture_image(sensor_, need_lift ? &NoopFingerLiftCallback : nullptr,
                                            nullptr);
@@ -557,19 +738,32 @@ void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
             return;
         }
         if (cap == FPC_CAPTURE_FINGER_LOST) {
+            consecutive_errors = 0;
             cb->onAcquired(AcquiredInfo::TOO_FAST, 0);
             need_lift = false;
             continue;
         }
         if (cap < 0) {
-            LOG(ERROR) << "Authenticate capture_image failed: " << cap << " ("
-                       << api_.error_str(cap) << ")";
+            ++consecutive_errors;
+            LOG(ERROR) << "Authenticate capture_image failed (" << consecutive_errors << "/"
+                       << kMaxConsecutiveSensorErrors << "): " << cap << " (" << api_.error_str(cap)
+                       << ")";
+            if (consecutive_errors < kMaxConsecutiveSensorErrors) {
+                cb->onAcquired(AcquiredInfo::INSUFFICIENT, 0);
+                if (api_.deep_sleep != nullptr) {
+                    (void)api_.deep_sleep(sensor_);
+                }
+                SleepCancelableMs(50, cancel_flag);
+                need_lift = false;
+                continue;
+            }
             cb->onError(Error::HW_UNAVAILABLE, 0);
             return;
         }
         if (cap != FPC_CAPTURE_OK) {
             // Handles FPC_CAPTURE_BAD_QUALITY (2), FPC_QUALIFY_REPEAT (3),
             // and FPC_QUALIFY_CAPTURE_ABORT (4) without consuming a lockout attempt.
+            consecutive_errors = 0;
             cb->onAcquired(AcquiredInfo::INSUFFICIENT, 0);
             need_lift = true;
             continue;
@@ -583,13 +777,32 @@ void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
             return;
         }
         if (id_rc < 0) {
-            LOG(ERROR) << "fpc_tee_identify() failed: " << id_rc << " (" << api_.error_str(id_rc)
-                       << ")";
+            ++consecutive_errors;
+            LOG(ERROR) << "fpc_tee_identify() failed (" << consecutive_errors << "/"
+                       << kMaxConsecutiveSensorErrors << "): " << id_rc << " ("
+                       << api_.error_str(id_rc) << ")";
+            if (id_rc == -FPC_ERROR_NOT_INITIALIZED) {
+                // Re-sync 0401.tlbin bio state after an unfinalized identify cycle.
+                uint32_t dummy_updated = 0;
+                (void)api_.update_template(bio_, &dummy_updated);
+                (void)api_.set_auth_challenge(tee_, static_cast<uint64_t>(operation_id));
+            }
+            if (consecutive_errors < kMaxConsecutiveSensorErrors) {
+                cb->onAcquired(AcquiredInfo::INSUFFICIENT, 0);
+                if (api_.deep_sleep != nullptr) {
+                    (void)api_.deep_sleep(sensor_);
+                }
+                SleepCancelableMs(50, cancel_flag);
+                need_lift = false;
+                continue;
+            }
             cb->onError(Error::UNABLE_TO_PROCESS, 0);
             return;
         }
+        consecutive_errors = 0;
         if (id_rc == 2) {
-            // Low-quality image: guide user without burning a lockout attempt.
+            // Low-quality image: guide user without burning a lockout attempt
+            // (matches stock Flyme 8 which skips update_template when id_rc == 2).
             cb->onAcquired(AcquiredInfo::INSUFFICIENT, 0);
             continue;
         }
@@ -599,9 +812,17 @@ void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
         if (fid != 0) {
             hw_auth_token_t legacy_hat{};
             const int hat_rc = api_.get_auth_result(tee_, &legacy_hat);
+            uint32_t updated = 0;
             if (hat_rc != 0 || IsAllZero(legacy_hat.hmac, sizeof(legacy_hat.hmac))) {
                 LOG(ERROR) << "fpc_tee_get_auth_result() failed or returned empty HMAC: " << hat_rc;
+                (void)api_.update_template(bio_, &updated);
                 cb->onError(Error::UNABLE_TO_PROCESS, 0);
+                return;
+            }
+
+            if (cancel_flag->load(std::memory_order_acquire)) {
+                (void)api_.update_template(bio_, &updated);
+                cb->onError(Error::CANCELED, 0);
                 return;
             }
 
@@ -609,7 +830,6 @@ void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
             dump_failed_attempts_.store(0, std::memory_order_relaxed);
             cb->onAuthenticationSucceeded(static_cast<int32_t>(fid), LegacyToAidlHat(legacy_hat));
 
-            uint32_t updated = 0;
             if (api_.update_template(bio_, &updated) == 0 && updated != 0) {
                 StoreDbLocked(user_id);
             }
@@ -617,6 +837,19 @@ void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
         }
 
         // Fingerprint did not match any enrolled template.
+        // Stock Flyme 8 (fingerprint.m86.so do_authenticate @ 0x27d8) unconditionally
+        // calls fpc_tee_update_template() even on mismatch (fid == 0); skipping it
+        // leaves 0401.tlbin's identify state unfinalized so the next identify() fails
+        // deterministically with -11 (FPC_ERROR_NOT_INITIALIZED).
+        uint32_t updated = 0;
+        const int upd_rc = api_.update_template(bio_, &updated);
+        if (upd_rc != 0) {
+            LOG(WARNING) << "fpc_tee_update_template() after mismatch failed: " << upd_rc << " ("
+                         << api_.error_str(upd_rc) << ")";
+        } else if (updated != 0) {
+            StoreDbLocked(user_id);
+        }
+
         cb->onAuthenticationFailed();
         ls = lockout_.RecordFailure(MonotonicNowMs());
         dump_failed_attempts_.store(ls.failed_attempts, std::memory_order_relaxed);
@@ -631,6 +864,71 @@ void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
             cb->onLockoutTimed(ls.remaining_ms);
             return;
         }
+    }
+
+    cb->onError(Error::CANCELED, 0);
+}
+
+void FpcEngine::DetectInteraction(int32_t /*user_id*/,
+                                  const std::shared_ptr<std::atomic<bool>>& cancel_flag,
+                                  const std::shared_ptr<aidl_fp::ISessionCallback>& cb) {
+    ActiveCancelGuard active_guard(queue_mutex_, active_cancel_flag_, cancel_flag);
+    if (!EnsureTeeInitializedLocked()) {
+        cb->onError(Error::HW_UNAVAILABLE, 0);
+        return;
+    }
+    if (cancel_flag->load(std::memory_order_acquire)) {
+        cb->onError(Error::CANCELED, 0);
+        return;
+    }
+
+    // Unlike fpc_tee_capture_image(), fpc_tee_wait_finger_down() does not toggle
+    // the kernel SPI4 IRQ wakeup sysfs node; arm it explicitly so screen-off BFU
+    // finger rests wake the AP and prompt for PIN/password.
+    WriteSysfsWakeup("enable");
+    struct WakeupExitGuard {
+        FpcEngine* engine;
+        ~WakeupExitGuard() {
+            WriteSysfsWakeup("disable");
+            engine->ClearCancelIfArmed();
+            if (engine->tee_ready_ && engine->sensor_ != nullptr &&
+                engine->api_.deep_sleep != nullptr) {
+                (void)engine->api_.deep_sleep(engine->sensor_);
+            }
+        }
+    } wakeup_guard{this};
+
+    int consecutive_errors = 0;
+    while (!cancel_flag->load(std::memory_order_acquire)) {
+        const int rc = api_.wait_finger_down(sensor_, nullptr);
+        if (cancel_flag->load(std::memory_order_acquire) || rc == -FPC_ERROR_CANCELLED) {
+            cb->onError(Error::CANCELED, 0);
+            return;
+        }
+        if (rc == 0) {
+            LOG(INFO) << "DetectInteraction: finger touch detected";
+            cb->onInteractionDetected();
+            if (!cancel_flag->load(std::memory_order_acquire) &&
+                api_.wait_finger_lost != nullptr) {
+                // Wait for finger lift so a held finger in BFU cannot trigger
+                // immediate repeat onInteractionDetected() storms if re-armed.
+                (void)api_.wait_finger_lost(sensor_, nullptr);
+            }
+            return;
+        }
+
+        ++consecutive_errors;
+        LOG(WARNING) << "DetectInteraction wait_finger_down failed (" << consecutive_errors << "/"
+                     << kMaxConsecutiveSensorErrors << "): " << rc << " (" << api_.error_str(rc)
+                     << ")";
+        if (consecutive_errors >= kMaxConsecutiveSensorErrors) {
+            cb->onError(Error::HW_UNAVAILABLE, 0);
+            return;
+        }
+        if (api_.deep_sleep != nullptr) {
+            (void)api_.deep_sleep(sensor_);
+        }
+        SleepCancelableMs(50, cancel_flag);
     }
 
     cb->onError(Error::CANCELED, 0);

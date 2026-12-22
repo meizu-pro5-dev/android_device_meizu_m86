@@ -43,6 +43,7 @@ public final class M86MmTelFeature extends MmTelFeature
     private final int mSubId;
     private final M86ImsHalClient mHalClient;
     private final M86ImsRegistration mRegistration;
+    private final Executor mWorkerExecutor;
     private final Runnable mOnReadyCallback;
     private final M86ImsSmsImpl mSmsImpl;
     private final AtomicInteger mNextLocalId = new AtomicInteger(1);
@@ -54,14 +55,16 @@ public final class M86MmTelFeature extends MmTelFeature
     private int mHalCapabilityMask = 0;
 
     public M86MmTelFeature(int slotId, int subId, M86ImsHalClient halClient,
-            M86ImsRegistration registration, Executor executor, Runnable onReadyCallback) {
-        super(executor);
+            M86ImsRegistration registration, Executor inboundExecutor, Executor workerExecutor,
+            Runnable onReadyCallback) {
+        super(inboundExecutor);
         mSlotId = slotId;
         mSubId = subId;
         mHalClient = halClient;
         mRegistration = registration;
+        mWorkerExecutor = workerExecutor;
         mOnReadyCallback = onReadyCallback;
-        mSmsImpl = new M86ImsSmsImpl(slotId, halClient, executor);
+        mSmsImpl = new M86ImsSmsImpl(slotId, halClient, inboundExecutor, workerExecutor);
         // Must report STATE_READY at construction time (matching AOSP TestMmTelFeature):
         // FeatureConnector/ImsPhoneCallTracker waits for STATE_READY before attaching its
         // listener (which invokes onFeatureReady()) and before calling enableImsForSubscription().
@@ -80,7 +83,7 @@ public final class M86MmTelFeature extends MmTelFeature
     public void onFeatureReady() {
         Log.i(TAG, "slot" + (mSlotId + 1) + " (subId=" + mSubId + "): MmTelFeature ready");
         setFeatureState(ImsFeature.STATE_READY);
-        pushEnabledCapabilitiesToHal();
+        mWorkerExecutor.execute(this::pushEnabledCapabilitiesToHal);
         if (mOnReadyCallback != null) {
             mOnReadyCallback.run();
         }
@@ -147,7 +150,7 @@ public final class M86MmTelFeature extends MmTelFeature
             }
         }
 
-        pushEnabledCapabilitiesToHal();
+        mWorkerExecutor.execute(this::pushEnabledCapabilitiesToHal);
         publishCapabilities();
     }
 
@@ -168,7 +171,7 @@ public final class M86MmTelFeature extends MmTelFeature
     public ImsCallSessionImplBase createCallSession(ImsCallProfile profile) {
         String localId = "m86-mo-" + mSlotId + "-" + mNextLocalId.getAndIncrement();
         M86ImsCallSession session = new M86ImsCallSession(mSlotId, -1, localId, profile,
-                false /* isIncoming */, mHalClient, this);
+                false /* isIncoming */, mHalClient, mWorkerExecutor, this);
         synchronized (mLock) {
             mSessions.add(session);
         }
@@ -239,7 +242,11 @@ public final class M86MmTelFeature extends MmTelFeature
         }
         Log.i(TAG, "slot" + (mSlotId + 1) + ": notifying MmTelCapabilities=0x"
                 + Integer.toHexString(activeCaps));
-        notifyCapabilitiesStatusChanged(new MmTelCapabilities(activeCaps));
+        try {
+            notifyCapabilitiesStatusChanged(new MmTelCapabilities(activeCaps));
+        } catch (RuntimeException e) {
+            Log.w(TAG, "slot" + (mSlotId + 1) + ": notifyCapabilitiesStatusChanged failed", e);
+        }
     }
 
     public void handleCallsChanged(ImsCallInfo[] calls) {
@@ -282,7 +289,8 @@ public final class M86MmTelFeature extends MmTelFeature
                     M86ImsCallSession.populateIncomingProfile(profile, info);
                     String localId = "m86-mt-" + mSlotId + "-" + mNextLocalId.getAndIncrement();
                     M86ImsCallSession incoming = new M86ImsCallSession(mSlotId, info.callId,
-                            localId, profile, true /* isIncoming */, mHalClient, this);
+                            localId, profile, true /* isIncoming */, mHalClient, mWorkerExecutor,
+                            this);
                     mSessions.add(incoming);
                     toNotifyIncoming.add(incoming);
                 }
@@ -303,7 +311,16 @@ public final class M86MmTelFeature extends MmTelFeature
             extras.putBoolean(EXTRA_IS_UNKNOWN_CALL, false);
             Log.i(TAG, "slot" + (mSlotId + 1) + ": notifyIncomingCall callId="
                     + incoming.getCallId());
-            notifyIncomingCall(incoming, extras);
+            try {
+                notifyIncomingCall(incoming, extras);
+            } catch (RuntimeException e) {
+                Log.e(TAG, "slot" + (mSlotId + 1)
+                        + ": notifyIncomingCall failed; rejecting MT call", e);
+                int cid = incoming.getHalCallId();
+                incoming.close();
+                mWorkerExecutor.execute(() -> mHalClient.reject(
+                        mSlotId, cid, ImsReasonInfo.CODE_LOCAL_INTERNAL_ERROR));
+            }
         }
 
         for (Runnable r : updates) {
@@ -339,10 +356,15 @@ public final class M86MmTelFeature extends MmTelFeature
     public void handleSrvccStateChanged(int srvccState) {
         Log.i(TAG, "slot" + (mSlotId + 1) + ": SRVCC state=" + srvccState);
         if (srvccState == SRVCC_HANDOVER_COMPLETED) {
-            // CS call tracker has taken over the active voice leg; drop IMS session references
-            // cleanly without sending an IMS hangup to CP.
+            // CS call tracker has taken over the active voice leg; detach and drop IMS sessions
+            // cleanly without sending an IMS hangup or callSessionTerminated.
+            List<M86ImsCallSession> snapshot;
             synchronized (mLock) {
+                snapshot = new ArrayList<>(mSessions);
                 mSessions.clear();
+            }
+            for (M86ImsCallSession s : snapshot) {
+                s.detachOnSrvccCompleted();
             }
         }
     }

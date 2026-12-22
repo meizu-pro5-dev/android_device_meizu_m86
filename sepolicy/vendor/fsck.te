@@ -2,7 +2,7 @@
 # Copyright (C) 2026 Meizu PRO 5 Mainline Project
 # SPDX-License-Identifier: Apache-2.0
 #
-# Allow e2fsck (fstab.m86 check flag) to verify and repair /efs (sda22) on boot.
+# Allow e2fsck (fstab.m86 check flag) to verify and repair /mnt/vendor/efs (sda22) on boot.
 #
 
 allow fsck m86_efs_block_device:blk_file rw_file_perms;

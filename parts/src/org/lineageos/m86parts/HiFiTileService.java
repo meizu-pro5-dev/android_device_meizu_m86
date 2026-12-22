@@ -5,28 +5,120 @@
 
 package org.lineageos.m86parts;
 
+import android.content.BroadcastReceiver;
+import android.content.Context;
+import android.content.Intent;
+import android.content.IntentFilter;
+import android.media.AudioDeviceCallback;
+import android.media.AudioDeviceInfo;
 import android.media.AudioManager;
+import android.media.AudioPlaybackConfiguration;
 import android.os.Handler;
 import android.os.Looper;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 
+import java.util.List;
+
 public class HiFiTileService extends TileService {
-    private static final long TOGGLE_REFRESH_DELAY_MS = 200;
+    private static final long RECONCILE_INTERVAL_MS = 1500L;
+
+    private boolean mListening;
+    private String mLastSnapshot;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final Runnable mUpdateRunnable = this::updateTile;
+    private final Runnable mReconcileRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!mListening) return;
+            updateTile();
+            mHandler.postDelayed(this, RECONCILE_INTERVAL_MS);
+        }
+    };
+    private final Runnable mControllerListener = () -> {
+        if (!mListening) return;
+        updateTile();
+        scheduleStaggeredRefresh();
+    };
+    private final AudioManager.OnModeChangedListener mModeChangedListener = mode -> {
+        if (!mListening) return;
+        updateTile();
+        scheduleStaggeredRefresh();
+    };
+    private final BroadcastReceiver mHeadsetReceiver = new BroadcastReceiver() {
+        @Override
+        public void onReceive(Context context, Intent intent) {
+            if (!mListening) return;
+            updateTile();
+            scheduleStaggeredRefresh();
+        }
+    };
+    private final AudioDeviceCallback mAudioDeviceCallback = new AudioDeviceCallback() {
+        @Override
+        public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
+            if (mListening && HiFiController.hasWiredAnalogOutput(addedDevices)) {
+                updateTile();
+                scheduleStaggeredRefresh();
+            }
+        }
+
+        @Override
+        public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
+            if (mListening && HiFiController.hasWiredAnalogOutput(removedDevices)) {
+                updateTile();
+                scheduleStaggeredRefresh();
+            }
+        }
+    };
+    private final AudioManager.AudioPlaybackCallback mAudioPlaybackCallback =
+            new AudioManager.AudioPlaybackCallback() {
+                @Override
+                public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
+                    if (mListening) {
+                        scheduleStaggeredRefresh();
+                    }
+                }
+            };
 
     @Override
     public void onStartListening() {
         super.onStartListening();
+        if (mListening) return;
+        mListening = true;
+        mLastSnapshot = null;
+        registerReceiver(
+                mHeadsetReceiver,
+                new IntentFilter(AudioManager.ACTION_HEADSET_PLUG),
+                Context.RECEIVER_NOT_EXPORTED);
+        HiFiController.addListener(mControllerListener);
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am != null) {
+            am.registerAudioDeviceCallback(mAudioDeviceCallback, mHandler);
+            am.registerAudioPlaybackCallback(mAudioPlaybackCallback, mHandler);
+            am.addOnModeChangedListener(getMainExecutor(), mModeChangedListener);
+        }
         updateTile();
+        mHandler.postDelayed(mReconcileRunnable, RECONCILE_INTERVAL_MS);
     }
 
     @Override
     public void onStopListening() {
         super.onStopListening();
-        mHandler.removeCallbacks(mUpdateRunnable);
+        mListening = false;
+        mHandler.removeCallbacksAndMessages(null);
+        HiFiController.removeListener(mControllerListener);
+        try {
+            unregisterReceiver(mHeadsetReceiver);
+        } catch (IllegalArgumentException ignored) {
+            // Receiver already unregistered.
+        }
+        AudioManager am = getSystemService(AudioManager.class);
+        if (am != null) {
+            am.unregisterAudioDeviceCallback(mAudioDeviceCallback);
+            am.unregisterAudioPlaybackCallback(mAudioPlaybackCallback);
+            am.removeOnModeChangedListener(mModeChangedListener);
+        }
     }
 
     @Override
@@ -37,8 +129,11 @@ public class HiFiTileService extends TileService {
         boolean next = !HiFiController.isEnabled(am);
         HiFiController.setEnabled(am, next);
         updateTile();
-        mHandler.removeCallbacks(mUpdateRunnable);
-        mHandler.postDelayed(mUpdateRunnable, TOGGLE_REFRESH_DELAY_MS);
+        scheduleStaggeredRefresh();
+    }
+
+    private void scheduleStaggeredRefresh() {
+        HiFiController.scheduleStaggeredRefresh(mHandler, mUpdateRunnable);
     }
 
     private void updateTile() {
@@ -46,19 +141,29 @@ public class HiFiTileService extends TileService {
         AudioManager am = getSystemService(AudioManager.class);
         if (tile == null || am == null) return;
 
-        boolean enabled = HiFiController.isEnabled(am);
-        boolean active = HiFiController.isActive(am);
-        String gainMode = HiFiController.getGainMode(am);
-        String effectiveGain = HiFiController.getEffectiveGain(am);
+        HiFiController.State state = HiFiController.readTileState(am);
+        boolean enabled = state.enabled;
+        boolean active = state.active;
+        boolean bypassed = HiFiController.isBypassedByCallOrRingtone(am);
+        String gainMode = state.gainMode;
+        String effectiveGain = state.effectiveGain;
+
+        String snapshot = enabled + "|" + active + "|" + bypassed + "|"
+                + gainMode + "|" + effectiveGain;
+        if (snapshot.equals(mLastSnapshot)) {
+            return;
+        }
+        mLastSnapshot = snapshot;
 
         tile.setLabel(getString(R.string.hifi_tile_label));
         tile.setState(enabled ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
-        tile.setSubtitle(formatSubtitle(enabled, active, gainMode, effectiveGain));
+        tile.setSubtitle(formatSubtitle(enabled, active, bypassed, gainMode, effectiveGain));
         tile.updateTile();
     }
 
     private String formatSubtitle(
-            boolean enabled, boolean active, String gainMode, String effectiveGain) {
+            boolean enabled, boolean active, boolean bypassed,
+            String gainMode, String effectiveGain) {
         if (!enabled) {
             return getString(R.string.hifi_tile_subtitle_off);
         }
@@ -78,6 +183,9 @@ public class HiFiTileService extends TileService {
                             ? R.string.hifi_tile_subtitle_active_auto_high
                             : R.string.hifi_tile_subtitle_active_auto_low);
             }
+        }
+        if (bypassed) {
+            return getString(R.string.hifi_tile_subtitle_bypassed);
         }
         switch (gainMode) {
             case HiFiController.GAIN_LINEOUT:

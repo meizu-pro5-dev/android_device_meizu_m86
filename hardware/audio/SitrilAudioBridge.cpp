@@ -148,15 +148,20 @@ int SitrilAudioBridge::callWithReconnectLocked(const char* opName,
 
     // Match Flyme 8 audio.primary.m86.so retry behavior: if SetAudioClock/SetAudioVolume
     // fails (e.g. RIL restarted and dropped the abstract socket), re-invoke Open() and retry once.
-    LOG(WARNING) << opName << " failed (ret=" << ret << "); reopening libsitril-audio and retrying";
+    LOG(WARNING) << opName << " failed (ret=" << ret << "); closing and reopening libsitril-audio";
     mConnected.store(false, std::memory_order_release);
+    // RilAudioApi::Open() is a no-op while the internal client handle is non-null,
+    // so close() is mandatory before reopening \0RIL-CLIENT after RIL/CP restarts.
+    (void)mBackend->close();
     if (mBackend->open() == kSitrilAudioOk) {
         mConnected.store(true, std::memory_order_release);
         (void)mBackend->registerEventCallback(this, &SitrilAudioBridge::onSitrilEvent);
         ret = fn();
         if (ret != kSitrilAudioOk) {
-            LOG(WARNING) << opName << " retry failed (ret=" << ret << ")";
+            LOG(WARNING) << opName << " retry failed (ret=" << ret
+                         << "); closing stale libsitril-audio handle";
             mConnected.store(false, std::memory_order_release);
+            (void)mBackend->close();
         }
     } else {
         LOG(WARNING) << opName << ": reconnect Open() failed (modem offline)";
@@ -239,7 +244,11 @@ void SitrilAudioBridge::resetConnectionState() {
     std::lock_guard<std::mutex> guard(mApiLock);
     mConnected.store(false, std::memory_order_release);
     mClockEnabled.store(false, std::memory_order_release);
+    mRingbackActive.store(false, std::memory_order_release);
     mOfflineLogged = false;
+    if (mBackend != nullptr) {
+        (void)mBackend->close();
+    }
 }
 
 int SitrilAudioBridge::onSitrilEvent(void* handle, int eventId, const void* data,

@@ -16,6 +16,7 @@ import android.media.AudioPlaybackConfiguration;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.text.TextUtils;
 
 import androidx.appcompat.app.AlertDialog;
 import androidx.preference.ListPreference;
@@ -33,10 +34,7 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
     private static final String PREF_GAIN = "hifi_gain";
     private static final String PREF_FILTER = "hifi_filter";
 
-    private static final long REFRESH_DELAY_MS = 150;
-    private static final long PLUG_REFRESH_DELAY_MS = 250;
-    private static final long HPDET_FOLLOWUP_DELAY_MS = 900;
-    private static final long HPDET_SLOW_FOLLOWUP_DELAY_MS = 3200;
+    private static final long RECONCILE_INTERVAL_MS = 1500L;
 
     private AudioManager mAudioManager;
     private SwitchPreferenceCompat mEnablePref;
@@ -44,35 +42,51 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
     private ListPreference mGainPref;
     private ListPreference mFilterPref;
     private AlertDialog mLineOutDialog;
+    private String mLastSnapshot;
 
     private final Handler mHandler = new Handler(Looper.getMainLooper());
     private final Runnable mRefreshRunnable = this::refreshState;
-    private final Runnable mHpdetFollowupRunnable = this::refreshState;
-    private final Runnable mHpdetSlowFollowupRunnable = this::refreshState;
+    private final Runnable mReconcileRunnable = new Runnable() {
+        @Override
+        public void run() {
+            if (!isAdded()) return;
+            refreshState();
+            mHandler.postDelayed(this, RECONCILE_INTERVAL_MS);
+        }
+    };
+    private final Runnable mControllerListener = () -> {
+        if (!isAdded()) return;
+        refreshState();
+        scheduleStaggeredRefresh();
+    };
+    private final AudioManager.OnModeChangedListener mModeChangedListener = mode -> {
+        if (!isAdded()) return;
+        refreshState();
+        scheduleStaggeredRefresh();
+    };
 
     private final BroadcastReceiver mHeadsetReceiver = new BroadcastReceiver() {
         @Override
         public void onReceive(Context context, Intent intent) {
-            scheduleRefresh(PLUG_REFRESH_DELAY_MS);
-            if (intent != null && intent.getIntExtra("state", 0) == 1) {
-                scheduleHpdetFollowup();
-            }
+            refreshState();
+            scheduleStaggeredRefresh();
         }
     };
 
     private final AudioDeviceCallback mAudioDeviceCallback = new AudioDeviceCallback() {
         @Override
         public void onAudioDevicesAdded(AudioDeviceInfo[] addedDevices) {
-            if (hasWiredAnalogOutput(addedDevices)) {
-                scheduleRefresh(PLUG_REFRESH_DELAY_MS);
-                scheduleHpdetFollowup();
+            if (HiFiController.hasWiredAnalogOutput(addedDevices)) {
+                refreshState();
+                scheduleStaggeredRefresh();
             }
         }
 
         @Override
         public void onAudioDevicesRemoved(AudioDeviceInfo[] removedDevices) {
-            if (hasWiredAnalogOutput(removedDevices)) {
-                scheduleRefresh(PLUG_REFRESH_DELAY_MS);
+            if (HiFiController.hasWiredAnalogOutput(removedDevices)) {
+                refreshState();
+                scheduleStaggeredRefresh();
             }
         }
     };
@@ -81,7 +95,7 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
             new AudioManager.AudioPlaybackCallback() {
                 @Override
                 public void onPlaybackConfigChanged(List<AudioPlaybackConfiguration> configs) {
-                    scheduleRefresh(PLUG_REFRESH_DELAY_MS);
+                    scheduleStaggeredRefresh();
                 }
             };
 
@@ -99,7 +113,7 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
             mEnablePref.setOnPreferenceChangeListener((pref, newValue) -> {
                 boolean enabled = Boolean.TRUE.equals(newValue);
                 HiFiController.setEnabled(mAudioManager, enabled);
-                scheduleRefresh(REFRESH_DELAY_MS);
+                scheduleStaggeredRefresh();
                 return true;
             });
         }
@@ -117,7 +131,7 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
                 }
                 HiFiController.setGainMode(mAudioManager, requestedMode);
                 updateGainSummary(requestedMode);
-                scheduleRefresh(REFRESH_DELAY_MS);
+                scheduleStaggeredRefresh();
                 return true;
             });
         }
@@ -127,7 +141,7 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
                 String filter = HiFiController.normalizeFilter(String.valueOf(newValue));
                 HiFiController.setFilter(mAudioManager, filter);
                 updateFilterSummary(filter);
-                scheduleRefresh(REFRESH_DELAY_MS);
+                scheduleStaggeredRefresh();
                 return true;
             });
         }
@@ -136,21 +150,27 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
     @Override
     public void onResume() {
         super.onResume();
+        mLastSnapshot = null;
         requireContext().registerReceiver(
                 mHeadsetReceiver,
                 new IntentFilter(AudioManager.ACTION_HEADSET_PLUG),
                 Context.RECEIVER_NOT_EXPORTED);
+        HiFiController.addListener(mControllerListener);
         if (mAudioManager != null) {
             mAudioManager.registerAudioDeviceCallback(mAudioDeviceCallback, mHandler);
             mAudioManager.registerAudioPlaybackCallback(mAudioPlaybackCallback, mHandler);
+            mAudioManager.addOnModeChangedListener(
+                    requireContext().getMainExecutor(), mModeChangedListener);
         }
         refreshState();
+        mHandler.postDelayed(mReconcileRunnable, RECONCILE_INTERVAL_MS);
     }
 
     @Override
     public void onPause() {
         super.onPause();
         mHandler.removeCallbacksAndMessages(null);
+        HiFiController.removeListener(mControllerListener);
         dismissLineOutDialog();
         try {
             requireContext().unregisterReceiver(mHeadsetReceiver);
@@ -160,19 +180,12 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
         if (mAudioManager != null) {
             mAudioManager.unregisterAudioDeviceCallback(mAudioDeviceCallback);
             mAudioManager.unregisterAudioPlaybackCallback(mAudioPlaybackCallback);
+            mAudioManager.removeOnModeChangedListener(mModeChangedListener);
         }
     }
 
-    private void scheduleRefresh(long delayMs) {
-        mHandler.removeCallbacks(mRefreshRunnable);
-        mHandler.postDelayed(mRefreshRunnable, delayMs);
-    }
-
-    private void scheduleHpdetFollowup() {
-        mHandler.removeCallbacks(mHpdetFollowupRunnable);
-        mHandler.removeCallbacks(mHpdetSlowFollowupRunnable);
-        mHandler.postDelayed(mHpdetFollowupRunnable, HPDET_FOLLOWUP_DELAY_MS);
-        mHandler.postDelayed(mHpdetSlowFollowupRunnable, HPDET_SLOW_FOLLOWUP_DELAY_MS);
+    private void scheduleStaggeredRefresh() {
+        HiFiController.scheduleStaggeredRefresh(mHandler, mRefreshRunnable);
     }
 
     private void showLineOutConfirmDialog() {
@@ -189,7 +202,7 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
                         mGainPref.setValue(HiFiController.GAIN_LINEOUT);
                         updateGainSummary(HiFiController.GAIN_LINEOUT);
                     }
-                    scheduleRefresh(REFRESH_DELAY_MS);
+                    scheduleStaggeredRefresh();
                 })
                 .show();
     }
@@ -206,31 +219,50 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
     private void refreshState() {
         if (!isAdded() || mAudioManager == null) return;
 
-        boolean enabled = HiFiController.isEnabled(mAudioManager);
-        boolean active = HiFiController.isActive(mAudioManager);
-        String gainMode = HiFiController.getGainMode(mAudioManager);
-        int impedanceOhms = HiFiController.getImpedanceOhms(mAudioManager);
-        String effectiveGain = HiFiController.getEffectiveGain(mAudioManager);
-        String filter = HiFiController.getFilter(mAudioManager);
+        HiFiController.State state = HiFiController.readAllState(mAudioManager);
+        boolean enabled = state.enabled;
+        boolean active = state.active;
+        boolean bypassed = HiFiController.isBypassedByCallOrRingtone(mAudioManager);
+        String gainMode = state.gainMode;
+        int impedanceOhms = state.impedanceOhms;
+        String effectiveGain = state.effectiveGain;
+        String filter = state.filter;
         boolean wiredConnected = HiFiController.isWiredHeadphoneConnected(mAudioManager);
 
+        String snapshot = enabled + "|" + active + "|" + bypassed + "|" + gainMode + "|"
+                + impedanceOhms + "|" + effectiveGain + "|" + filter + "|" + wiredConnected;
+        if (snapshot.equals(mLastSnapshot)) {
+            return;
+        }
+        mLastSnapshot = snapshot;
+
         if (mEnablePref != null) {
-            mEnablePref.setChecked(enabled);
+            if (mEnablePref.isChecked() != enabled) {
+                mEnablePref.setChecked(enabled);
+            }
             if (!enabled) {
                 mEnablePref.setSummary(R.string.hifi_enable_summary_off);
             } else if (active) {
                 mEnablePref.setSummary(R.string.hifi_enable_summary_active);
+            } else if (bypassed) {
+                mEnablePref.setSummary(R.string.hifi_enable_summary_bypassed);
             } else {
                 mEnablePref.setSummary(R.string.hifi_enable_summary_standby);
             }
         }
 
         if (mStatusPref != null) {
-            String stateText = getString(!enabled
-                    ? R.string.hifi_status_state_off
-                    : (active
-                            ? R.string.hifi_status_state_active
-                            : R.string.hifi_status_state_standby));
+            int stateResId;
+            if (!enabled) {
+                stateResId = R.string.hifi_status_state_off;
+            } else if (active) {
+                stateResId = R.string.hifi_status_state_active;
+            } else if (bypassed) {
+                stateResId = R.string.hifi_status_state_bypassed;
+            } else {
+                stateResId = R.string.hifi_status_state_standby;
+            }
+            String stateText = getString(stateResId);
             String impedanceText = formatImpedance(impedanceOhms, wiredConnected);
             String gainText = formatAppliedGain(
                     enabled, gainMode, effectiveGain, impedanceOhms, wiredConnected);
@@ -239,12 +271,16 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
         }
 
         if (mGainPref != null) {
-            mGainPref.setValue(gainMode);
+            if (!TextUtils.equals(mGainPref.getValue(), gainMode)) {
+                mGainPref.setValue(gainMode);
+            }
             updateGainSummary(gainMode);
         }
 
         if (mFilterPref != null) {
-            mFilterPref.setValue(filter);
+            if (!TextUtils.equals(mFilterPref.getValue(), filter)) {
+                mFilterPref.setValue(filter);
+            }
             updateFilterSummary(filter);
         }
     }
@@ -318,19 +354,5 @@ public class HiFiSettingsFragment extends PreferenceFragmentCompat {
                 mFilterPref.setSummary(R.string.hifi_filter_custom);
                 break;
         }
-    }
-
-    private static boolean hasWiredAnalogOutput(AudioDeviceInfo[] devices) {
-        if (devices == null) return false;
-        for (AudioDeviceInfo device : devices) {
-            if (!device.isSink()) continue;
-            int type = device.getType();
-            if (type == AudioDeviceInfo.TYPE_WIRED_HEADPHONES
-                    || type == AudioDeviceInfo.TYPE_WIRED_HEADSET
-                    || type == AudioDeviceInfo.TYPE_LINE_ANALOG) {
-                return true;
-            }
-        }
-        return false;
     }
 }

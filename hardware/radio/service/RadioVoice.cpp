@@ -76,7 +76,10 @@ ScopedAStatus RadioVoice::getCurrentCalls(int32_t serial) {
                         item.numberPresentation = c->numberPresentation;
                         item.name = SafeStr(c->name);
                         item.namePresentation = c->namePresentation;
-                        item.audioQuality = aidl_voice::AudioQuality::UNSPECIFIED;
+                        item.audioQuality = (c->isVoice != 0 &&
+                                             RilBridge::Instance().IsWbAmrActiveForSlot(slot))
+                                                    ? aidl_voice::AudioQuality::AMR_WB
+                                                    : aidl_voice::AudioQuality::UNSPECIFIED;
                         if (c->uusInfo) {
                             aidl_voice::UusInfo u;
                             u.uusType = c->uusInfo->uusType;
@@ -138,16 +141,16 @@ ScopedAStatus RadioVoice::emergencyDial(int32_t serial, const aidl_voice::Dial& 
                                         bool hasKnownUserIntentEmergency, bool isTesting) {
     (void)categories;
     (void)urns;
-    (void)routing;
     (void)hasKnownUserIntentEmergency;
-    (void)isTesting;
 
+    const bool useNormalCall =
+            isTesting || (routing == aidl_voice::EmergencyCallRouting::NORMAL);
     std::string addr = dialInfo.address;
     SitRilDial raw{
         .address = addr.data(),
         .clir = dialInfo.clir,
         .uusInfo = nullptr,
-        .callType = SIT_DIAL_CALL_TYPE_EMERGENCY,
+        .callType = useNormalCall ? SIT_DIAL_CALL_TYPE_VOICE : SIT_DIAL_CALL_TYPE_EMERGENCY,
     };
     auto r = GetResponse();
     RilBridge::Instance().SendRequest(
