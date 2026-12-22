@@ -11,10 +11,10 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 ## Currently Staged Build
 
-- **Kernel release:** `6.6.144-m86-a17+` (`#90`)
+- **Kernel release:** `6.6.144-m86-a17+` (`#91`)
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `33,312` B (`32.5 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / commits:** `android17-m86` @ `9cc1eb22c` (`5719a2695..9cc1eb22c` on top of earlier Phase 1–5 bring-up):
+- **Kernel branch / commits:** `android17-m86` @ `dd17ac93b` (`5719a2695..dd17ac93b` on top of earlier Phase 1–5 bring-up):
   - `457930bcd`: Panfrost priority scheduler (`js0_slots=2`, `smart_next=1`, RT FIFO `pan_js`, `SurfaceFlinger` KERNEL / `SystemUI`/`Trebuchet`/`Launcher3`/`MiuiHome`/`1.raster` HIGH), explicit-sync Vulkan `JS1 || JS0` overlap, `panfrost_mmu` subslot bound fix, `panfrost_reset()` orphaned `done_fence` `-ECANCELED` signaling & `JS_*_NEXT` MMIO serialization.
   - `79c60fcae`: DTS `opp-544MHz` MIF `11648000 kBps` & `opp-700/772MHz` INT `3304000 kBps`, `panfrost_devfreq` `16 ms` polling + clean `pd_g3d` autosuspend (`bus-mif` idle `543 MHz` under `powersave`), `SYSTEM_SLEEP_PM_OPS` S2R ICC/OPP release, `panfrost_gem_shrinker` `seeks * 4`.
   - `412014008`: Shrinker-backed pre-zeroed & PoC-cleaned page pools in `system_heap` (`48 MiB` cap) and `drm_gem_shmem_helper` (`64 MiB` cap, `32 MiB` prewarm).
@@ -22,14 +22,17 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
   - `8eaa7f806`: DRV260x haptics aligned with stock Flyme 3.10 Immersion TouchSense `init.seq` (`vib-rated-mv=1779`/0x51, `vib-overdrive-mv=3602`/0xA4, exit standby after `DEV_RESET` before programming 0x16/0x17, `CAL_COMP=0x06`, `CAL_BACK_EMF=0xFF`, `CTRL4=0x30`, `1000 us` LDO wake delay).
   - `dddaa1c7c`: PCIe ASPM L1/L1.2 (L1SS), LTR, and CLKPM on `15660000.pcie` (`l1ss_enable`/`link_debug` sysfs; `-35.4 mA` measured battery idle savings).
   - `9cc1eb22c`: `brcmfmac` `pm2_sleep_ret` negative-timeout `u32` cast fix (default `100 ms`, clamped `10..2000 ms`, synced on dongle init & post-join) + RO `pm_debug` wiphy sysfs (`-221.5..-223.6 mA` connected idle, `-196 mA` quiet tail).
+  - `4a059f296`: Drop stale `CLK_IS_CRITICAL` on `top_aclk_vpp0_400`/`top_aclk_vpp1_400` and `CLK_IGNORE_UNUSED` on `aclk_axius_usbdrd30x_fsys0x`.
+  - `8dda155ab`: Enable 50 ms runtime autosuspend on `dw_mmc-exynos` with S2R `resume_noirq` MMIO guard and `runtime_resume` restore.
+  - `dd17ac93b`: Safe Exynos 7420 USBDRD PHY `power_count` isolation + DWC3 exit/init ordering + `dwc3-exynos` runtime PM + remove `dis_u2_susphy_quirk`/`dis_enblslpm_quirk`.
 - **Image & TWRP headroom:** `Image` `17,117,192` B (`16.32 MiB`); BOOT headroom `8,044,536` B (`7.67 MiB`); conservative TWRP 32 MiB headroom `3.33 MiB`.
 - **Vermagic (all 61 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `17,117,192` | `ddb24674dc3d3c1df92f4d2203f867c380df04fd98492be0abb62b428b2bd30e` |
-| `exynos7420-m86.dtb` | `84,929` | `390e3f1381c0d179b3bb35292d9f1f1f14311db28cb63779a6d8172d7ffb59da` |
+| `Image` | `17,117,192` | `a0d725cd39578f8cabbef9f2996982e8d0837704a4bc8743da91187a0f6b67dd` |
+| `exynos7420-m86.dtb` | `84,856` | `1def69e8ae2b141c0e34251ef587dfe99876f761cd20ff5f1924d55f61380d89` |
 
 - **Modules (`modules/*.ko`):** `61` active modules from `out-kernel/modules.order` (`6,450,992` bytes total)
 - **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `a73f1d1a80449f9ab511dceb2e7f9ac64814fa4c150efac9796d3b7a4515d31b`
