@@ -122,7 +122,7 @@
 
     <!-- Haptics (TI DRV2605 EV_FF) -->
     <bool name="config_enableHapticTextHandle">true</bool>
-    <integer name="config_defaultVibrationAmplitude">166</integer>
+    <integer name="config_defaultVibrationAmplitude">255</integer>
 
     <!-- Finer ring & notification volume steps -->
     <integer name="config_audio_ring_vol_steps">15</integer>

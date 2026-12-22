@@ -186,20 +186,20 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
     uint16_t magnitude;
     switch (strength) {
         case EffectStrength::LIGHT:
-            magnitude = UINT16_MAX * 49 / 100;
-            break;
-        case EffectStrength::MEDIUM:
             magnitude = UINT16_MAX * 65 / 100;
             break;
+        case EffectStrength::MEDIUM:
+            magnitude = UINT16_MAX * 85 / 100;
+            break;
         case EffectStrength::STRONG:
-            magnitude = UINT16_MAX * 82 / 100;
+            magnitude = UINT16_MAX;
             break;
         default:
             return unsupported();
     }
 
     if (effect == Effect::DOUBLE_CLICK) {
-        static constexpr int32_t kPulseMs = 15;
+        static constexpr int32_t kPulseMs = 18;
         static constexpr int32_t kGapMs = 40;
         static constexpr int32_t kTotalMs = kPulseMs * 2 + kGapMs;
 
@@ -248,10 +248,10 @@ ndk::ScopedAStatus Vibrator::perform(Effect effect, EffectStrength strength,
     int32_t durationMs;
     switch (effect) {
         case Effect::TEXTURE_TICK:
-            durationMs = 8;
+            durationMs = 10;
             break;
         case Effect::TICK:
-            durationMs = 12;
+            durationMs = 15;
             break;
         case Effect::CLICK:
             durationMs = 20;
