@@ -11,26 +11,28 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 ## Currently Staged Build
 
-- **Kernel release:** `6.6.144-m86-a17+` (`#87`)
+- **Kernel release:** `6.6.144-m86-a17+` (`#90`)
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
-- **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `33,296` B (`32.5 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / commits:** `android17-m86` @ `8eaa7f806` (`5719a2695..8eaa7f806` on top of earlier Phase 1–5 bring-up):
+- **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `33,312` B (`32.5 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
+- **Kernel branch / commits:** `android17-m86` @ `9cc1eb22c` (`5719a2695..9cc1eb22c` on top of earlier Phase 1–5 bring-up):
   - `457930bcd`: Panfrost priority scheduler (`js0_slots=2`, `smart_next=1`, RT FIFO `pan_js`, `SurfaceFlinger` KERNEL / `SystemUI`/`Trebuchet`/`Launcher3`/`MiuiHome`/`1.raster` HIGH), explicit-sync Vulkan `JS1 || JS0` overlap, `panfrost_mmu` subslot bound fix, `panfrost_reset()` orphaned `done_fence` `-ECANCELED` signaling & `JS_*_NEXT` MMIO serialization.
   - `79c60fcae`: DTS `opp-544MHz` MIF `11648000 kBps` & `opp-700/772MHz` INT `3304000 kBps`, `panfrost_devfreq` `16 ms` polling + clean `pd_g3d` autosuspend (`bus-mif` idle `543 MHz` under `powersave`), `SYSTEM_SLEEP_PM_OPS` S2R ICC/OPP release, `panfrost_gem_shrinker` `seeks * 4`.
   - `412014008`: Shrinker-backed pre-zeroed & PoC-cleaned page pools in `system_heap` (`48 MiB` cap) and `drm_gem_shmem_helper` (`64 MiB` cap, `32 MiB` prewarm).
   - `cf9a279aa`: Bounded `1500 ms` `drm_atomic_helper` non-blocking fence wait, `M86_PANEL_EVENT_EARLY_PREPARE` parallel early touch wake (`~10 ms`, `0 ms` touch deadzone) + atomic `st_fts` IRQ balance, and `bq25890` 100% charge stability (`F_TERM_EN=1`, zero 5s charge/discharge oscillation).
   - `8eaa7f806`: DRV260x haptics aligned with stock Flyme 3.10 Immersion TouchSense `init.seq` (`vib-rated-mv=1779`/0x51, `vib-overdrive-mv=3602`/0xA4, exit standby after `DEV_RESET` before programming 0x16/0x17, `CAL_COMP=0x06`, `CAL_BACK_EMF=0xFF`, `CTRL4=0x30`, `1000 us` LDO wake delay).
+  - `dddaa1c7c`: PCIe ASPM L1/L1.2 (L1SS), LTR, and CLKPM on `15660000.pcie` (`l1ss_enable`/`link_debug` sysfs; `-35.4 mA` measured battery idle savings).
+  - `9cc1eb22c`: `brcmfmac` `pm2_sleep_ret` negative-timeout `u32` cast fix (default `100 ms`, clamped `10..2000 ms`, synced on dongle init & post-join) + RO `pm_debug` wiphy sysfs (`-221.5..-223.6 mA` connected idle, `-196 mA` quiet tail).
 - **Image & TWRP headroom:** `Image` `17,117,192` B (`16.32 MiB`); BOOT headroom `8,044,536` B (`7.67 MiB`); conservative TWRP 32 MiB headroom `3.33 MiB`.
 - **Vermagic (all 61 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `17,117,192` | `c30c37e18b5ce1662d499b6071984b13f4782dc50df6987dda47b796cb1c382a` |
+| `Image` | `17,117,192` | `ddb24674dc3d3c1df92f4d2203f867c380df04fd98492be0abb62b428b2bd30e` |
 | `exynos7420-m86.dtb` | `84,929` | `390e3f1381c0d179b3bb35292d9f1f1f14311db28cb63779a6d8172d7ffb59da` |
 
-- **Modules (`modules/*.ko`):** `61` active modules from `out-kernel/modules.order` (`6,446,152` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `8fa484df622f8ad57ef0bbad50978b51d06ff1512da9ebbad1b66f0f720777d3`
+- **Modules (`modules/*.ko`):** `61` active modules from `out-kernel/modules.order` (`6,450,992` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `a73f1d1a80449f9ab511dceb2e7f9ac64814fa4c150efac9796d3b7a4515d31b`
 
 ### Staged Module Checksums (sorted)
 
@@ -45,7 +47,7 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 | `brcmfmac-bca.ko` | `5,704` | `550365a5106066fe623305b0694ee0d4f70d31cddf6c415de5c211ec894a8721` |
 | `brcmfmac-cyw.ko` | `6,824` | `4e3aeacd21ba39ab1f014c0bcc02c1a95f1465ed749bb68aa06211bbf1dbdf47` |
 | `brcmfmac-wcc.ko` | `5,840` | `327f11a19bd6b284e8232ce74dcd34fb15fd0d889b705962363392f19f43c9af` |
-| `brcmfmac.ko` | `340,952` | `d0acb863509e6c3c1623a5fd47902a5755ed341c30001c54dd111a2a3e6d3f17` |
+| `brcmfmac.ko` | `345,792` | `f571c2f3b5e586d7611c32b4441168f34f009c732d6f8d29996afa9115cb6e51` |
 | `brcmutil.ko` | `16,792` | `a34b2c0f9a0f6e7012b987213a0579b65c9b6022c93901f5e72aead02b8494d4` |
 | `btbcm.ko` | `21,976` | `2f0b241c92ce834f8e3845732ffda1b6e37e209f3ab4e0b8e7abadc50395e0be` |
 | `cfg80211.ko` | `1,365,688` | `c7c32dfd9bca4ae8ef54d3b841141a61baedf60bba775ccd594fcd786742b0c8` |
