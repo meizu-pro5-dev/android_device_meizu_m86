@@ -11,10 +11,10 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 ## Currently Staged Build
 
-- **Kernel release:** `6.6.144-m86-a17+` (`#91`)
+- **Kernel release:** `6.6.144-m86-a17+` (`#93`)
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`out-kernel/vmlinux`):** `.relr.dyn` = `33,312` B (`32.5 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / commits:** `android17-m86` @ `dd17ac93b` (`5719a2695..dd17ac93b` on top of earlier Phase 1–5 bring-up):
+- **Kernel branch / commits:** `android17-m86` @ `f1e7113bc` (`5719a2695..f1e7113bc` on top of earlier Phase 1–5 bring-up):
   - `457930bcd`: Panfrost priority scheduler (`js0_slots=2`, `smart_next=1`, RT FIFO `pan_js`, `SurfaceFlinger` KERNEL / `SystemUI`/`Trebuchet`/`Launcher3`/`MiuiHome`/`1.raster` HIGH), explicit-sync Vulkan `JS1 || JS0` overlap, `panfrost_mmu` subslot bound fix, `panfrost_reset()` orphaned `done_fence` `-ECANCELED` signaling & `JS_*_NEXT` MMIO serialization.
   - `79c60fcae`: DTS `opp-544MHz` MIF `11648000 kBps` & `opp-700/772MHz` INT `3304000 kBps`, `panfrost_devfreq` `16 ms` polling + clean `pd_g3d` autosuspend (`bus-mif` idle `543 MHz` under `powersave`), `SYSTEM_SLEEP_PM_OPS` S2R ICC/OPP release, `panfrost_gem_shrinker` `seeks * 4`.
   - `412014008`: Shrinker-backed pre-zeroed & PoC-cleaned page pools in `system_heap` (`48 MiB` cap) and `drm_gem_shmem_helper` (`64 MiB` cap, `32 MiB` prewarm).
@@ -25,13 +25,14 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
   - `4a059f296`: Drop stale `CLK_IS_CRITICAL` on `top_aclk_vpp0_400`/`top_aclk_vpp1_400` and `CLK_IGNORE_UNUSED` on `aclk_axius_usbdrd30x_fsys0x`.
   - `8dda155ab`: Enable 50 ms runtime autosuspend on `dw_mmc-exynos` with S2R `resume_noirq` MMIO guard and `runtime_resume` restore.
   - `dd17ac93b`: Safe Exynos 7420 USBDRD PHY `power_count` isolation + DWC3 exit/init ordering + `dwc3-exynos` runtime PM + remove `dis_u2_susphy_quirk`/`dis_enblslpm_quirk`.
+  - `f1e7113bc`: UFS 2.0 active-mode Hibern8 + 50 ms clock gating (`UFSHCD_QUIRK_BROKEN_AUTO_HIBERN8`), clock-only `samsung_ufs_phy_clks_ctrl()` (all 4 PHY clocks), `dev_req_params` fix, ICC `800000 <-> 0 kBps` release, and `ufshcd_hold()` `current_work()` self-deadlock fix (`-58.5 mA` measured battery idle savings).
 - **Image & TWRP headroom:** `Image` `17,117,192` B (`16.32 MiB`); BOOT headroom `8,044,536` B (`7.67 MiB`); conservative TWRP 32 MiB headroom `3.33 MiB`.
 - **Vermagic (all 61 modules):** `6.6.144-m86-a17+ SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `17,117,192` | `a0d725cd39578f8cabbef9f2996982e8d0837704a4bc8743da91187a0f6b67dd` |
+| `Image` | `17,117,192` | `15dd7ebf851df848d459f1fe48569842e95db52f208639cf1407393154ef9cb5` |
 | `exynos7420-m86.dtb` | `84,856` | `1def69e8ae2b141c0e34251ef587dfe99876f761cd20ff5f1924d55f61380d89` |
 
 - **Modules (`modules/*.ko`):** `61` active modules from `out-kernel/modules.order` (`6,450,992` bytes total)
