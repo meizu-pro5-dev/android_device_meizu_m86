@@ -41,9 +41,6 @@ on init
     # Prevent RT wakeups from forcing schedutil to max OPP on Cortex-A57
     write /proc/sys/kernel/sched_util_clamp_min_rt_default 0
 
-    # Ensure kernel firmware loader always searches /vendor/firmware
-    write /sys/module/firmware_class/parameters/path /vendor/firmware
-
     # Support legacy storage symlinks
     symlink /sdcard /storage/sdcard0
 
@@ -124,21 +121,7 @@ on boot
     write /sys/class/leds/m86:white:breath/trigger none
     write /sys/class/leds/m86:white:breath/brightness 0
 
-    # Bluetooth RFKILL control for btlinux AIDL HAL
-    # With CONFIG_NFC_NXP_NCI_I2C=n (/dev/pn544 char driver), NFC no longer
-    # creates rfkill0, so Bluetooth is rfkill0 and WLAN is rfkill1 (keep
-    # rfkill0..rfkill2 permissions safe across kernel builds).
-    chown bluetooth bluetooth /dev/rfkill
-    chmod 0660 /dev/rfkill
-    chown bluetooth bluetooth /sys/class/rfkill/rfkill0/state
-    chown bluetooth bluetooth /sys/class/rfkill/rfkill0/type
-    chmod 0660 /sys/class/rfkill/rfkill0/state
-    chown bluetooth bluetooth /sys/class/rfkill/rfkill1/state
-    chown bluetooth bluetooth /sys/class/rfkill/rfkill1/type
-    chmod 0660 /sys/class/rfkill/rfkill1/state
-    chown bluetooth bluetooth /sys/class/rfkill/rfkill2/state
-    chown bluetooth bluetooth /sys/class/rfkill/rfkill2/type
-    chmod 0660 /sys/class/rfkill/rfkill2/state
+    # Bluetooth RFKILL ownership is managed by ueventd.m86.rc (/dev/rfkill and hci0/rfkill*).
     start m86_identity_bt
 
     # Battery fuel gauge (TI BQ27532) & Dual BQ25892 ChargingControl
@@ -183,7 +166,7 @@ on property:mmd.setup_complete=true
 service m86_identity_serial /vendor/bin/m86-identity serial
     class core
     user root
-    group root
+    group root shell
     oneshot
     disabled
     seclabel u:r:m86_identity:s0

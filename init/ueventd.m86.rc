@@ -17,6 +17,7 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 
 # Bluetooth RFKILL (btlinux AIDL HAL unblocks Bluetooth via /dev/rfkill)
 /dev/rfkill                                                   0660   bluetooth  bluetooth
+/sys/devices/platform/soc@0/11460000.serial/serial0/serial0-0/bluetooth/hci0/rfkill* state 0660 bluetooth bluetooth
 
 # NFC (NXP PN547/PN65T raw NCI char device -> android.hardware.nfc-service.nxp)
 /dev/pn544                                                    0660   nfc        nfc

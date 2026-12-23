@@ -6,3 +6,12 @@
 # Allow kernel firmware loader (request_firmware with firmware_class.path=/vendor/firmware)
 # to read vendor firmware blobs (ES705 DSP, BCM43455 Wi-Fi/BT, Exynos MFC).
 r_dir_file(kernel, vendor_firmware_file)
+
+# Allow exynos7420-memlat kernel worker to create/manage per-CPU ARMv8 PMU counters
+allow kernel self:perf_event cpu;
+
+# Allow Bluetooth krfcommd kernel thread to bind RFCOMM sockets (prevents -EACCES)
+allow kernel self:capability net_bind_service;
+
+# Allow kernel request_key() worker to search vendor_modprobe session keyring
+allow kernel vendor_modprobe:key search;

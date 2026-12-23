@@ -32,7 +32,7 @@
 
 using ::android::base::ReadFileToString;
 using ::android::base::unique_fd;
-using ::android::base::WriteStringToFile;
+using ::android::base::WriteFully;
 using namespace m86::identity;
 
 namespace {
@@ -169,13 +169,9 @@ int RunSerial() {
         LogKmsg(ANDROID_LOG_WARN, "failed setting ro.vendor.serialno");
     }
 
-    char existing[PROPERTY_VALUE_MAX] = {};
-    if (property_get("ro.serialno", existing, "") <= 0) {
-        (void)property_set("ro.serialno", res.serial.c_str());
-    }
-
     if (access(kUsbSerialPath, W_OK) == 0) {
-        if (!WriteStringToFile(res.serial, kUsbSerialPath)) {
+        unique_fd fd(open(kUsbSerialPath, O_WRONLY | O_TRUNC | O_CLOEXEC | O_NOFOLLOW));
+        if (!fd.ok() || !WriteFully(fd.get(), res.serial.data(), res.serial.size())) {
             LogKmsg(ANDROID_LOG_WARN, "failed writing %s: %s", kUsbSerialPath, strerror(errno));
         }
     }

@@ -29,3 +29,9 @@ allow hal_radio_default self:unix_stream_socket create_stream_socket_perms;
 # Read m86-cpboot state and publish WB-AMR voice call status to hal_audio_default
 get_prop(hal_radio_default, vendor_m86_modem_prop)
 set_prop(hal_radio_default, vendor_m86_audio_prop)
+
+# Legacy Flyme 8 libsitril.so probes AOSP-restricted default_prop (persist.debug_level,
+# radio.ril.reset_count) and /data/user_de/.../telephony.db; handled safely without granting access.
+dontaudit hal_radio_default default_prop:file read;
+dontaudit hal_radio_default default_prop:property_service set;
+dontaudit hal_radio_default system_userdir_file:dir search;

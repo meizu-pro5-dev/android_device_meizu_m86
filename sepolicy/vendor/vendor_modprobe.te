@@ -1,0 +1,7 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+# Allow vendor_modprobe to manage its session keyring during module loading
+allow vendor_modprobe self:key write;

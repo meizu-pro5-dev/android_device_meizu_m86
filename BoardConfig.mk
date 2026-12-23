@@ -129,7 +129,7 @@ BOARD_KERNEL_CMDLINE := \
     log_buf_len=4M \
     androidboot.hardware=m86 \
     androidboot.boot_devices=soc@0/15570000.ufs \
-    androidboot.selinux=permissive \
+    androidboot.selinux=enforcing \
     androidboot.init_fatal_reboot_target=recovery \
     androidboot.wificountrycode=US \
     firmware_class.path=/vendor/firmware \
@@ -216,10 +216,9 @@ ifeq ($(HOST_OS),linux)
   endif
 endif
 
-# SELinux (permissive during Phase 1/2 bring-up)
+# SELinux (Enforcing, full AOSP neverallow checks enabled)
 BOARD_VENDOR_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/vendor
 SYSTEM_EXT_PRIVATE_SEPOLICY_DIRS += $(DEVICE_PATH)/sepolicy/private
-SELINUX_IGNORE_NEVERALLOWS := true
 
 # Lineage Health AIDL HAL (ChargingControl over dual-BQ25892 m86-charger-main)
 # LineageOS 24.0 removed legacy TARGET_HEALTH_CHARGING_CONTROL_* Make flags in

@@ -178,8 +178,11 @@ PRODUCT_PACKAGES += \
     M86Parts \
     privapp-permissions-m86parts.xml
 
+# System-owned props (must live in /system/build.prop so init, not vendor_init, sets them under Enforcing)
 PRODUCT_SYSTEM_PROPERTIES += \
-    ro.audio.ihaladaptervendorextension_enabled=true
+    ro.audio.ihaladaptervendorextension_enabled=true \
+    ro.sf.blurs_are_expensive=0 \
+    persist.vendor.recovery_update=false
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/audio/audio_policy_configuration.xml:$(TARGET_COPY_OUT_VENDOR)/etc/audio_policy_configuration.xml \
@@ -197,8 +200,7 @@ PRODUCT_PACKAGES += \
     m86_c2_test
 
 PRODUCT_VENDOR_PROPERTIES += \
-    media.c2.hal.selection=aidl \
-    media.settings.xml=/vendor/etc/media_profiles_V1_0.xml
+    media.c2.hal.selection=aidl
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/media/media_codecs.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs.xml \

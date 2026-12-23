@@ -14,6 +14,7 @@ init_daemon_domain(m86_identity)
 
 # Read-only access to UFS private partition
 allow m86_identity block_device:dir r_dir_perms;
+allow m86_identity m86_private_block_device:lnk_file read;
 allow m86_identity m86_private_block_device:blk_file r_file_perms;
 
 # ConfigFS USB gadget serialnumber + kernel kmsg logging
@@ -24,12 +25,13 @@ allow m86_identity kmsg_device:chr_file w_file_perms;
 # Read-only sysfs discovery (brcmfmac uevent & onboard brcm,bcm4345c5 compatible)
 r_dir_file(m86_identity, sysfs)
 r_dir_file(m86_identity, sysfs_net)
+r_dir_file(m86_identity, sysfs_bluetooth_writable)
 
-# Wi-Fi SIOCSIFHWADDR, Bluetooth MGMT socket, and /dev/rfkill unblock
+# Wi-Fi SIOCSIFHWADDR/SIOCGIFHWADDR/SIOC{G,S}IFFLAGS, Bluetooth MGMT socket, and /dev/rfkill unblock
 allow m86_identity self:capability { net_admin net_raw };
 allow m86_identity self:udp_socket create_socket_perms;
+allowxperm m86_identity self:udp_socket ioctl { 0x8913 0x8914 0x8924 0x8927 };
 allow m86_identity self:bluetooth_socket { create bind read write setopt getopt };
 allow m86_identity m86_rfkill_device:chr_file rw_file_perms;
 
-get_prop(m86_identity, serialno_prop)
 set_prop(m86_identity, vendor_m86_serial_prop)

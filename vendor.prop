@@ -24,7 +24,6 @@ ro.minui.pixel_format=RGBX_8888
 # SurfaceFlinger / RenderEngine / HWUI (Mali-T760 Midgard; kept in vendor.prop for GSI)
 ro.surface_flinger.max_frame_buffer_acquired_buffers=3
 ro.surface_flinger.supports_background_blur=1
-ro.sf.blurs_are_expensive=0
 ro.zygote.disable_gl_preload=1
 debug.renderengine.backend?=skiaglthreaded
 debug.sf.predict_hwc_composition_strategy=0
@@ -51,8 +50,8 @@ debug.c2.use_dmabufheaps=1
 debug.stagefright.c2-poolmask=458752
 debug.stagefright.c2inputsurface=-1
 
-# Preserve TWRP on sda27 recovery partition (kept in vendor.prop for GSI)
-persist.vendor.recovery_update=false
+# Preserve TWRP on sda27 recovery partition (set via PRODUCT_SYSTEM_PROPERTIES in device.mk
+# because LineageOS labels persist.vendor.recovery_update as system_internal_prop).
 
 # Bluetooth (BCM43455 via btlinux AIDL HAL)
 bluetooth.device.class_of_device=90,2,12
