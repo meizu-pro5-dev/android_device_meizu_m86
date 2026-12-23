@@ -399,6 +399,36 @@ CONFIG_DEFAULT_FQ=y
 # ------------------------------------------------------------------------------
 CONFIG_VIDEO_SAMSUNG_S5P_JPEG=m
 
+# ------------------------------------------------------------------------------
+# 17. Phase 4-Sec-A (K15): Kernel Hardening & Android 17 Storage/MM Parity
+# ------------------------------------------------------------------------------
+# Stack canary, ARMv8.0 SW TTBR0 PAN, FORTIFY, hardened usercopy, SLUB freelist
+# hardening/randomization, zero-on-alloc, and low-overhead deferrable KFENCE.
+CONFIG_STACKPROTECTOR=y
+CONFIG_STACKPROTECTOR_STRONG=y
+CONFIG_ARM64_SW_TTBR0_PAN=y
+CONFIG_FORTIFY_SOURCE=y
+CONFIG_HARDENED_USERCOPY=y
+CONFIG_SLAB_FREELIST_HARDENED=y
+CONFIG_SLAB_FREELIST_RANDOM=y
+CONFIG_INIT_ON_ALLOC_DEFAULT_ON=y
+CONFIG_KFENCE=y
+CONFIG_KFENCE_SAMPLE_INTERVAL=500
+CONFIG_KFENCE_NUM_OBJECTS=63
+CONFIG_KFENCE_DEFERRABLE=y
+
+# Android uses tmpfs + ueventd for /dev (matches GKI; eliminates kdevtmpfs AVCs)
+CONFIG_DEVTMPFS=n
+CONFIG_DEVTMPFS_MOUNT=n
+
+# Android 17 filesystem, madvise THP, writeback throttling, UFS BSG, and io_uring
+CONFIG_UNICODE=y
+CONFIG_TRANSPARENT_HUGEPAGE=y
+CONFIG_TRANSPARENT_HUGEPAGE_MADVISE=y
+CONFIG_BLK_WBT=y
+CONFIG_SCSI_UFS_BSG=y
+CONFIG_IO_URING=y
+
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
 # uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.
 CONFIG_DEBUG_INFO_NONE=y
