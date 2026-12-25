@@ -114,6 +114,7 @@ namespace {
 
 constexpr uint32_t kContinuous = static_cast<uint32_t>(V1_0::SensorFlagBits::CONTINUOUS_MODE);
 constexpr uint32_t kOnChange = static_cast<uint32_t>(V1_0::SensorFlagBits::ON_CHANGE_MODE);
+constexpr uint32_t kOneShot = static_cast<uint32_t>(V1_0::SensorFlagBits::ONE_SHOT_MODE);
 constexpr uint32_t kWakeUp = static_cast<uint32_t>(V1_0::SensorFlagBits::WAKE_UP);
 
 constexpr double kGravity = 9.80665;
@@ -299,6 +300,7 @@ CwmcuHub::~CwmcuHub() {
     if (mThread.joinable()) mThread.join();
     {
         std::lock_guard<std::mutex> lock(mLock);
+        closeSmdEventFdLocked();
         disableBufferLocked();
     }
     if (mWakeFd >= 0) close(mWakeFd);
@@ -507,6 +509,15 @@ bool CwmcuHub::init(int32_t* nextHandle, std::vector<std::unique_ptr<SensorEndpo
     initSlot(kStepCounter, SensorType::STEP_COUNTER, "CWMCU Step Counter", 4294967295.0f, 1.0f,
              0.25f, 0, 0, kOnChange, nullptr, 1.0, "in_steps_input");
 
+    /* Hardware CWMCU FW 3.0 Significant Motion (id=16, NonWakeUpHandle, IRQ_GESTURE). */
+    const std::string smdEnAttr = "events/in_activity_thresh_rising_en";
+    if (access((mSysfsDir + "/" + smdEnAttr).c_str(), W_OK) == 0 &&
+        access(mDevNode.c_str(), R_OK) == 0) {
+        mSmdCapable = true;
+        initSlot(kSignificantMotion, SensorType::SIGNIFICANT_MOTION, "CWMCU Significant Motion",
+                 1.0f, 1.0f, 0.3f, -1, 0, kOneShot | kWakeUp, nullptr, 1.0, smdEnAttr.c_str());
+    }
+
     bool anyPresent = false;
     for (const auto& st : mSlots) {
         if (st.present) anyPresent = true;
@@ -554,6 +565,52 @@ void CwmcuHub::disableBufferLocked() {
     mRecordSize = 0;
 }
 
+bool CwmcuHub::openSmdEventFdLocked() {
+    if (!mSmdCapable) return false;
+    if (mSmdEventFd >= 0) return true;
+
+    const int devFd = open(mDevNode.c_str(), O_RDONLY | O_CLOEXEC);
+    if (devFd < 0) {
+        PLOG(WARNING) << "m86-cwmcu: cannot open " << mDevNode << " for SMD event fd";
+        return false;
+    }
+
+    int evFd = -1;
+    if (ioctl(devFd, IIO_GET_EVENT_FD_IOCTL, &evFd) < 0 || evFd < 0) {
+        PLOG(WARNING) << "m86-cwmcu: IIO_GET_EVENT_FD_IOCTL failed for SMD";
+        close(devFd);
+        return false;
+    }
+
+    const int flags = fcntl(evFd, F_GETFL, 0);
+    if (flags >= 0) {
+        (void)fcntl(evFd, F_SETFL, flags | O_NONBLOCK);
+    }
+    (void)fcntl(evFd, F_SETFD, FD_CLOEXEC);
+
+    if (!writeAttrLogged(mSysfsDir, "events/in_activity_thresh_rising_en", "1")) {
+        close(evFd);
+        close(devFd);
+        return false;
+    }
+
+    mSmdDevFd = devFd;
+    mSmdEventFd = evFd;
+    return true;
+}
+
+void CwmcuHub::closeSmdEventFdLocked() {
+    if (mSmdEventFd >= 0) {
+        writeAttrSilent(mSysfsDir, "events/in_activity_thresh_rising_en", "0");
+        close(mSmdEventFd);
+        mSmdEventFd = -1;
+    }
+    if (mSmdDevFd >= 0) {
+        close(mSmdDevFd);
+        mSmdDevFd = -1;
+    }
+}
+
 void CwmcuHub::writeRateAttr(const std::string& attr, int64_t periodNs) const {
     if (attr.empty() || periodNs <= 0) return;
 
@@ -582,7 +639,7 @@ void CwmcuHub::applySamplingRateLocked() {
     int64_t fastestNs = 0;
     for (size_t i = 0; i < kSlotCount; i++) {
         const Slot slot = static_cast<Slot>(i);
-        if (slot == kStepCounter) continue;
+        if (slot == kStepCounter || slot == kSignificantMotion) continue;
         if (!mSlots[i].enabled) continue;
         const int64_t minNs = static_cast<int64_t>(mSlots[i].info.minDelay) * 1000LL;
         const int64_t maxNs = static_cast<int64_t>(mSlots[i].info.maxDelay) * 1000LL;
@@ -704,7 +761,9 @@ Result CwmcuHub::activate(Slot slot, bool enable) {
             st.flushPending = 0;
         }
 
-        if (mHasBuffer) {
+        if (slot == kSignificantMotion) {
+            mSmdDirty = true;
+        } else if (mHasBuffer) {
             mBufferDirty = true;
         }
     }
@@ -718,6 +777,7 @@ Result CwmcuHub::batch(Slot slot, int64_t samplingPeriodNs) {
         std::lock_guard<std::mutex> lock(mLock);
         SlotState& st = mSlots[slot];
         if (!st.present) return Result::BAD_VALUE;
+        if (slot == kSignificantMotion) return Result::OK;
         if (st.info.minDelay > 0 && st.info.maxDelay > 0) {
             const int64_t minNs = static_cast<int64_t>(st.info.minDelay) * 1000LL;
             const int64_t maxNs = static_cast<int64_t>(st.info.maxDelay) * 1000LL;
@@ -737,7 +797,7 @@ Result CwmcuHub::flush(Slot slot) {
     {
         std::lock_guard<std::mutex> lock(mLock);
         SlotState& st = mSlots[slot];
-        if (!st.present || !st.enabled) return Result::BAD_VALUE;
+        if (!st.present || !st.enabled || slot == kSignificantMotion) return Result::BAD_VALUE;
         st.flushPending++;
     }
     wake();
@@ -899,6 +959,7 @@ void CwmcuHub::pollSysfsDue(int64_t nowNs, bool stepsOnly, std::vector<Event>* o
         std::lock_guard<std::mutex> lock(mLock);
         for (size_t i = 0; i < kSlotCount; i++) {
             const Slot slot = static_cast<Slot>(i);
+            if (slot == kSignificantMotion) continue;
             if (stepsOnly && slot != kStepCounter) continue;
             if (!stepsOnly && mBufferActive && isBufferedSlot(slot)) continue;
             const SlotState& st = mSlots[i];
@@ -968,6 +1029,7 @@ int CwmcuHub::computePollTimeoutMsLocked(int64_t nowNs, bool stepsOnly) const {
     int64_t minWaitNs = -1;
     for (size_t i = 0; i < kSlotCount; i++) {
         const Slot slot = static_cast<Slot>(i);
+        if (slot == kSignificantMotion) continue;
         if (stepsOnly && slot != kStepCounter) continue;
         if (!stepsOnly && mBufferActive && isBufferedSlot(slot)) continue;
         const SlotState& st = mSlots[i];
@@ -989,11 +1051,22 @@ void CwmcuHub::run() {
 
     while (!mStop) {
         int devFd = -1;
+        int smdFd = -1;
         bool bufferActive = false;
         bool needStepsPoll = false;
         int timeoutMs = -1;
         {
             std::lock_guard<std::mutex> lock(mLock);
+            if (mSmdDirty) {
+                mSmdDirty = false;
+                if (mSlots[kSignificantMotion].enabled) {
+                    if (!openSmdEventFdLocked()) {
+                        mSlots[kSignificantMotion].enabled = false;
+                    }
+                } else {
+                    closeSmdEventFdLocked();
+                }
+            }
             if (mBufferDirty) {
                 mBufferDirty = false;
                 mRateDirty = false;
@@ -1004,6 +1077,7 @@ void CwmcuHub::run() {
             }
             bufferActive = mBufferActive;
             devFd = bufferActive ? mDevFd : -1;
+            smdFd = mSmdEventFd;
             needStepsPoll = mSlots[kStepCounter].enabled && !isBufferedSlot(kStepCounter);
             const int64_t nowNs = android::elapsedRealtimeNano();
             if (bufferActive) {
@@ -1014,11 +1088,20 @@ void CwmcuHub::run() {
             }
         }
 
-        struct pollfd fds[2] = {
-                {mWakeFd, POLLIN, 0},
-                {devFd, POLLIN, 0},
-        };
-        const nfds_t nfds = (devFd >= 0) ? 2 : 1;
+        struct pollfd fds[3]{};
+        nfds_t nfds = 0;
+        const nfds_t wakeIdx = nfds;
+        fds[nfds++] = {mWakeFd, POLLIN, 0};
+        nfds_t bufIdx = 3;
+        if (devFd >= 0) {
+            bufIdx = nfds;
+            fds[nfds++] = {devFd, POLLIN, 0};
+        }
+        nfds_t smdIdx = 3;
+        if (smdFd >= 0) {
+            smdIdx = nfds;
+            fds[nfds++] = {smdFd, POLLIN, 0};
+        }
         const int rc = poll(fds, nfds, timeoutMs);
         if (rc < 0) {
             if (errno != EINTR) {
@@ -1028,17 +1111,53 @@ void CwmcuHub::run() {
             continue;
         }
 
-        if (fds[0].revents & POLLIN) {
+        if (fds[wakeIdx].revents & POLLIN) {
             drainEventFd(mWakeFd);
         }
 
         std::vector<Event> events;
-        if (devFd >= 0 && (fds[1].revents & POLLIN)) {
+        if (bufIdx < nfds && (fds[bufIdx].revents & POLLIN)) {
             readBufferRecords(devFd, &buf, &events);
         }
-        if (devFd >= 0 && (fds[1].revents & (POLLERR | POLLHUP | POLLNVAL))) {
-            LOG(WARNING) << "m86-cwmcu: kfifo poll error revents=" << fds[1].revents;
+        if (bufIdx < nfds && (fds[bufIdx].revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            LOG(WARNING) << "m86-cwmcu: kfifo poll error revents=" << fds[bufIdx].revents;
             usleep(100000);
+        }
+
+        std::vector<Event> smdEvents;
+        if (smdIdx < nfds && (fds[smdIdx].revents & POLLIN)) {
+            struct iio_event_data evData{};
+            for (;;) {
+                const ssize_t n = read(smdFd, &evData, sizeof(evData));
+                if (n < 0 && errno == EINTR) continue;
+                if (n < static_cast<ssize_t>(sizeof(evData))) {
+                    if (n < 0 && errno != EAGAIN) PLOG(ERROR) << "m86-cwmcu: SMD event read failed";
+                    break;
+                }
+                if (IIO_EVENT_CODE_EXTRACT_TYPE(evData.id) != IIO_EV_TYPE_THRESH) continue;
+
+                std::lock_guard<std::mutex> lock(mLock);
+                SlotState& st = mSlots[kSignificantMotion];
+                if (!st.enabled) continue;
+                Event e{};
+                e.sensorHandle = st.info.sensorHandle;
+                e.sensorType = SensorType::SIGNIFICANT_MOTION;
+                e.timestamp = monotonicTimestampLocked(kSignificantMotion, evData.timestamp);
+                e.u.scalar = 1.0f;
+                st.eventCount++;
+                st.enabled = false;
+                /* Kernel already disarmed MCU id=16; release event fd cleanly. */
+                closeSmdEventFdLocked();
+                smdEvents.push_back(e);
+                break;
+            }
+        }
+        if (smdIdx < nfds && (fds[smdIdx].revents & (POLLERR | POLLHUP | POLLNVAL))) {
+            std::lock_guard<std::mutex> lock(mLock);
+            if (mSmdEventFd == smdFd) {
+                LOG(WARNING) << "m86-cwmcu: SMD event fd error revents=" << fds[smdIdx].revents;
+                closeSmdEventFdLocked();
+            }
         }
 
         const int64_t nowNs = android::elapsedRealtimeNano();
@@ -1062,12 +1181,22 @@ void CwmcuHub::run() {
         if (!events.empty()) {
             mCallback->postEvents(events, /*wakeup=*/false);
         }
+        if (!smdEvents.empty()) {
+            mCallback->postEvents(smdEvents, /*wakeup=*/true);
+        }
     }
 }
 
 void CwmcuHub::dumpSlot(Slot slot, std::string* out) const {
     std::lock_guard<std::mutex> lock(mLock);
     const SlotState& st = mSlots[slot];
+    if (slot == kSignificantMotion) {
+        *out += StringPrintf(
+                "  [%d] %s (%s): mode=iio-event-oneshot enabled=%d events=%llu\n",
+                st.info.sensorHandle, st.info.name.c_str(), mSysfsDir.c_str(),
+                st.enabled ? 1 : 0, static_cast<unsigned long long>(st.eventCount));
+        return;
+    }
     *out += StringPrintf("  [%d] %s (%s): mode=%s enabled=%d periodMs=%.1f events=%llu",
                          st.info.sensorHandle, st.info.name.c_str(), mSysfsDir.c_str(),
                          (mHasBuffer && isBufferedSlot(slot)) ? "kfifo" : "sysfs-poll",

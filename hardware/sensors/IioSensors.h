@@ -86,7 +86,8 @@ class CwmcuHub {
         kGyro = 1,
         kMagn = 2,
         kStepCounter = 3,
-        kSlotCount = 4,
+        kSignificantMotion = 4,
+        kSlotCount = 5,
     };
 
     CwmcuHub(const std::string& sysfsDir, int devNum, SensorCallback* callback);
@@ -123,6 +124,8 @@ class CwmcuHub {
     void loadAvailableRates();
     bool reconfigureBufferLocked();
     void disableBufferLocked();
+    bool openSmdEventFdLocked();
+    void closeSmdEventFdLocked();
     void applySamplingRateLocked();
     void writeRateAttr(const std::string& attr, int64_t periodNs) const;
     bool isBufferedSlot(Slot slot) const;
@@ -149,6 +152,8 @@ class CwmcuHub {
     bool mBufferActive = false;
     bool mBufferDirty = false;
     bool mRateDirty = false;
+    bool mSmdCapable = false;
+    bool mSmdDirty = false;
     std::array<std::string, kSlotCount> mSlotRateAttr;
 
     std::vector<IioScanChannel> mAllScanChannels;
@@ -159,6 +164,8 @@ class CwmcuHub {
 
     mutable std::mutex mLock;
     int mDevFd = -1;
+    int mSmdDevFd = -1;
+    int mSmdEventFd = -1;
     int mWakeFd = -1;
     std::atomic<bool> mStop{false};
     std::thread mThread;

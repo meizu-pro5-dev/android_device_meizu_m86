@@ -141,6 +141,7 @@ firmware_directories /vendor/firmware/ /vendor/firmware/brcm/
 /sys/devices/platform/soc@0/13640000.i2c/i2c-*/*-003a/iio:device* scan_elements/in_magn_y_en         0664 system system
 /sys/devices/platform/soc@0/13640000.i2c/i2c-*/*-003a/iio:device* scan_elements/in_magn_z_en         0664 system system
 /sys/devices/platform/soc@0/13640000.i2c/i2c-*/*-003a/iio:device* scan_elements/in_timestamp_en      0664 system system
+/sys/devices/platform/soc@0/13640000.i2c/i2c-*/*-003a/iio:device* events/in_activity_thresh_rising_en 0664 system system
 /sys/devices/platform/soc@0/13690000.i2c/i2c-*/*-001e/iio:device* current_timestamp_clock            0664 system system
 /sys/devices/platform/soc@0/13690000.i2c/i2c-*/*-001e/iio:device* events/in_proximity_thresh_either_en    0664 system system
 /sys/devices/platform/soc@0/13690000.i2c/i2c-*/*-001e/iio:device* events/in_proximity_thresh_rising_en    0664 system system
