@@ -18,11 +18,13 @@
     <bool name="config_useDevInputEventForAudioJack">true</bool>
 
     <!-- Display backlight & AMOLED nits curve (5.7" 1080x1920 Samsung S6E3FA3 AMOLED).
-         Paired with /vendor/etc/displayconfig/display_id_0.xml (bl 0..255 normal 2..350 nits,
+         Paired with /vendor/etc/displayconfig/display_id_0.xml (bl 1..255 normal 2..350 nits,
          bl 256..300 native HBM 350..500 nits) and ISL29125 auto-range ALS. -->
     <bool name="config_automatic_brightness_available">true</bool>
     <integer name="config_screenBrightnessSettingMinimum">1</integer>
     <integer name="config_screenBrightnessSettingMaximum">255</integer>
+    <item name="config_screenBrightnessSettingMinimumFloat" format="float" type="dimen">0.004</item>
+    <item name="config_screenBrightnessSettingMaximumFloat" format="float" type="dimen">1.0</item>
     <integer name="config_screenBrightnessSettingDefault">77</integer>
     <integer name="config_screenBrightnessDoze">20</integer>
     <integer name="config_screenBrightnessDim">10</integer>
