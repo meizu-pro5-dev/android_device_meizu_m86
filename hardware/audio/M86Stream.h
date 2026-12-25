@@ -113,7 +113,7 @@ class M86Stream : public StreamAlsa {
     OutputRoute consumeDesiredOutputRoute();
     bool needsHardwareReconcile(OutputRoute targetRoute) const;
     void requestReconcile() { mNeedsReconcile.store(true, std::memory_order_release); }
-    bool yieldHardwareForArbitration(StreamPlaybackMode newMode);
+    bool yieldHardwareForArbitration(StreamPlaybackMode newMode, bool keepHifiRoute = false);
     bool yieldInputHardwareForVoiceCall();
     ::android::status_t applyArbitratedStart(StreamPlaybackMode newMode, OutputRoute targetRoute);
     ::android::status_t stopHardware(bool isShutdown);

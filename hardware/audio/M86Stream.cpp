@@ -7,6 +7,8 @@
 
 #include "M86Stream.h"
 
+#include <sched.h>
+
 #include <algorithm>
 #include <cmath>
 #include <cstring>
@@ -35,6 +37,21 @@ constexpr int kAlsaReadWriteRetries = 3;
 // so analog switch / DAC soft-ramp finishes cleanly without audible pop.
 constexpr auto kHifiSwitchSettleDelay = std::chrono::milliseconds(15);
 constexpr int32_t kNonHwPacedLatencyMs = 20;
+
+void ensureAudioWorkerRealtime(OutputStreamRole role) {
+    thread_local bool attempted = false;
+    if (attempted) return;
+    attempted = true;
+    struct sched_param param{};
+    param.sched_priority = 2;  // within rlimit rtprio 10 10 in .rc
+    if (sched_setscheduler(0, SCHED_FIFO | SCHED_RESET_ON_FORK, &param) == 0) {
+        LOG(INFO) << "Promoted M86Stream worker thread (role=" << toString(role)
+                  << ") to SCHED_FIFO prio=" << param.sched_priority;
+    } else {
+        PLOG(WARNING) << "Failed to promote M86Stream worker thread (role=" << toString(role)
+                      << ") to SCHED_FIFO";
+    }
+}
 
 M86PcmFormat pcmFormatToLogical(const std::optional<struct pcm_config>& cfg) {
     if (!cfg.has_value()) {
@@ -261,16 +278,21 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
 
     // Phase 1: Yield every losing peer BEFORE the winner opens its ALSA substream,
     // eliminating single-substream -EBUSY collisions on both hw:0,1 and hw:0,0.
+    // Keep ES9018K2M routed & warm across HEADPHONE_HIFI -> HEADPHONE_HIFI handoffs.
+    const bool keepHifiRoute =
+            (decisions[callerIdx].mode == StreamPlaybackMode::HARDWARE &&
+             arbIn[callerIdx].desiredRoute == OutputRoute::HEADPHONE_HIFI);
     bool yieldedAnyHw = false;
     for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
         if (i == callerIdx || livePeers[i] == nullptr) {
             continue;
         }
         if (arbIn[i].active && decisions[i].mode != StreamPlaybackMode::HARDWARE) {
-            yieldedAnyHw |= livePeers[i]->yieldHardwareForArbitration(decisions[i].mode);
+            yieldedAnyHw |=
+                    livePeers[i]->yieldHardwareForArbitration(decisions[i].mode, keepHifiRoute);
         }
     }
-    if (yieldedAnyHw) {
+    if (yieldedAnyHw && !keepHifiRoute) {
         std::this_thread::sleep_for(kHifiSwitchSettleDelay);
     }
 
@@ -475,7 +497,7 @@ void M86Stream::publishHwStateLocked() {
     mHwStateSnapshot.store(packed, std::memory_order_release);
 }
 
-bool M86Stream::yieldHardwareForArbitration(StreamPlaybackMode newMode) {
+bool M86Stream::yieldHardwareForArbitration(StreamPlaybackMode newMode, bool keepHifiRoute) {
     if (mIsInput) return false;
     std::lock_guard<std::mutex> ioGuard(mStreamIoLock);
     const bool hadHardware =
@@ -486,10 +508,13 @@ bool M86Stream::yieldHardwareForArbitration(StreamPlaybackMode newMode) {
         return false;
     }
 
+    const bool disableRouterRoute =
+            !(keepHifiRoute && mActiveOutputRoute == OutputRoute::HEADPHONE_HIFI);
     LOG(INFO) << "Yielding hardware for role=" << toString(mRole)
               << " (was route=" << toString(mActiveOutputRoute)
-              << ", mode=" << toString(mPlaybackMode) << " -> " << toString(newMode) << ")";
-    closeOutputHardwareLocked(/*disableRouterRoute=*/true);
+              << ", mode=" << toString(mPlaybackMode) << " -> " << toString(newMode)
+              << ", disableRouter=" << disableRouterRoute << ")";
+    closeOutputHardwareLocked(disableRouterRoute);
     mPlaybackMode = newMode;
     mOverlayLogActive = false;
     mPaceResetRequested.store(true, std::memory_order_release);
@@ -695,7 +720,8 @@ void M86Stream::closeOutputHardwareLocked(bool disableRouterRoute) {
     }
 
     const uint32_t periodSize = hardwarePeriodSizeForRate(hwCfg.rate);
-    const size_t hwBufferFrames = static_cast<size_t>(periodSize) * kHwPeriodCount;
+    const uint32_t periodCount = (mRole == OutputStreamRole::PRIMARY) ? kHwPeriodCount : 6u;
+    const size_t hwBufferFrames = static_cast<size_t>(periodSize) * periodCount;
 
     const alsa::DeviceProfile profile{
             .card = M86AudioRouter::kAlsaCard,
@@ -779,7 +805,7 @@ void M86Stream::closeOutputHardwareLocked(bool disableRouterRoute) {
               << ", rate=" << mSampleRate << ", hwRate=" << mActiveHwRate
               << ", fmt=" << toString(mLogicalFormat)
               << ", hwFmt=" << (mActiveHwFormat == PCM_FORMAT_S24_LE ? "S24_LE" : "S16_LE")
-              << ", period=" << periodSize << "x" << kHwPeriodCount << ")";
+              << ", period=" << periodSize << "x" << periodCount << ")";
     return ::android::OK;
 }
 
@@ -942,6 +968,7 @@ std::vector<alsa::DeviceProfile> M86Stream::getDeviceProfiles() {
         std::lock_guard<std::mutex> ioGuard(mStreamIoLock);
         return startInputLocked();
     }
+    ensureAudioWorkerRealtime(mRole);
     return mArbiter->reconcileAndStart(this);
 }
 
@@ -1193,6 +1220,7 @@ void M86Stream::paceNonHardwareTransfer(size_t frameCount, bool isOverlay,
     }
 
     // Output path: reconcile outside mStreamIoLock whenever route or arbitration state changed.
+    ensureAudioWorkerRealtime(mRole);
     if (mRouteDirty.load(std::memory_order_acquire) ||
         mNeedsReconcile.load(std::memory_order_acquire)) {
         if (::android::status_t status = mArbiter->reconcileAndStart(this);
