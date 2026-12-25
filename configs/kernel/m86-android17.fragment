@@ -36,7 +36,8 @@ CONFIG_VT_CONSOLE=n
 CONFIG_DRM_FBDEV_EMULATION=n
 CONFIG_FRAMEBUFFER_CONSOLE=n
 CONFIG_AUTOFS_FS=n
-CONFIG_BINFMT_MISC=n
+# Enabled for DroidSpace cross-arch container support (e.g. qemu-user-static)
+CONFIG_BINFMT_MISC=y
 CONFIG_ISO9660_FS=n
 CONFIG_NTFS3_FS=n
 CONFIG_NETWORK_FILESYSTEMS=n
@@ -417,8 +418,10 @@ CONFIG_KFENCE_SAMPLE_INTERVAL=500
 CONFIG_KFENCE_NUM_OBJECTS=63
 CONFIG_KFENCE_DEFERRABLE=y
 
-# Android uses tmpfs + ueventd for /dev (matches GKI; eliminates kdevtmpfs AVCs)
-CONFIG_DEVTMPFS=n
+# Android still uses tmpfs + ueventd for root /dev (DEVTMPFS_MOUNT=n keeps
+# zero kdevtmpfs AVCs), while DEVTMPFS=y allows DroidSpace containers to mount
+# devtmpfs inside isolated mount namespaces.
+CONFIG_DEVTMPFS=y
 CONFIG_DEVTMPFS_MOUNT=n
 
 # Android 17 filesystem, madvise THP, writeback throttling, UFS BSG, and io_uring
@@ -432,3 +435,16 @@ CONFIG_IO_URING=y
 # Note: CONFIG_DEBUG_INFO_BTF requires pahole >= 1.21 and adds ~4-5 MiB to
 # uncompressed Image. Keep disabled unless CO-RE BTF relocations are needed.
 CONFIG_DEBUG_INFO_NONE=y
+
+# ------------------------------------------------------------------------------
+# 18. DPM Watchdog Margin & DroidSpace Container Support
+# ------------------------------------------------------------------------------
+# Match mainline default (12 s) so transient UFS/Wi-Fi resume retries cannot
+# trigger a premature 5 s DPM watchdog kernel panic.
+CONFIG_DPM_WATCHDOG=y
+CONFIG_DPM_WATCHDOG_TIMEOUT=12
+
+# DroidSpace Linux container parity (namespaces, network virtual links, binfmt)
+CONFIG_TIME_NS=y
+CONFIG_MACVLAN=y
+CONFIG_IPVLAN=y
