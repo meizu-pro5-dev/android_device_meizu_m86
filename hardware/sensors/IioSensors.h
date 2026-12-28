@@ -86,8 +86,9 @@ class CwmcuHub {
         kGyro = 1,
         kMagn = 2,
         kStepCounter = 3,
-        kSignificantMotion = 4,
-        kSlotCount = 5,
+        kStepDetector = 4,
+        kSignificantMotion = 5,
+        kSlotCount = 6,
     };
 
     CwmcuHub(const std::string& sysfsDir, int devNum, SensorCallback* callback);

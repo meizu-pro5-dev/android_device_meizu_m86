@@ -1,0 +1,4 @@
+service vendor.memtrack-m86 /vendor/bin/hw/android.hardware.memtrack-service.m86
+    class hal
+    user nobody
+    group system

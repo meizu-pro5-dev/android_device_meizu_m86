@@ -92,12 +92,14 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/idc/Meizu_PRO_5_ST_FTS.idc:$(TARGET_COPY_OUT_VENDOR)/usr/idc/Meizu_PRO_5_ST_FTS.idc
 
 # Graphics: minigbm (AIDL IAllocator V3 + native mapper@5.0 + CrOS gralloc0 for Mesa u_gralloc) + drm_hwcomposer (AIDL HWC3 V5)
+# + custom PRO 5 AIDL IMemtrack V1 (Panfrost panfrost_meminfo).
 # Mesa3D Panfrost EGL/GLES3.1 + panvk-v5 Vulkan 1.3 libraries are pulled in by vendor/meizu/m86/mesa/mesa.mk.
 PRODUCT_PACKAGES += \
     android.hardware.graphics.allocator-service.minigbm \
     mapper.minigbm \
     gralloc.minigbm \
     android.hardware.composer.hwc3-service.drm \
+    android.hardware.memtrack-service.m86 \
     libdrm
 
 # Native Android 17 DisplayDeviceConfig (S6E3FA3 calibrated brightness curve, HBM & auto-brightness)
@@ -110,8 +112,10 @@ PRODUCT_PACKAGES += \
     vendor.lineage.health-service.default
 
 # Power (Pixel AIDL IPower V7 + libperfmgr + ADPF tuned for PRO 5 policy0/policy4 topology)
+# plus custom PRO 5 AIDL IPowerStats V2 (cpuidle/devfreq/S2R + BQ27532 energy meter)
 PRODUCT_PACKAGES += \
-    android.hardware.power-service.pixel-libperfmgr
+    android.hardware.power-service.pixel-libperfmgr \
+    android.hardware.power.stats-service.m86
 
 PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/power/powerhint.json:$(TARGET_COPY_OUT_VENDOR)/etc/powerhint.json
@@ -206,6 +210,7 @@ PRODUCT_COPY_FILES += \
     $(LOCAL_PATH)/configs/media/media_codecs.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs.xml \
     $(LOCAL_PATH)/configs/media/media_codecs_c2.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_codecs_c2.xml \
     $(LOCAL_PATH)/configs/media/media_profiles_V1_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_V1_0.xml \
+    $(LOCAL_PATH)/configs/media/media_profiles_V1_0.xml:$(TARGET_COPY_OUT_VENDOR)/etc/media_profiles_vendor.xml \
     $(LOCAL_PATH)/configs/seccomp/android.hardware.media.c2-extended-seccomp_policy:$(TARGET_COPY_OUT_VENDOR)/etc/seccomp_policy/android.hardware.media.c2-extended-seccomp_policy
 
 # Camera (Sony IMX230 rear + OmniVision OV5670 front + LM3644 flash, pure-AIDL ICameraProvider)
@@ -301,6 +306,7 @@ PRODUCT_COPY_FILES += \
     frameworks/native/data/etc/android.hardware.sensor.light.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.light.xml \
     frameworks/native/data/etc/android.hardware.sensor.proximity.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.proximity.xml \
     frameworks/native/data/etc/android.hardware.sensor.stepcounter.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.stepcounter.xml \
+    frameworks/native/data/etc/android.hardware.sensor.stepdetector.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.hardware.sensor.stepdetector.xml \
     frameworks/native/data/etc/android.software.freeform_window_management.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.freeform_window_management.xml \
     frameworks/native/data/etc/android.software.picture_in_picture.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.picture_in_picture.xml \
     frameworks/native/data/etc/android.software.midi.xml:$(TARGET_COPY_OUT_VENDOR)/etc/permissions/android.software.midi.xml \

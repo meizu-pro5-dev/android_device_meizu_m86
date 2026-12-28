@@ -1,0 +1,50 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+cc_library_static {
+    name: "libm86_powerstats_core",
+    host_supported: true,
+    vendor_available: true,
+    srcs: [
+        "PowerStatsCollectors.cpp",
+    ],
+    export_include_dirs: ["."],
+    shared_libs: [
+        "libbase",
+    ],
+}
+
+cc_binary {
+    name: "android.hardware.power.stats-service.m86",
+    relative_install_path: "hw",
+    vendor: true,
+    init_rc: ["android.hardware.power.stats-service.m86.rc"],
+    vintf_fragments: ["android.hardware.power.stats-service.m86.xml"],
+    srcs: [
+        "PowerStats.cpp",
+        "service.cpp",
+    ],
+    static_libs: [
+        "libm86_powerstats_core",
+    ],
+    shared_libs: [
+        "libbase",
+        "libbinder_ndk",
+        "android.hardware.power.stats-V2-ndk",
+    ],
+}
+
+cc_test_host {
+    name: "m86_powerstats_test",
+    srcs: [
+        "PowerStatsTest.cpp",
+    ],
+    static_libs: [
+        "libm86_powerstats_core",
+    ],
+    shared_libs: [
+        "libbase",
+    ],
+}

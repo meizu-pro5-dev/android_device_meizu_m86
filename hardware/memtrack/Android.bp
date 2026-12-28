@@ -1,0 +1,50 @@
+//
+// Copyright (C) 2026 Meizu PRO 5 Mainline Project
+// SPDX-License-Identifier: Apache-2.0
+//
+
+cc_library_static {
+    name: "libm86_memtrack_core",
+    host_supported: true,
+    vendor_available: true,
+    srcs: [
+        "MemtrackParser.cpp",
+    ],
+    export_include_dirs: ["."],
+    shared_libs: [
+        "libbase",
+    ],
+}
+
+cc_binary {
+    name: "android.hardware.memtrack-service.m86",
+    relative_install_path: "hw",
+    vendor: true,
+    init_rc: ["android.hardware.memtrack-service.m86.rc"],
+    vintf_fragments: ["android.hardware.memtrack-service.m86.xml"],
+    srcs: [
+        "Memtrack.cpp",
+        "service.cpp",
+    ],
+    static_libs: [
+        "libm86_memtrack_core",
+    ],
+    shared_libs: [
+        "libbase",
+        "libbinder_ndk",
+        "android.hardware.memtrack-V1-ndk",
+    ],
+}
+
+cc_test_host {
+    name: "m86_memtrack_test",
+    srcs: [
+        "MemtrackTest.cpp",
+    ],
+    static_libs: [
+        "libm86_memtrack_core",
+    ],
+    shared_libs: [
+        "libbase",
+    ],
+}

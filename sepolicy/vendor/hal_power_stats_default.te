@@ -1,0 +1,14 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+
+allow hal_power_stats_default sysfs_devices_system_cpu:dir r_dir_perms;
+allow hal_power_stats_default sysfs_devices_system_cpu:file r_file_perms;
+allow hal_power_stats_default sysfs_devfreq:dir r_dir_perms;
+allow hal_power_stats_default sysfs_devfreq:file r_file_perms;
+allow hal_power_stats_default sysfs_batteryinfo:dir r_dir_perms;
+allow hal_power_stats_default sysfs_batteryinfo:file r_file_perms;
+allow hal_power_stats_default sysfs_batteryinfo:lnk_file r_file_perms;
+allow hal_power_stats_default sysfs_suspend_stats:dir r_dir_perms;
+allow hal_power_stats_default sysfs_suspend_stats:file r_file_perms;

@@ -1,0 +1,4 @@
+service vendor.power.stats-m86 /vendor/bin/hw/android.hardware.power.stats-service.m86
+    class hal
+    user system
+    group system

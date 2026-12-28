@@ -6,6 +6,7 @@
 # DRM / KMS (DECON7 exynos-drm) & Mali-T760 (Panfrost) uevent for libdrm
 genfscon sysfs /devices/platform/exynos-drm/uevent                                           u:object_r:sysfs_gpu:s0
 genfscon sysfs /devices/platform/soc@0/14ac0000.gpu/uevent                                   u:object_r:sysfs_gpu:s0
+genfscon sysfs /devices/platform/soc@0/14ac0000.gpu/panfrost_meminfo                         u:object_r:sysfs_gpu:s0
 
 # Panel backlight (m86-panel + /sys/class/backlight discovery), ST FTS DT2W, FPC1155 mBack, and LED (TI LP5562)
 genfscon sysfs /class/backlight                                                              u:object_r:sysfs_m86_light:s0

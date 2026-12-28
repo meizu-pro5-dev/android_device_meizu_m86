@@ -115,6 +115,8 @@ namespace {
 constexpr uint32_t kContinuous = static_cast<uint32_t>(V1_0::SensorFlagBits::CONTINUOUS_MODE);
 constexpr uint32_t kOnChange = static_cast<uint32_t>(V1_0::SensorFlagBits::ON_CHANGE_MODE);
 constexpr uint32_t kOneShot = static_cast<uint32_t>(V1_0::SensorFlagBits::ONE_SHOT_MODE);
+constexpr uint32_t kSpecialReporting =
+        static_cast<uint32_t>(V1_0::SensorFlagBits::SPECIAL_REPORTING_MODE);
 constexpr uint32_t kWakeUp = static_cast<uint32_t>(V1_0::SensorFlagBits::WAKE_UP);
 
 constexpr double kGravity = 9.80665;
@@ -509,6 +511,10 @@ bool CwmcuHub::init(int32_t* nextHandle, std::vector<std::unique_ptr<SensorEndpo
     initSlot(kStepCounter, SensorType::STEP_COUNTER, "CWMCU Step Counter", 4294967295.0f, 1.0f,
              0.25f, 0, 0, kOnChange, nullptr, 1.0, "in_steps_input");
 
+    initSlot(kStepDetector, SensorType::STEP_DETECTOR, "CWMCU Step Detector", 1.0f, 1.0f, 0.25f,
+             0, 0, kSpecialReporting, nullptr, 1.0,
+             "in_steps_input");
+
     /* Hardware CWMCU FW 3.0 Significant Motion (id=16, NonWakeUpHandle, IRQ_GESTURE). */
     const std::string smdEnAttr = "events/in_activity_thresh_rising_en";
     if (access((mSysfsDir + "/" + smdEnAttr).c_str(), W_OK) == 0 &&
@@ -639,7 +645,7 @@ void CwmcuHub::applySamplingRateLocked() {
     int64_t fastestNs = 0;
     for (size_t i = 0; i < kSlotCount; i++) {
         const Slot slot = static_cast<Slot>(i);
-        if (slot == kStepCounter || slot == kSignificantMotion) continue;
+        if (slot == kStepCounter || slot == kStepDetector || slot == kSignificantMotion) continue;
         if (!mSlots[i].enabled) continue;
         const int64_t minNs = static_cast<int64_t>(mSlots[i].info.minDelay) * 1000LL;
         const int64_t maxNs = static_cast<int64_t>(mSlots[i].info.maxDelay) * 1000LL;
@@ -680,7 +686,9 @@ bool CwmcuHub::reconfigureBufferLocked() {
         if (StartsWith(ch.name, "in_accel_")) return mSlots[kAccel].enabled;
         if (StartsWith(ch.name, "in_anglvel_")) return mSlots[kGyro].enabled;
         if (StartsWith(ch.name, "in_magn_")) return mSlots[kMagn].enabled;
-        if (StartsWith(ch.name, "in_steps")) return mSlots[kStepCounter].enabled;
+        if (StartsWith(ch.name, "in_steps")) {
+            return mSlots[kStepCounter].enabled || mSlots[kStepDetector].enabled;
+        }
         return false;
     };
 
@@ -899,23 +907,47 @@ void CwmcuHub::readBufferRecords(int fd, std::vector<uint8_t>* buf, std::vector<
             emitVec3Slot(kGyro, "in_anglvel_x", "in_anglvel_y", "in_anglvel_z", 1.0);
             emitVec3Slot(kMagn, "in_magn_x", "in_magn_y", "in_magn_z", kGaussToMicroTesla);
 
-            if (mSlots[kStepCounter].enabled) {
+            if (mSlots[kStepCounter].enabled || mSlots[kStepDetector].enabled) {
                 for (const auto& ch : mActiveScanChannels) {
                     if (StartsWith(ch.name, "in_steps")) {
                         const uint64_t steps =
                                 static_cast<uint64_t>(std::max<int64_t>(0, ch.extractRaw(rec)));
-                        SlotState& st = mSlots[kStepCounter];
-                        if (st.first || steps != st.lastSteps) {
-                            Event e{};
-                            e.sensorHandle = st.info.sensorHandle;
-                            e.sensorType = SensorType::STEP_COUNTER;
-                            e.timestamp = monotonicTimestampLocked(kStepCounter, rawTs);
-                            e.u.stepCount = steps;
-                            st.lastSteps = steps;
-                            st.lastEmitNs = sampleTs;
-                            st.first = false;
-                            st.eventCount++;
-                            outEvents->push_back(e);
+                        if (mSlots[kStepCounter].enabled) {
+                            SlotState& st = mSlots[kStepCounter];
+                            if (st.first || steps != st.lastSteps) {
+                                Event e{};
+                                e.sensorHandle = st.info.sensorHandle;
+                                e.sensorType = SensorType::STEP_COUNTER;
+                                e.timestamp = monotonicTimestampLocked(kStepCounter, rawTs);
+                                e.u.stepCount = steps;
+                                st.lastSteps = steps;
+                                st.lastEmitNs = sampleTs;
+                                st.first = false;
+                                st.eventCount++;
+                                outEvents->push_back(e);
+                            }
+                        }
+                        if (mSlots[kStepDetector].enabled) {
+                            SlotState& st = mSlots[kStepDetector];
+                            if (st.first) {
+                                st.lastSteps = steps;
+                                st.lastEmitNs = sampleTs;
+                                st.first = false;
+                            } else if (steps > st.lastSteps) {
+                                const uint64_t delta = std::min<uint64_t>(steps - st.lastSteps, 32);
+                                const int64_t ts = monotonicTimestampLocked(kStepDetector, rawTs);
+                                for (uint64_t k = 0; k < delta; k++) {
+                                    Event e{};
+                                    e.sensorHandle = st.info.sensorHandle;
+                                    e.sensorType = SensorType::STEP_DETECTOR;
+                                    e.timestamp = ts;
+                                    e.u.scalar = 1.0f;
+                                    st.eventCount++;
+                                    outEvents->push_back(e);
+                                }
+                                st.lastSteps = steps;
+                                st.lastEmitNs = sampleTs;
+                            }
                         }
                         break;
                     }
@@ -960,11 +992,13 @@ void CwmcuHub::pollSysfsDue(int64_t nowNs, bool stepsOnly, std::vector<Event>* o
         for (size_t i = 0; i < kSlotCount; i++) {
             const Slot slot = static_cast<Slot>(i);
             if (slot == kSignificantMotion) continue;
-            if (stepsOnly && slot != kStepCounter) continue;
+            if (stepsOnly && slot != kStepCounter && slot != kStepDetector) continue;
             if (!stepsOnly && mBufferActive && isBufferedSlot(slot)) continue;
             const SlotState& st = mSlots[i];
             if (!st.enabled) continue;
-            const int64_t period = (slot == kStepCounter) ? kNsPerSec : st.periodNs;
+            const int64_t period = (slot == kStepCounter)    ? kNsPerSec
+                                   : (slot == kStepDetector) ? (500LL * kNsPerMs)
+                                                             : st.periodNs;
             if (st.first || (nowNs - st.lastEmitNs) >= period) {
                 due[i].read = true;
                 due[i].scale = st.scale;
@@ -1002,12 +1036,13 @@ void CwmcuHub::pollSysfsDue(int64_t nowNs, bool stepsOnly, std::vector<Event>* o
     doVec3(kGyro, "in_anglvel", 1.0);
     doVec3(kMagn, "in_magn", kGaussToMicroTesla);
 
-    if (due[kStepCounter].read) {
+    if (due[kStepCounter].read || due[kStepDetector].read) {
         uint64_t steps = 0;
         if (readStepsSysfs(&steps)) {
             std::lock_guard<std::mutex> lock(mLock);
-            SlotState& st = mSlots[kStepCounter];
-            if (st.enabled) {
+            const int64_t emitNs = android::elapsedRealtimeNano();
+            if (due[kStepCounter].read && mSlots[kStepCounter].enabled) {
+                SlotState& st = mSlots[kStepCounter];
                 if (st.first || steps != st.lastSteps) {
                     Event e{};
                     e.sensorHandle = st.info.sensorHandle;
@@ -1018,8 +1053,29 @@ void CwmcuHub::pollSysfsDue(int64_t nowNs, bool stepsOnly, std::vector<Event>* o
                     st.eventCount++;
                     outEvents->push_back(e);
                 }
-                st.lastEmitNs = android::elapsedRealtimeNano();
+                st.lastEmitNs = emitNs;
                 st.first = false;
+            }
+            if (due[kStepDetector].read && mSlots[kStepDetector].enabled) {
+                SlotState& st = mSlots[kStepDetector];
+                if (st.first) {
+                    st.lastSteps = steps;
+                    st.first = false;
+                } else if (steps > st.lastSteps) {
+                    const uint64_t delta = std::min<uint64_t>(steps - st.lastSteps, 32);
+                    const int64_t ts = monotonicTimestampLocked(kStepDetector, 0);
+                    for (uint64_t k = 0; k < delta; k++) {
+                        Event e{};
+                        e.sensorHandle = st.info.sensorHandle;
+                        e.sensorType = SensorType::STEP_DETECTOR;
+                        e.timestamp = ts;
+                        e.u.scalar = 1.0f;
+                        st.eventCount++;
+                        outEvents->push_back(e);
+                    }
+                    st.lastSteps = steps;
+                }
+                st.lastEmitNs = emitNs;
             }
         }
     }
@@ -1030,13 +1086,15 @@ int CwmcuHub::computePollTimeoutMsLocked(int64_t nowNs, bool stepsOnly) const {
     for (size_t i = 0; i < kSlotCount; i++) {
         const Slot slot = static_cast<Slot>(i);
         if (slot == kSignificantMotion) continue;
-        if (stepsOnly && slot != kStepCounter) continue;
+        if (stepsOnly && slot != kStepCounter && slot != kStepDetector) continue;
         if (!stepsOnly && mBufferActive && isBufferedSlot(slot)) continue;
         const SlotState& st = mSlots[i];
         if (!st.enabled) continue;
         if (st.first) return 0;
 
-        const int64_t period = (slot == kStepCounter) ? kNsPerSec : st.periodNs;
+        const int64_t period = (slot == kStepCounter)    ? kNsPerSec
+                               : (slot == kStepDetector) ? (500LL * kNsPerMs)
+                                                         : st.periodNs;
         const int64_t remaining = std::max<int64_t>(0, (st.lastEmitNs + period) - nowNs);
         if (minWaitNs < 0 || remaining < minWaitNs) {
             minWaitNs = remaining;
@@ -1078,7 +1136,8 @@ void CwmcuHub::run() {
             bufferActive = mBufferActive;
             devFd = bufferActive ? mDevFd : -1;
             smdFd = mSmdEventFd;
-            needStepsPoll = mSlots[kStepCounter].enabled && !isBufferedSlot(kStepCounter);
+            needStepsPoll = (mSlots[kStepCounter].enabled && !isBufferedSlot(kStepCounter)) ||
+                            (mSlots[kStepDetector].enabled && !isBufferedSlot(kStepDetector));
             const int64_t nowNs = android::elapsedRealtimeNano();
             if (bufferActive) {
                 timeoutMs = needStepsPoll ? computePollTimeoutMsLocked(nowNs, /*stepsOnly=*/true)
@@ -1202,7 +1261,7 @@ void CwmcuHub::dumpSlot(Slot slot, std::string* out) const {
                          (mHasBuffer && isBufferedSlot(slot)) ? "kfifo" : "sysfs-poll",
                          st.enabled ? 1 : 0, static_cast<double>(st.periodNs) / 1e6,
                          static_cast<unsigned long long>(st.eventCount));
-    if (slot == kStepCounter) {
+    if (slot == kStepCounter || slot == kStepDetector) {
         *out += StringPrintf(" steps=%llu\n", static_cast<unsigned long long>(st.lastSteps));
     } else {
         *out += StringPrintf(" last=(%.3f, %.3f, %.3f)\n", st.lastVec[0], st.lastVec[1],

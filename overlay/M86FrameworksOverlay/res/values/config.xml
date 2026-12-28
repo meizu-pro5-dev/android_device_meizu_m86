@@ -95,6 +95,9 @@
     <!-- Hall sensor (SW_LID in gpio-keys) -->
     <bool name="config_lidControlsSleep">true</bool>
 
+    <!-- Miracast / Wi-Fi Display via brcmfmac STA+P2P + s5p-mfc H.264 encoder -->
+    <bool name="config_enableWifiDisplay">true</bool>
+
     <!-- ST FTS touchscreen Double-Tap-to-Wake (Settings -> Display -> Tap to wake,
          bridged by PowerManagerService -> IPower::setMode(DOUBLE_TAP_TO_WAKE) -> powerhint.json) -->
     <bool name="config_supportDoubleTapWake">true</bool>
