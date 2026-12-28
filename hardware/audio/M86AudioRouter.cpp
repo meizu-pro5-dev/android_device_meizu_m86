@@ -161,6 +161,22 @@ const char* es705VoiceRouteName(VoiceCallRoute route, bool wideband, bool btNrec
     return "DHWPT";
 }
 
+const char* es705VoipRouteName(OutputRoute outRoute, InputRoute inRoute, bool btNrecEnabled) {
+    if (inRoute == InputRoute::BT_SCO_MIC || outRoute == OutputRoute::BT_SCO) {
+        return btNrecEnabled ? "VoIP BT" : "VoIP BT NREC Off";
+    }
+    if (inRoute == InputRoute::HEADSET_MIC) {
+        return "VoIP Headset";
+    }
+    if (outRoute == OutputRoute::SPEAKER || outRoute == OutputRoute::SPEAKER_AND_HEADPHONE) {
+        return "VoIP Speaker";
+    }
+    if (outRoute == OutputRoute::HEADPHONE_WM8998) {
+        return "VoIP Headphone";
+    }
+    return "VoIP Handset";
+}
+
 bool parseHifiGainMode(std::string_view value, HifiGainMode* out) {
     if (out == nullptr) return false;
     if (value == "auto" || value == "0") {
@@ -904,8 +920,26 @@ bool M86AudioRouter::applyWm8998HeadphoneVolumeLocked() {
     return setCtlInt2Locked("HPOUT Digital Volume", kWm8998Digital0dB, kWm8998Digital0dB);
 }
 
+bool M86AudioRouter::applyTfa9890ProfileLocked(bool speechMode) {
+    int dspReady = 0;
+    if (!getCtlIntLocked("TFA9890 DSP Ready", &dspReady) || dspReady == 0) {
+        return false;
+    }
+    return setCtlEnumLocked("TFA9890 Profile", speechMode ? "Speech" : "Music");
+}
+
 void M86AudioRouter::enableSpeakerPathLocked() {
-    if (!enableSpeakerDspLocked()) {
+    const bool speechMode =
+            (mAudioMode.load(std::memory_order_acquire) == M86AudioMode::IN_COMMUNICATION);
+    if (applyTfa9890ProfileLocked(speechMode)) {
+        // TFA9890 CoolFlux DSP owns speaker EQ/excursion/protection; bypass WM8998 EQ3/DRC1
+        // to avoid double-EQ while keeping the safe -6 dB mono sum on AIF3TX1.
+        clearSpeakerDspLocked();
+        setCtlEnumLocked("AIF3TX1 Input 1", "AIF1RX1");
+        setCtlEnumLocked("AIF3TX1 Input 2", "AIF1RX2");
+        setCtlIntLocked("AIF3TX1 Input 1 Volume", kWm8998MixerMinus6dB);
+        setCtlIntLocked("AIF3TX1 Input 2 Volume", kWm8998MixerMinus6dB);
+    } else if (!enableSpeakerDspLocked()) {
         LOG(WARNING) << "Speaker WM8998 DSP chain unavailable; falling back to direct "
                         "-6 dB mono sum on AIF3TX1";
         clearSpeakerDspLocked();
@@ -970,12 +1004,22 @@ void M86AudioRouter::disablePrimaryPcmRouteLocked() {
             clearBtScoDownlinkMixerLocked();
             mActivePrimaryPcmRoute = OutputRoute::NONE;
             syncBtScoPcmLocked();
+            if (mVoipSpeakerAecRefActive ||
+                (mAudioMode.load(std::memory_order_acquire) == M86AudioMode::IN_COMMUNICATION &&
+                 mActiveInput != InputRoute::NONE)) {
+                syncVoipEs705RouteLocked();
+            }
             return;
         case OutputRoute::HEADPHONE_HIFI:
         case OutputRoute::NONE:
             break;
     }
     mActivePrimaryPcmRoute = OutputRoute::NONE;
+    if (mVoipSpeakerAecRefActive ||
+        (mAudioMode.load(std::memory_order_acquire) == M86AudioMode::IN_COMMUNICATION &&
+         mActiveInput != InputRoute::NONE)) {
+        syncVoipEs705RouteLocked();
+    }
 }
 
 void M86AudioRouter::disableHifiRouteLocked() {
@@ -1058,8 +1102,11 @@ bool M86AudioRouter::enableOutputRoute(OutputRoute route) {
 
     LOG(INFO) << "Enabling output route: " << toString(route);
     // Self-heal ES705 pass-through for all non-HiFi hw:0,0 output routes unless built-in
-    // PDM capture is actively using ES705 "Board Mic" (kernel no-ops when already DHWPT).
-    if (!isPdmInputRoute(mActiveInput)) {
+    // PDM capture ("Board Mic") or an active VoIP IN_COMMUNICATION capture session owns ES705.
+    const bool voipActive =
+            mAudioMode.load(std::memory_order_acquire) == M86AudioMode::IN_COMMUNICATION &&
+            mActiveInput != InputRoute::NONE;
+    if (!isPdmInputRoute(mActiveInput) && !voipActive) {
         setCtlEnumLocked("ES705 Route", "DHWPT");
     }
     switch (route) {
@@ -1095,6 +1142,9 @@ bool M86AudioRouter::enableOutputRoute(OutputRoute route) {
                 mActivePrimaryPcmRoute = OutputRoute::NONE;
                 return false;
             }
+            if (voipActive) {
+                syncVoipEs705RouteLocked();
+            }
             return true;
         case OutputRoute::HEADPHONE_HIFI:
         case OutputRoute::NONE:
@@ -1102,6 +1152,9 @@ bool M86AudioRouter::enableOutputRoute(OutputRoute route) {
     }
 
     mActivePrimaryPcmRoute = route;
+    if (voipActive) {
+        syncVoipEs705RouteLocked();
+    }
     return true;
 }
 
@@ -1123,8 +1176,10 @@ void M86AudioRouter::disableInputRouteLocked() {
     if (mVoiceCallActive.load(std::memory_order_acquire)) {
         // Never disturb active cellular voice call mic/ES705/AIF2 state from capture standby.
         mActiveInput = InputRoute::NONE;
+        mVoipSpeakerAecRefActive = false;
         return;
     }
+    clearVoipSpeakerAecRefLocked();
     switch (mActiveInput) {
         case InputRoute::MAIN_MIC:
         case InputRoute::BACK_MIC:
@@ -1182,30 +1237,39 @@ bool M86AudioRouter::enableInputRoute(InputRoute route) {
     }
 
     LOG(INFO) << "Enabling input route: " << toString(route);
+    const bool inComm =
+            (mAudioMode.load(std::memory_order_acquire) == M86AudioMode::IN_COMMUNICATION);
     switch (route) {
         case InputRoute::MAIN_MIC:
         case InputRoute::BACK_MIC: {
             // Built-in PDM microphones are captured by ES705 DSP (PDM2/PDM3) and streamed
             // directly to Exynos I2S1 (ES705 Port A). Keep WM8998 AIF1TX disconnected so
-            // floating IN1AL is never injected, while Main Mic Switch powers MICBIAS2.
+            // floating IN1AL is never injected (syncVoipEs705RouteLocked() adds AIF1RX1->AIF1TX1
+            // speaker AEC reference when in VoIP Speaker), while Main Mic Switch powers MICBIAS2.
             setCtlIntLocked("Headset Mic Switch", 0);
             setCtlEnumLocked("AIF1TX1 Input 1", "None");
             setCtlEnumLocked("AIF1TX2 Input 1", "None");
             const bool biasOk = setCtlIntLocked("Main Mic Switch", 1);
-            const bool es705Ok = setCtlEnumLocked("ES705 Route", "Board Mic");
+            mActiveInput = route;
+            const bool es705Ok = inComm ? syncVoipEs705RouteLocked()
+                                        : setCtlEnumLocked("ES705 Route", "Board Mic");
             if (!biasOk || !es705Ok) {
                 LOG(ERROR) << "Failed to enable built-in PDM mic route " << toString(route)
                            << " (biasOk=" << biasOk << ", es705Ok=" << es705Ok << "); rolling back";
+                clearVoipSpeakerAecRefLocked();
                 setCtlEnumLocked("ES705 Route", "DHWPT");
                 setCtlIntLocked("Main Mic Switch", 0);
                 mActiveInput = InputRoute::NONE;
                 return false;
             }
-            break;
+            return true;
         }
         case InputRoute::HEADSET_MIC: {
-            // Analog 3.5mm CTIA headset mic enters WM8998 IN2B and passes through ES705 DHWPT.
-            setCtlEnumLocked("ES705 Route", "DHWPT");
+            // Analog 3.5mm CTIA headset mic enters WM8998 IN2B and passes through ES705 DHWPT
+            // (or ES705 VoIP Headset NS/AEC when IN_COMMUNICATION is active).
+            if (!inComm) {
+                setCtlEnumLocked("ES705 Route", "DHWPT");
+            }
             setCtlIntLocked("Main Mic Switch", 0);
             bool ok = true;
             ok &= setCtlEnumLocked("IN2 Mux", "B");
@@ -1217,28 +1281,39 @@ bool M86AudioRouter::enableInputRoute(InputRoute route) {
             ok &= setCtlIntLocked("AIF1TX1 Input 1 Volume", kWm8998Mixer0dB);
             ok &= setCtlIntLocked("AIF1TX2 Input 1 Volume", kWm8998Mixer0dB);
             ok &= setCtlIntLocked("Headset Mic Switch", 1);
+            if (ok) {
+                mActiveInput = route;
+                if (inComm) {
+                    ok = syncVoipEs705RouteLocked();
+                }
+            }
             if (!ok) {
                 LOG(ERROR) << "Failed to enable headset mic route; rolling back";
+                setCtlEnumLocked("ES705 Route", "DHWPT");
                 setCtlIntLocked("Headset Mic Switch", 0);
                 setCtlEnumLocked("AIF1TX1 Input 1", "None");
                 setCtlEnumLocked("AIF1TX2 Input 1", "None");
                 mActiveInput = InputRoute::NONE;
                 return false;
             }
-            break;
+            return true;
         }
         case InputRoute::BT_SCO_MIC: {
             // Standalone BT-SCO VoIP mic uplink: BCM43455 BT PCM (8/16 kHz via hw:0,3) ->
-            // WM8998 AIF2RX -> ISRC1INT -> AIF1TX (48 kHz) -> ES705 DHWPT -> hw:0,0 capture.
+            // WM8998 AIF2RX -> ISRC1INT -> AIF1TX (48 kHz) -> ES705 (DHWPT or VoIP BT) -> hw:0,0.
             setCtlIntLocked("Main Mic Switch", 0);
             setCtlIntLocked("Headset Mic Switch", 0);
-            setCtlEnumLocked("ES705 Route", "DHWPT");
+            if (!inComm) {
+                setCtlEnumLocked("ES705 Route", "DHWPT");
+            }
             enableBtScoUplinkMixerLocked();
             mActiveInput = InputRoute::BT_SCO_MIC;
-            if (!syncBtScoPcmLocked()) {
+            if (!syncBtScoPcmLocked() || (inComm && !syncVoipEs705RouteLocked())) {
                 LOG(ERROR) << "Failed to start BT-SCO PCM for InputRoute::BT_SCO_MIC; rolling back";
                 clearBtScoUplinkMixerLocked();
+                setCtlEnumLocked("ES705 Route", "DHWPT");
                 mActiveInput = InputRoute::NONE;
+                syncBtScoPcmLocked();
                 return false;
             }
             return true;
@@ -1534,6 +1609,7 @@ bool M86AudioRouter::applyVoiceCallRouteLocked(VoiceCallRoute route) {
             // TFA9890 CoolFlux is playback-only, so feed 16 kHz AIF1RX1 back on AIF1TX1
             // as the bit-exact acoustic echo cancellation (AEC) reference for ES705 FT.
             clearSpeakerDspLocked();
+            applyTfa9890ProfileLocked(/*speechMode=*/true);
             setCtlIntLocked("Headset Mic Switch", 0);
             setCtlEnumLocked("ISRC2 FSH", "SYNCCLK rate 2");
             setCtlEnumLocked("ISRC2 FSL", "SYNCCLK rate 1");
@@ -1623,8 +1699,66 @@ bool M86AudioRouter::applyVoiceCallRouteLocked(VoiceCallRoute route) {
     return true;
 }
 
+void M86AudioRouter::clearVoipSpeakerAecRefLocked() {
+    if (!mVoipSpeakerAecRefActive) {
+        return;
+    }
+    if (mActiveInput != InputRoute::HEADSET_MIC && mActiveInput != InputRoute::BT_SCO_MIC) {
+        setCtlEnumLocked("AIF1TX1 Input 1", "None");
+        setCtlEnumLocked("AIF1TX2 Input 1", "None");
+    }
+    mVoipSpeakerAecRefActive = false;
+}
+
+bool M86AudioRouter::syncVoipEs705RouteLocked() {
+    if (mVoiceCallActive.load(std::memory_order_acquire)) {
+        return true;
+    }
+    const bool voipActive =
+            mAudioMode.load(std::memory_order_acquire) == M86AudioMode::IN_COMMUNICATION &&
+            mActiveInput != InputRoute::NONE;
+    if (!voipActive) {
+        clearVoipSpeakerAecRefLocked();
+        return setCtlEnumLocked("ES705 Route",
+                                isPdmInputRoute(mActiveInput) ? "Board Mic" : "DHWPT");
+    }
+
+    const char* targetRoute =
+            es705VoipRouteName(mActivePrimaryPcmRoute, mActiveInput, mBtScoNrecEnabled);
+    const bool wantSpeakerAec = (std::string_view(targetRoute) == "VoIP Speaker");
+    bool ok = true;
+    if (wantSpeakerAec) {
+        if (!mVoipSpeakerAecRefActive) {
+            ok &= setCtlEnumLocked("AIF1TX1 Input 1", "AIF1RX1");
+            ok &= setCtlIntLocked("AIF1TX1 Input 1 Volume", kWm8998Mixer0dB);
+            ok &= setCtlEnumLocked("AIF1TX2 Input 1", "None");
+            mVoipSpeakerAecRefActive = ok;
+        }
+    } else {
+        clearVoipSpeakerAecRefLocked();
+    }
+    ok &= setCtlEnumLocked("ES705 Route", targetRoute);
+    if (!ok && wantSpeakerAec) {
+        clearVoipSpeakerAecRefLocked();
+    }
+    return ok;
+}
+
 void M86AudioRouter::setAudioMode(M86AudioMode mode) {
-    mAudioMode.store(mode, std::memory_order_release);
+    const M86AudioMode prev = mAudioMode.exchange(mode, std::memory_order_acq_rel);
+    if (prev == mode) {
+        return;
+    }
+    std::lock_guard<std::mutex> guard(mLock);
+    if (!mVoiceCallActive.load(std::memory_order_acquire) && mMixer != nullptr) {
+        if (mActivePrimaryPcmRoute == OutputRoute::SPEAKER ||
+            mActivePrimaryPcmRoute == OutputRoute::SPEAKER_AND_HEADPHONE) {
+            applyTfa9890ProfileLocked(mode == M86AudioMode::IN_COMMUNICATION);
+        }
+        if (mVoipSpeakerAecRefActive || mActiveInput != InputRoute::NONE) {
+            syncVoipEs705RouteLocked();
+        }
+    }
 }
 
 bool M86AudioRouter::startVoiceCall(VoiceCallRoute initialRoute) {
@@ -1849,11 +1983,19 @@ bool M86AudioRouter::setBtScoConfig(bool enabled, bool nrecEnabled, bool wideban
               << " Hz)";
 
     bool ok = true;
-    if (mVoiceCallActive.load(std::memory_order_acquire) &&
-        mActiveVoiceRoute == VoiceCallRoute::BT_SCO && nrecChanged) {
-        ok &= setCtlEnumLocked(
-                "ES705 Route",
-                es705VoiceRouteName(VoiceCallRoute::BT_SCO, mVoiceWideband, mBtScoNrecEnabled));
+    if (nrecChanged) {
+        if (mVoiceCallActive.load(std::memory_order_acquire) &&
+            mActiveVoiceRoute == VoiceCallRoute::BT_SCO) {
+            ok &= setCtlEnumLocked(
+                    "ES705 Route",
+                    es705VoiceRouteName(VoiceCallRoute::BT_SCO, mVoiceWideband, mBtScoNrecEnabled));
+        } else if (!mVoiceCallActive.load(std::memory_order_acquire) &&
+                   mAudioMode.load(std::memory_order_acquire) == M86AudioMode::IN_COMMUNICATION &&
+                   (mActiveInput == InputRoute::BT_SCO_MIC ||
+                    (mActiveInput != InputRoute::NONE &&
+                     mActivePrimaryPcmRoute == OutputRoute::BT_SCO))) {
+            ok &= syncVoipEs705RouteLocked();
+        }
     }
     if (wbChanged || mBtScoPcmOut != PcmSessionBackend::kInvalidHandle) {
         ok &= syncBtScoPcmLocked();

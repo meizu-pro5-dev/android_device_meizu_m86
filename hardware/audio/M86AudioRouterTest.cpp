@@ -1825,5 +1825,133 @@ TEST(M86RouterStateTest, PrimaryOutputSelfHealsDhwptWithoutDisturbingPdmMic) {
     EXPECT_EQ(h.mixer->enums["ES705 Route"], "Board Mic");
 }
 
+TEST(M86VoipEs705RoutingTest, AllVoipRouteNamesAndLifecycleWithSpeakerAecRef) {
+    // 1. All 6 es705VoipRouteName() mappings.
+    EXPECT_STREQ(es705VoipRouteName(OutputRoute::EARPIECE, InputRoute::MAIN_MIC, true),
+                 "VoIP Handset");
+    EXPECT_STREQ(es705VoipRouteName(OutputRoute::NONE, InputRoute::BACK_MIC, true), "VoIP Handset");
+    EXPECT_STREQ(es705VoipRouteName(OutputRoute::SPEAKER, InputRoute::MAIN_MIC, true),
+                 "VoIP Speaker");
+    EXPECT_STREQ(es705VoipRouteName(OutputRoute::SPEAKER_AND_HEADPHONE, InputRoute::MAIN_MIC, true),
+                 "VoIP Speaker");
+    EXPECT_STREQ(es705VoipRouteName(OutputRoute::HEADPHONE_WM8998, InputRoute::MAIN_MIC, true),
+                 "VoIP Headphone");
+    EXPECT_STREQ(es705VoipRouteName(OutputRoute::HEADPHONE_WM8998, InputRoute::HEADSET_MIC, true),
+                 "VoIP Headset");
+    EXPECT_STREQ(es705VoipRouteName(OutputRoute::BT_SCO, InputRoute::BT_SCO_MIC, true), "VoIP BT");
+    EXPECT_STREQ(es705VoipRouteName(OutputRoute::BT_SCO, InputRoute::BT_SCO_MIC, false),
+                 "VoIP BT NREC Off");
+    EXPECT_STREQ(es705VoipRouteName(OutputRoute::BT_SCO, InputRoute::MAIN_MIC, true), "VoIP BT");
+    EXPECT_STREQ(es705VoipRouteName(OutputRoute::SPEAKER, InputRoute::BT_SCO_MIC, false),
+                 "VoIP BT NREC Off");
+
+    auto mixerOwned = std::make_unique<MockMixerBackend>();
+    auto propsOwned = std::make_unique<MockPropertyStore>();
+    auto pcmOwned = std::make_unique<MockPcmSessionBackend>();
+    auto* mixer = mixerOwned.get();
+    M86AudioRouter router(std::move(mixerOwned), std::move(propsOwned), std::move(pcmOwned),
+                          nullptr);
+    ASSERT_TRUE(router.init());
+
+    // 2. IN_COMMUNICATION + EARPIECE + MAIN_MIC -> "VoIP Handset" (no AEC loopback).
+    router.setAudioMode(M86AudioMode::IN_COMMUNICATION);
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::EARPIECE));
+    ASSERT_TRUE(router.enableInputRoute(InputRoute::MAIN_MIC));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "VoIP Handset");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "None");
+    EXPECT_EQ(mixer->ints["Main Mic Switch"], 1);
+
+    // 3. Switch EARPIECE -> SPEAKER -> "VoIP Speaker" + AIF1RX1->AIF1TX1 AEC loopback.
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::SPEAKER));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "VoIP Speaker");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "AIF1RX1");
+    EXPECT_EQ(mixer->ints["AIF1TX1 Input 1 Volume"], M86AudioRouter::kWm8998Mixer0dB);
+    EXPECT_EQ(mixer->enums["AIF1TX2 Input 1"], "None");
+
+    // 4. Switch SPEAKER -> EARPIECE tears down AEC loopback cleanly.
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::EARPIECE));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "VoIP Handset");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "None");
+
+    // 5. Re-enable SPEAKER then exit IN_COMMUNICATION -> tears down AEC ref & restores Board Mic.
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::SPEAKER));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "VoIP Speaker");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "AIF1RX1");
+    router.setAudioMode(M86AudioMode::NORMAL);
+    EXPECT_EQ(mixer->enums["ES705 Route"], "Board Mic");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "None");
+
+    // 6. Re-enter IN_COMMUNICATION while SPEAKER+MAIN_MIC active -> VoIP Speaker, then disable input.
+    router.setAudioMode(M86AudioMode::IN_COMMUNICATION);
+    EXPECT_EQ(mixer->enums["ES705 Route"], "VoIP Speaker");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "AIF1RX1");
+    router.disableInputRoute();
+    EXPECT_EQ(mixer->enums["ES705 Route"], "DHWPT");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "None");
+
+    // 7. HEADPHONE_WM8998 + MAIN_MIC -> "VoIP Headphone", + HEADSET_MIC -> "VoIP Headset".
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::HEADPHONE_WM8998));
+    ASSERT_TRUE(router.enableInputRoute(InputRoute::MAIN_MIC));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "VoIP Headphone");
+    ASSERT_TRUE(router.enableInputRoute(InputRoute::HEADSET_MIC));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "VoIP Headset");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "IN2L");
+    router.disableInputRoute();
+    EXPECT_EQ(mixer->enums["ES705 Route"], "DHWPT");
+
+    // 8. BT_SCO + BT_SCO_MIC -> "VoIP BT" & live NREC toggle -> "VoIP BT NREC Off".
+    ASSERT_TRUE(router.setBtScoConfig(/*enabled=*/true, /*nrecEnabled=*/true, /*wideband=*/false));
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::BT_SCO));
+    ASSERT_TRUE(router.enableInputRoute(InputRoute::BT_SCO_MIC));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "VoIP BT");
+    ASSERT_TRUE(router.setBtScoConfig(/*enabled=*/true, /*nrecEnabled=*/false, /*wideband=*/true));
+    EXPECT_EQ(mixer->enums["ES705 Route"], "VoIP BT NREC Off");
+    router.disableInputRoute();
+    router.disableOutputRoute(OutputRoute::BT_SCO);
+
+    // 9. ES705 write failure during VoIP SPEAKER capture rolls back cleanly.
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::SPEAKER));
+    mixer->failControls.insert("ES705 Route");
+    EXPECT_FALSE(router.enableInputRoute(InputRoute::MAIN_MIC));
+    mixer->failControls.erase("ES705 Route");
+    EXPECT_EQ(router.activeInputRoute(), InputRoute::NONE);
+    EXPECT_EQ(mixer->enums["ES705 Route"], "DHWPT");
+    EXPECT_EQ(mixer->enums["AIF1TX1 Input 1"], "None");
+    EXPECT_EQ(mixer->ints["Main Mic Switch"], 0);
+}
+
+TEST(M86Tfa9890ProfileTest, MusicSpeechSwitchingAndNoDoubleEqWhenDspReady) {
+    auto mixerOwned = std::make_unique<MockMixerBackend>();
+    auto propsOwned = std::make_unique<MockPropertyStore>();
+    auto pcmOwned = std::make_unique<MockPcmSessionBackend>();
+    auto* mixer = mixerOwned.get();
+    mixer->readableInts["TFA9890 DSP Ready"] = 1;
+    M86AudioRouter router(std::move(mixerOwned), std::move(propsOwned), std::move(pcmOwned),
+                          nullptr);
+    router.setClockSettleDelayMs(0);
+    ASSERT_TRUE(router.init());
+
+    // Media playback on SPEAKER selects Music profile and bypasses WM8998 EQ3/DRC1.
+    ASSERT_TRUE(router.enableOutputRoute(OutputRoute::SPEAKER));
+    EXPECT_EQ(mixer->enums["TFA9890 Profile"], "Music");
+    EXPECT_EQ(mixer->enums["AIF3TX1 Input 1"], "AIF1RX1");
+    EXPECT_EQ(mixer->enums["AIF3TX1 Input 2"], "AIF1RX2");
+    EXPECT_EQ(mixer->ints["AIF3TX1 Input 1 Volume"], M86AudioRouter::kWm8998MixerMinus6dB);
+    EXPECT_EQ(mixer->ints["AIF3TX1 Input 2 Volume"], M86AudioRouter::kWm8998MixerMinus6dB);
+    EXPECT_NE(mixer->enums["DRC1L Input"], "EQ3");
+    EXPECT_EQ(mixer->ints["Speaker Switch"], 1);
+
+    // Live switch NORMAL -> IN_COMMUNICATION -> NORMAL updates TFA9890 Profile.
+    router.setAudioMode(M86AudioMode::IN_COMMUNICATION);
+    EXPECT_EQ(mixer->enums["TFA9890 Profile"], "Speech");
+    router.setAudioMode(M86AudioMode::NORMAL);
+    EXPECT_EQ(mixer->enums["TFA9890 Profile"], "Music");
+
+    // Cellular VoiceCallRoute::SPEAKER also requests Speech profile.
+    ASSERT_TRUE(router.startVoiceCall(VoiceCallRoute::SPEAKER));
+    EXPECT_EQ(mixer->enums["TFA9890 Profile"], "Speech");
+    router.endVoiceCall();
+}
+
 }  // namespace
 }  // namespace aidl::android::hardware::audio::core::m86

@@ -122,6 +122,7 @@ const char* toString(HifiGainMode mode);
 const char* toString(HifiFilterMode mode);
 const char* filterAlsaEnumName(HifiFilterMode mode);
 const char* es705VoiceRouteName(VoiceCallRoute route, bool wideband, bool btNrecEnabled);
+const char* es705VoipRouteName(OutputRoute outRoute, InputRoute inRoute, bool btNrecEnabled);
 
 bool parseHifiGainMode(std::string_view value, HifiGainMode* out);
 bool parseHifiFilterMode(std::string_view value, HifiFilterMode* out);
@@ -374,6 +375,7 @@ class M86AudioRouter {
     void disableInputRouteLocked() REQUIRES(mLock);
     bool enableSpeakerDspLocked() REQUIRES(mLock);
     void clearSpeakerDspLocked() REQUIRES(mLock);
+    bool applyTfa9890ProfileLocked(bool speechMode) REQUIRES(mLock);
     void enableSpeakerPathLocked() REQUIRES(mLock);
     void disableSpeakerPathLocked() REQUIRES(mLock);
     void enableWm8998HeadphonePathLocked() REQUIRES(mLock);
@@ -388,6 +390,8 @@ class M86AudioRouter {
     void closeBtScoPcmLocked() REQUIRES(mLock);
     bool applyVoiceCallRouteLocked(VoiceCallRoute route) REQUIRES(mLock);
     void clearVoiceCallMixersLocked() REQUIRES(mLock);
+    void clearVoipSpeakerAecRefLocked() REQUIRES(mLock);
+    bool syncVoipEs705RouteLocked() REQUIRES(mLock);
     bool applyVoiceHeadphoneVolumeLocked() REQUIRES(mLock);
     void applyVoiceVolumeToModemLocked() REQUIRES(mVoiceLock);
     void publishCachedHifiStateLocked() REQUIRES(mLock);
@@ -414,6 +418,7 @@ class M86AudioRouter {
     OutputRoute mActivePrimaryPcmRoute GUARDED_BY(mLock) = OutputRoute::NONE;
     bool mHifiRouteActive GUARDED_BY(mLock) = false;
     InputRoute mActiveInput GUARDED_BY(mLock) = InputRoute::NONE;
+    bool mVoipSpeakerAecRefActive GUARDED_BY(mLock) = false;
 
     // Cellular voice & BT-SCO state.
     VoiceCallRoute mRequestedVoiceRoute GUARDED_BY(mLock) = VoiceCallRoute::NONE;
