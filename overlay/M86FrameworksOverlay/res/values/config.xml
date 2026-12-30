@@ -120,8 +120,10 @@
     <bool name="config_nightDisplayAvailable">true</bool>
     <bool name="config_setColorTransformAccelerated">true</bool>
 
-    <!-- Keep wallpaper 1:1/undimmed and windows square for DECON7 hardware offload -->
-    <item name="config_wallpaperMaxScale" format="float" type="dimen">1.0</item>
+    <!-- Keep wallpaper undimmed and windows square for DECON7 hardware offload.
+         Leave config_wallpaperMaxScale at AOSP default (1.1) so Android 17
+         Launcher3 BottomSheetProfile computes non-zero bottomSheetDepth and
+         properly blurs the workspace behind the translucent AllApps drawer. -->
     <item name="config_wallpaperDimAmount" format="float" type="dimen">0.0</item>
     <bool name="config_supportsRoundedCornersOnWindows">false</bool>
 
