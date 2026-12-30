@@ -11,10 +11,10 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 ## Currently Staged Build
 
-- **Kernel release:** `6.6.144-m86-a17` (`#9`)
-- **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
+- **Kernel release:** `6.6.144-m86-a17` (`#1`)
+- **Toolchain:** `Ubuntu clang version 18.1.3 (1ubuntu1)` + `Ubuntu LLD 18.1.3` (`LLVM=-18 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`vmlinux`):** `.relr.dyn` = `34,240` B (`33.4 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / commits:** `android17-m86` @ `0d4ad78b5` (`3a56c7d6d..0d4ad78b5` on top of earlier Phase 1–5 bring-up):
+- **Kernel branch / commits:** `android17-m86` @ `6d3562841` (`3a56c7d6d..6d3562841` on top of earlier Phase 1–5 bring-up):
   - `aed76172f`: `gpio_keys` S2R short-press wake key drop fix (`debounce-interval=10ms`, `EV_ACT_ASSERTED`, atomic `wakeup_pending`, immediate sync + 500 ms wakeup event).
   - `f194efe75`: UFS `ufshcd_force_reset_auto_bkops()` error propagation retry + `exynos_ufs_dev_hw_reset()` readback barriers and `tRST_R` settle delay.
   - `8be57f076`: `sec-core` S2MPS15 `resume_early()` maple regcache drop, `s2mps11` post-sleep LDO10/BUCK6/LDODSCH4 restore, and `panfrost_job_timedout()` register diagnostics.
@@ -32,80 +32,82 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
   - `725546a61`: `panfrost` grants SystemUI `DRM_SCHED_PRIORITY_HIGH` regardless of UID and guards both JS0/JS1 `HEAD_NEXT` preemption.
   - `d777f267d`: `exynos7420-cpufreq` & DTS calibrate thermal backstop thresholds (`72/78/84/88°C`) and cap CPU/ISP-to-GPU cross-throttling at 544 MHz.
   - `0d4ad78b5`: `bq25890` fixes PRO 5 PMID-cascade `IINLIM` split (`MAIN` gets full total budget, `AUX` `<= budget/2`), enables 5V/3A PD dual charging, and adds dual-only `60 mOhm / 96 mV` IR compensation.
+  - `19a1704c9`: fixes `s5p-mfc` capture DPB deadlock (video playback), `pl330` cyclic DMA residue race, and pins ADMA IRQ to CPU2 / PCIe IRQ away from audio.
+  - `6d3562841`: `es9018k2m` writes full `mode_reg` (`Reg 0x0A`) so POR low bits `[4:0]` clear to `0x00` matching stock 3.10 (leaving `Reg 0x01` untouched).
 - **Image & TWRP headroom:** `Image` `18,350,088` B (`17.50 MiB`); BOOT headroom `6,811,640` B (`6.50 MiB`).
 - **Vermagic (all 61 modules):** `6.6.144-m86-a17 SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `18,350,088` | `0ebb17267ad4983e62d37811c46d6beea291eccca4541f278caa533ef1b8e360` |
+| `Image` | `18,350,088` | `b6bb29d456e642b55ae064c4b1db47551e60c0c3e0850ae829f31abd258ce425` |
 | `exynos7420-m86.dtb` | `84,888` | `b3ec7c8ecfbf00b2838d8d6bf9798c5f739e36999f9474e8abd7d8ac20125cf6` |
 
-- **Modules (`modules/*.ko`):** `61` active modules from `modules.order` (`6,775,248` bytes total)
-- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `bfc07862b3b7651895d1557a10bc1cfc7fdb1e6fc32e6ac671ff6bd660d3e0b9`
+- **Modules (`modules/*.ko`):** `61` active modules from `modules.order` (`6,707,376` bytes total)
+- **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `234443ec0c8d2a67bde9adde205984a6df5fa88d2b4a7b888e688600a8e927ef`
 
 ### Staged Module Checksums (sorted)
 
 | Module | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `arizona-i2c.ko` | `10,688` | `be5579cf9bd017b44e23d1bfacff0c3c87574b03f6a7f6c14f9b47fd2c9cfc33` |
-| `arizona-ldo1.ko` | `14,304` | `40dc125213a15e9f4f667668cb42351dcf3a917af512025d64f61d81496ac8b8` |
-| `arizona-micsupp.ko` | `13,896` | `afa92650aba592548562d25480dced6c859d7d81c4a2c9c1a97365f04057cb30` |
-| `arizona.ko` | `55,152` | `36e721b9cd9a9f55eebc06675fe6fd729f4504959de67ac6555c0875beba2cca` |
-| `bluetooth.ko` | `725,880` | `f490797e607a551c32d57ba5e567aab2b012d6b9770efa19309882a9c7a66fc5` |
-| `bnep.ko` | `35,856` | `ff5a34ddf5c3451f3a83b605acfe6b16bbed94ca0f1b2164ac9e421e9eb42618` |
-| `brcmfmac-bca.ko` | `5,704` | `c1bad8bdcfed5a9309737abf83e555ec3a1069d7e443dcc208c75e4d64afa712` |
-| `brcmfmac-cyw.ko` | `6,952` | `fa5af59bdbc4b89e04f19049f36bdaff0c4a54baa7b6d2b843067fb392e20801` |
-| `brcmfmac-wcc.ko` | `5,840` | `d665e479d764764c7b072ce3e6afa62ea0659b5ab41bfdbc7c57b9e38801c1ab` |
-| `brcmfmac.ko` | `359,624` | `b47750ddf76ca5b6aafb4f87e091bf91009366be8bd14887c590088f8a91faf5` |
-| `brcmutil.ko` | `16,792` | `e47ceab8f68b1b3485814ccb6ec92bb1c6bc2bebdcda15c65febbe338eea1f08` |
-| `btbcm.ko` | `22,616` | `1d0546483aae5e58b5fb3e5a0c05f007705314edfecc62e69739112560c4e6c2` |
-| `cfg80211.ko` | `1,469,392` | `21af7829ccc91d1f7272601fc51cc361e692599d8e85547135d8e4f72bd334f9` |
-| `chacha-neon.ko` | `17,368` | `b91508d592e38842b00ff42ec7a514c11202cf9ba5e7aa2200a77f2ea384f52a` |
-| `cmac.ko` | `9,528` | `1243b1a0a43c12fe65ad78b7f3ea018f33cfb36297b8d87aeb500eb827290e1c` |
-| `dns_resolver.ko` | `18,080` | `f5d76f234ccca8e07f1898762a67c88a5812e3c10ffdd047c21bde0e04fd2ce8` |
-| `ecc.ko` | `34,448` | `5b3f71da36a3e34eb299249f2bb0184171fa08ddc671130b380ffb4b6663a71a` |
-| `ecdh_generic.ko` | `12,848` | `60b37a7a94440e1ee5ed8d4ca6a6b8c329202428b6ada4d1f97e23b8f5090660` |
-| `exynos-mipi-lli-mphy.ko` | `16,720` | `80bb03e6dec9d9735497676435ad46987013a9f0d15d00fea95354197d94b6b4` |
-| `fimc-bns.ko` | `29,104` | `feaff3e7d64d1c4c0b959d880d322089cdd0071eca02dbf98a415955ba245153` |
-| `hci_uart.ko` | `54,904` | `dde280c91e7a8fa72b44e65660094892bc39958ed15a9aff90b1c404068c5bc7` |
-| `hidp.ko` | `39,528` | `b3a3cbffd58bfb52828e4658642c3aa7fb1353e6b17b282eabef06254285ebb8` |
-| `imx-mipi-csis.ko` | `29,824` | `61b910e5b31ebcf68f07e0b7c87e36aee8e83fc39a010b8e102226bc2486b638` |
-| `imx230.ko` | `39,864` | `5a06621fbce1f1ab4f65d180dcdc9e63aba97c445c78888e9b1a79da129af467` |
-| `ip6_udp_tunnel.ko` | `7,928` | `1a74e222087caa4b1abd7fc4f53058c807a1c953644254b2702ccc1dbdd6fbf6` |
-| `libchacha20poly1305.ko` | `13,664` | `7811010362ff3cd66a3d9c86f464adee7109ed194b53e3b8d2266a1ccf5285e6` |
-| `libcurve25519-generic.ko` | `34,976` | `0cab8ab1bdbe3c393166627ce36f84bec927677b8546ce55262ce05db3f73e17` |
-| `libcurve25519.ko` | `4,832` | `f2755027bff9b3f5ff9536a2f54801007c7322bcad3cd94303a230670107cd59` |
-| `m86-bcm47531-gps.ko` | `17,400` | `e54a5b56a816f2cf47fc32f01bb763f0c79d4920eda62c0efebd84c7d94e2f3f` |
-| `m86-fp-secbuf.ko` | `19,576` | `e7685fd3ddf7048e32f8a8ccac31867a1807443f789473e19f02fbb0ed36647e` |
-| `mc.ko` | `76,704` | `83bc955af8a457940f0a12647739d2a6af7eb49c2944a0a2a94dd52f1c0341c8` |
-| `mcDrvModule.ko` | `77,568` | `7043d3fa6606d083efecb92f4613e8377bfb2c1fa2c3c305de0a0b898149ca77` |
-| `mipi-lli.ko` | `56,160` | `4974606cacb6283a12b3c79c69891c7c1c84fe3e021f5e256bf4aabff787f506` |
-| `modem_if.ko` | `201,168` | `fbf8488121eb0c52dbb664c40b5ea22bc1070723805ef087f135b8cfcf9ba6f9` |
-| `modem_spi_boot.ko` | `16,000` | `fbf91fe9c2ac805d118f5160a8484f5006acdbe3fe7cdd5815e01a7104be6ba4` |
-| `ov5670.ko` | `32,384` | `94cf757ba47286e79d18306175a236e8e90cc64b9236972b031ac967357c08c5` |
-| `poly1305-neon.ko` | `14,224` | `7e20c139a1a33152e797acf0f4329cec1552fad6ef79fd407cead73acb747841` |
-| `rfcomm.ko` | `81,160` | `d97f48b9f96684952bc98cface7df18f21eb44ed077ef0a487c5bc786e5e2f51` |
-| `s5p-jpeg.ko` | `66,584` | `5c5670bdb26a1aa75590739a9ebf2d76c299a51cc32999c81259144ebad8af92` |
-| `s5p-mfc.ko` | `226,104` | `cfb1628e18682b26742f8603bf7d22b777aa7e110d65152a51fcbb32e3367c21` |
-| `snd-seq-midi-event.ko` | `12,928` | `96f7f8453220d53475a9ec4ab5321481d862c6505e347baa7455f48184b724d7` |
-| `snd-seq-midi.ko` | `16,048` | `ea8e88536d7db50ae69c49a97a5ca6c6c428453aef2fd1513473f19af87dbb6e` |
-| `snd-seq.ko` | `123,208` | `403b38e8125a4508633d6d5fb33ac06e16bb2621ad3de7b7879098d6f6480ceb` |
-| `snd-soc-arizona.ko` | `92,720` | `10e9f14cb7bbb54045a01d47a5ac5a4b3797b3228f6ef3bc44147b734d328293` |
-| `snd-soc-es705.ko` | `35,528` | `191ac1c205465899a34c96535e50e8f4dc20f7eb7073f6e4770759e9b7394655` |
-| `snd-soc-es9018k2m.ko` | `32,968` | `13c7e0e5a43682729ee38d8beab5a0b2d6291218ab8f5c5381d3373c309cac9b` |
-| `snd-soc-m86-wm8998.ko` | `38,152` | `eff500dcc669f6ca9d1d68f4ae49f1aeef58b117d58be91af9754196cc6b896d` |
-| `snd-soc-tfa989x.ko` | `32,616` | `881dcde4fe718a8f7bd452c26be1450e4feab05eacf64c05770244fb3674e655` |
-| `snd-soc-wm8998.ko` | `1,582,072` | `3c6ddf1651db31aa5d26d3bf8b5695298a34f7b7f3304b5739267676c0328c0d` |
-| `udp_tunnel.ko` | `27,112` | `fd5f3f1c8d3d01336680fb28506ef67decab4b49a0dd3484abba432a15698690` |
-| `v4l2-async.ko` | `22,320` | `5852de619a10ede819bebacf070b0671127c8e3c781a6f5d20beb9bd109827d5` |
-| `v4l2-cci.ko` | `8,176` | `3ad042c572272b566f52760c36d5f7c1616672bd28d0df44ae29b71bb7677785` |
-| `v4l2-dv-timings.ko` | `34,480` | `ef3e3dbf8a4e2bb5ef4b05c361359151904254862adf0974741006d2da34b94c` |
-| `v4l2-fwnode.ko` | `20,416` | `20b2c48d9ece7bda123814eba642dda1a6c3b0529f44cfae752ea51f538c4fd0` |
-| `v4l2-mem2mem.ko` | `44,520` | `32d69a03c8c361ce8a65a31f486425e7b0aa0ba82d33075a5ea9b34e6c4952d4` |
-| `videobuf2-common.ko` | `85,928` | `a432ef69c9d538ecee21fa766ef53f64cf202401fd2f698f710029b75bcdb981` |
-| `videobuf2-dma-contig.ko` | `18,528` | `4037be6af52a0c723bc303ec4d301e79e628de9bf017212f53ab60cb6c140e29` |
-| `videobuf2-memops.ko` | `6,536` | `1ad6a26519f88223fff4a30333b827adcd9bb82c6efb8bbda9a038ce5ece9548` |
-| `videobuf2-v4l2.ko` | `35,288` | `03b1240a4c65b3dac36ab7a8061f8ef2d2164182471ef24f9b595a26c93efea0` |
-| `videodev.ko` | `414,512` | `86466677dc1033c34901b6e0779e369db796016b4759c29e1de7e505745c9163` |
-| `wireguard.ko` | `99,848` | `2c0f5ba6a9a910479b80dc5e9cbfb0189ec99b60f3f621d01a881dd034f25590` |
+| `arizona-i2c.ko` | `10,520` | `622a76208759c9fd56aff75c63a0434e314a4dd4344689c92aa82899e2b40f61` |
+| `arizona-ldo1.ko` | `14,128` | `08a5e3ee70d3cb0271a26e523f9673c25e4bcce5ae9f50fa3c957d8addebc470` |
+| `arizona-micsupp.ko` | `13,712` | `e20ecc8d60d3ca11fef450bf5ad94d3177fe712e367023b960ac228c71233262` |
+| `arizona.ko` | `54,680` | `c4cca1bed531949f0ae3ed390e422d1457a6076eef02f7f366bcd735ec0cd97b` |
+| `bluetooth.ko` | `719,272` | `4fe49971dd867009a47035cf41d74d0ec36ba354e77d21191741fa2a84d3d4d1` |
+| `bnep.ko` | `35,184` | `5912a9e1740acbac4921cd4d6275c2892a0b63ed6de60dd1b08f3a975003dfb8` |
+| `brcmfmac-bca.ko` | `5,480` | `4dbcb29f3a4d92b94ce50f5b9e66b2706d72457543839f2fa215edf1468a4ead` |
+| `brcmfmac-cyw.ko` | `6,728` | `f3f039e28612af1f5d6a933361cb95cb6b3d9e897e0e96e50b4c25e33678628f` |
+| `brcmfmac-wcc.ko` | `5,624` | `199f361761252942f2d13173bdce3eb53ac03677512552cc6890d99ac158cf99` |
+| `brcmfmac.ko` | `357,464` | `62ba6f97a63259ac152b31fde53139164e0a3c47e0eb1feb545efb79484446d1` |
+| `brcmutil.ko` | `16,272` | `f95f47fe58da1f0342f67ec1e2533a8c1d9d3796cebf26c09daae4a470dc5213` |
+| `btbcm.ko` | `22,312` | `e301539e61ac1e698b8724c20ba4c8fc430094fa7be8b93c06090cfb9e962031` |
+| `cfg80211.ko` | `1,449,568` | `00d5f9fe69b5c392a414d7751c2de69938974d0e4005e4bff12e870d30138b62` |
+| `chacha-neon.ko` | `17,072` | `3cf04e9bef7454169505c9a3a252ad577e07055f83cc2507ead3238247419212` |
+| `cmac.ko` | `9,368` | `ebb056b341cab481d787be71910615f114534d2586950ced0acef6dd576ab5bb` |
+| `dns_resolver.ko` | `17,808` | `ce1da728a748e1df0be3abcbf395fb9b56270d3afd610a7956f44a65ea39c5d0` |
+| `ecc.ko` | `33,952` | `5fcd44cea7359c3a23576d2d9a51a93db6308055f598861bc1f00d44395f1aff` |
+| `ecdh_generic.ko` | `12,528` | `caad3f46c7566c2af2993f744c34fae99d63173dfc72e5b5382caa0fdf5e77cc` |
+| `exynos-mipi-lli-mphy.ko` | `16,448` | `10e7928df19555d921ed5b408e9564d3fbe836494ebf5edf1cea910cb201c030` |
+| `fimc-bns.ko` | `28,912` | `b71793508a0f8dafd2d0e2197be586626c066e12c8d57120d3ca0db12b2527d3` |
+| `hci_uart.ko` | `54,208` | `b9818aec541bbac7826321b1c954e19224a094d38da00d15115130cfa9c9e939` |
+| `hidp.ko` | `39,136` | `429894d2b89ba617145d27097c7f7c533cedbb0b9131fd0c9cb31e8f3d59b996` |
+| `imx-mipi-csis.ko` | `29,608` | `01d06e259576e7c3a0c52765a0b8bd94cba79d1f5e0457c84d7ef3b9cb025cea` |
+| `imx230.ko` | `39,688` | `753e197eacdf020c64945b48aeb04c556e297bff58c1c8bff9148419acbd1f7d` |
+| `ip6_udp_tunnel.ko` | `7,728` | `faba9036439a516c65e81caf59c21f0482e7b00f6e61478af745396e0cd356ca` |
+| `libchacha20poly1305.ko` | `13,288` | `fecce0bf0bd4ede1880243ad105c3c06176f4471bf4d624f8a638e7a0bb80c2d` |
+| `libcurve25519-generic.ko` | `34,728` | `2311f911562b9f378f9a0d6269bfde08275e096078538f02fa102aebc5501958` |
+| `libcurve25519.ko` | `4,680` | `48b7aaeb232ac1045290af1e25a97011b7c93733a861011a42fa71f6d03a6a21` |
+| `m86-bcm47531-gps.ko` | `17,208` | `fafa2e90d414b81b338714e78d678ed3fd03fd58a6ce92971998fa065e067590` |
+| `m86-fp-secbuf.ko` | `19,344` | `b99a2f8d6873034e44745049f02867ffe2f43019074212ad0c7068d910f93b69` |
+| `mc.ko` | `74,160` | `1da25fb13b84ca57a06d0f72610b01854b1c1859d5c23735be246a362ac7ab08` |
+| `mcDrvModule.ko` | `76,688` | `83cffcfe1f86b23e1afff3f58b915d7aceec87115e163a1cb27eeb58f8a6aa57` |
+| `mipi-lli.ko` | `55,272` | `d35708adbe52f42939dea2633381a951748a0d602fd7fb6f8ce073bf35d7e1c3` |
+| `modem_if.ko` | `199,720` | `6bf664edc8f0ab910f126e8152fd7ba2b67185df846c3053e4499300b7d5598a` |
+| `modem_spi_boot.ko` | `15,776` | `4f009d0851e33c186e2fceb320b3d2f6d5b17e0d877ed3f3252d257a86a96ca9` |
+| `ov5670.ko` | `32,200` | `0c6a0ac904f7370e5c673a3ce4368fae9fc976134236c60e2508f3a3a942ff68` |
+| `poly1305-neon.ko` | `13,928` | `a17fd44ec7babf92c2898bb2313db79dee4bd146318be91f21f29a750afeb10b` |
+| `rfcomm.ko` | `80,424` | `e2ddde4bd2546deb3b0b61dc0570872dffc4f46b82810a969b2413dfbcdcd1f7` |
+| `s5p-jpeg.ko` | `65,664` | `2858271aa734a3f0410774020f98763c910db1a371202a350c70edab2d2596eb` |
+| `s5p-mfc.ko` | `224,320` | `b3b0c5d4c7da56769a148c64beb57aaa6362b700ebf2abac50cf61e690d3ef24` |
+| `snd-seq-midi-event.ko` | `12,616` | `48136ae3d2a777ae21fecc2ddf9924c7ee67d5aea88fc1690e15635e1f004100` |
+| `snd-seq-midi.ko` | `15,824` | `bf0279dc29f95868e57d430e0bd19534fefb92166f2eb8e1fc7e923669539ed8` |
+| `snd-seq.ko` | `121,344` | `e93dc168ed6699203d5037dcaba48d9f03d848e53dad673f81fbfd8130c8fae4` |
+| `snd-soc-arizona.ko` | `91,320` | `b2d510660bcee5f4e756159982c6d9c27fc7c4b27dde7fff0ac4bcd20796dc07` |
+| `snd-soc-es705.ko` | `35,336` | `0dd973dd5779e0b07ffeb538ca8cfcfc6938e69fabb27e213d66286defdf12ad` |
+| `snd-soc-es9018k2m.ko` | `32,680` | `b415388d98c455f7a70e95e98abde03e63769bba1f95866417b7a8cd971231be` |
+| `snd-soc-m86-wm8998.ko` | `37,960` | `a1ce55f392a30664475af593c091ee0a5f6685651d10fd437c1c0cd5e9fad9bf` |
+| `snd-soc-tfa989x.ko` | `32,424` | `262b78a91c08acaf8f07cbc18b82dc0d55999aea8a434d350566624473608842` |
+| `snd-soc-wm8998.ko` | `1,581,896` | `14db6db334ec0960ada3d1dba8350ddcb4a121d9e21222152f3949bdf76308ca` |
+| `udp_tunnel.ko` | `26,480` | `2216a6e3ebbbe7f7699e4be944eec6232eb8c466b9884ee65ac1a8176252eaa1` |
+| `v4l2-async.ko` | `21,752` | `4ec9ce649f5d620ecd7215a52491375e8dc7dc9fc431306a06fd8a6bcea02ddb` |
+| `v4l2-cci.ko` | `7,984` | `1e5209d4ecb4b2959184edec3ea6b764477f0e2da4ca341fe001060e8a00d374` |
+| `v4l2-dv-timings.ko` | `33,928` | `ac0b57e47d9869f276da8bed76ec44e3af69b36685a72a9d7c24705aa98b9261` |
+| `v4l2-fwnode.ko` | `19,992` | `1b24993bf25cd7085a6a75649acf29230ad6024d046d6f315d09c2948063fbee` |
+| `v4l2-mem2mem.ko` | `43,016` | `63181d6058a7714ba7db1492a4b0cab147cd8348efda3ba5c8bb2be1ffe97220` |
+| `videobuf2-common.ko` | `84,352` | `434c42b1898e74b5b94515409284a1b3be312d060f51b4dd0d418bbf495ddd88` |
+| `videobuf2-dma-contig.ko` | `18,312` | `9945510cb9a043f97cd2eb6313d8fef68a90606405e6e720667f0d8e4152b584` |
+| `videobuf2-memops.ko` | `6,328` | `b7426f3a0fbc1dd2a60b5a9adbd51397ad51f2e48e6a59581315ef8967b316e5` |
+| `videobuf2-v4l2.ko` | `34,448` | `c8be061d1e146bbdcb7245d7b155a2005aa01dcd84a0458e4c0ae857bc284c70` |
+| `videodev.ko` | `406,056` | `aecc6dd21c3d566e1735d59a3d38131666d0c86225fac8b767303417229289c6` |
+| `wireguard.ko` | `98,528` | `63c89dbbdb1dba53b3e690fa584d8473b730b23d2db229ec6977ac12988a8e9b` |
