@@ -24,6 +24,9 @@ class UinputNav {
     bool Init();
     void Close();
 
+    // True when the display panel backlight is currently powered on.
+    bool IsDisplayOn() const;
+
     // True when IKeyDisabler allows mBack (mback_nav_enable == "1") and
     // the display panel backlight is currently powered on.
     bool ShouldEmitBack() const;

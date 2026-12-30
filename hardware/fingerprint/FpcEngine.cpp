@@ -338,8 +338,10 @@ void FpcEngine::WorkerLoop() {
         std::this_thread::sleep_for(std::chrono::milliseconds(500));
     }
 
+    bool sensor_sleeping_for_screen_off = false;
     while (true) {
         std::function<void()> task;
+        bool should_sleep_idle = false;
         {
             std::unique_lock<std::mutex> lock(queue_mutex_);
             if (stop_worker_) break;
@@ -348,15 +350,24 @@ void FpcEngine::WorkerLoop() {
                 tasks_.pop();
                 in_idle_nav_ = false;
                 nav_need_finger_clear_ = true;
+                sensor_sleeping_for_screen_off = false;
                 // Drain any cancel byte that woke RunIdleNavStep() before starting the task.
                 ClearCancelLocked();
             } else if (!tee_ready_) {
                 queue_cv_.wait(lock, [this] { return stop_worker_ || !tasks_.empty(); });
                 continue;
+            } else if (!uinput_.IsDisplayOn() || !uinput_.IsKeyDisablerAllowingNav()) {
+                // Match Flyme 8 screen_off()/fpc_navigation_pause(): keep the sensor in
+                // deep sleep while display is off or mBack nav is disabled so waking to
+                // lockscreen never races with an active cmd=12 navigation wait.
+                ClearCancelLocked();
+                in_idle_nav_ = false;
+                should_sleep_idle = true;
             } else {
                 // Drain any stale cancel byte before entering idle mBack navigation.
                 ClearCancelLocked();
                 nav_interrupted_.store(false, std::memory_order_release);
+                sensor_sleeping_for_screen_off = false;
                 in_idle_nav_ = true;
             }
         }
@@ -365,6 +376,18 @@ void FpcEngine::WorkerLoop() {
             task();
             // Drain any cancel byte that ended a canceled Enroll/Authenticate.
             ClearCancelIfArmed();
+            continue;
+        }
+
+        if (should_sleep_idle) {
+            if (!sensor_sleeping_for_screen_off && tee_ready_ && sensor_ != nullptr &&
+                api_.deep_sleep != nullptr) {
+                (void)api_.deep_sleep(sensor_);
+                sensor_sleeping_for_screen_off = true;
+            }
+            std::unique_lock<std::mutex> lock(queue_mutex_);
+            queue_cv_.wait_for(lock, std::chrono::milliseconds(250),
+                               [this] { return stop_worker_ || !tasks_.empty(); });
             continue;
         }
 
@@ -574,7 +597,10 @@ void FpcEngine::Enroll(int32_t user_id, const aidl_km::HardwareAuthToken& hat,
     }
 
     bool completed = false;
-    bool need_lift = false;
+    // Match Flyme 8 do_enroll() (@ 0x2304): wait for finger lift before the first
+    // enrollment capture too so a finger resting on Home when entering enrollment
+    // cannot accidentally pollute the template with a partial edge frame.
+    bool need_lift = true;
     Error terminal_err = Error::UNKNOWN;
     int consecutive_errors = 0;
 
@@ -763,13 +789,15 @@ void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
         if (cap != FPC_CAPTURE_OK) {
             // Handles FPC_CAPTURE_BAD_QUALITY (2), FPC_QUALIFY_REPEAT (3),
             // and FPC_QUALIFY_CAPTURE_ABORT (4) without consuming a lockout attempt.
+            // Match Flyme 8 do_authenticate() (@ 0x2714, func_finger_lost = NULL):
+            // do NOT require finger lift so a finger settling onto the sensor gets
+            // recaptured seamlessly on the same touch.
             consecutive_errors = 0;
             cb->onAcquired(AcquiredInfo::INSUFFICIENT, 0);
-            need_lift = true;
+            need_lift = false;
             continue;
         }
 
-        need_lift = true;
         uint32_t fid = 0;
         const int id_rc = api_.identify(bio_, &fid);
         if (cancel_flag->load(std::memory_order_acquire) || id_rc == -FPC_ERROR_CANCELLED) {
@@ -801,9 +829,10 @@ void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
         }
         consecutive_errors = 0;
         if (id_rc == 2) {
-            // Low-quality image: guide user without burning a lockout attempt
-            // (matches stock Flyme 8 which skips update_template when id_rc == 2).
+            // Low-quality image: match Flyme 8 do_authenticate() (@ 0x2864), guide
+            // user without burning a lockout attempt and recapture without lift.
             cb->onAcquired(AcquiredInfo::INSUFFICIENT, 0);
+            need_lift = false;
             continue;
         }
 
@@ -850,6 +879,7 @@ void FpcEngine::Authenticate(int32_t user_id, int64_t operation_id,
             StoreDbLocked(user_id);
         }
 
+        need_lift = true;
         cb->onAuthenticationFailed();
         ls = lockout_.RecordFailure(MonotonicNowMs());
         dump_failed_attempts_.store(ls.failed_attempts, std::memory_order_relaxed);

@@ -92,11 +92,7 @@ bool UinputNav::IsKeyDisablerAllowingNav() const {
     return ::android::base::Trim(raw) != "0";
 }
 
-bool UinputNav::ShouldEmitBack() const {
-    if (!IsKeyDisablerAllowingNav()) {
-        return false;
-    }
-    // Suppress accidental pocket Back taps while the display is off.
+bool UinputNav::IsDisplayOn() const {
     std::string val;
     if (::android::base::ReadFileToString(kBacklightPowerSysfs, &val)) {
         if (::android::base::Trim(val) != "0") {
@@ -109,6 +105,14 @@ bool UinputNav::ShouldEmitBack() const {
         }
     }
     return true;
+}
+
+bool UinputNav::ShouldEmitBack() const {
+    if (!IsKeyDisablerAllowingNav()) {
+        return false;
+    }
+    // Suppress accidental pocket Back taps while the display is off.
+    return IsDisplayOn();
 }
 
 bool UinputNav::EmitEvent(uint16_t type, uint16_t code, int32_t value) {
