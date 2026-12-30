@@ -80,6 +80,39 @@ uint32_t resolveChannels(const std::optional<struct pcm_config>& cfg) {
     return cfg->channels;
 }
 
+// Opens an attached ALSA DeviceProxy with explicit period_size and period_count.
+// alsa::openProxyForAttachedDevice() uses profile_fill_builtin_device_info(), which ignores
+// pcm_config.period_count and divides bufferFrameCount by ro.hardware.audio.tinyalsa.period_count
+// (default 4), silently turning 2048x6 (96 kHz) into misaligned 3072x4 periods and triggering
+// continuous AudioFlinger throttling. Overriding default_config here aligns periods 1:1 with
+// AudioFlinger's HAL frame count without affecting capture streams via global properties.
+alsa::DeviceProxy openAttachedProxyExact(const alsa::DeviceProfile& profile,
+                                         struct pcm_config* hwCfg, uint32_t periodSize,
+                                         uint32_t periodCount) {
+    const size_t hwBufferFrames = static_cast<size_t>(periodSize) * periodCount;
+    alsa::DeviceProxy proxy(profile);
+    if (!profile_fill_builtin_device_info(proxy.getProfile(), hwCfg, hwBufferFrames)) {
+        LOG(ERROR) << __func__ << ": profile_fill_builtin_device_info failed for hw:"
+                   << profile.card << "," << profile.device;
+        return alsa::DeviceProxy();
+    }
+    proxy.getProfile()->default_config.period_size = periodSize;
+    proxy.getProfile()->default_config.period_count = periodCount;
+    proxy.getProfile()->min_period_size = periodSize;
+    proxy.getProfile()->max_period_size = periodSize;
+    if (int err = proxy_prepare_from_default_config(proxy.get(), proxy.getProfile()); err != 0) {
+        LOG(ERROR) << __func__ << ": proxy_prepare_from_default_config failed for hw:"
+                   << profile.card << "," << profile.device << " err=" << err;
+        return alsa::DeviceProxy();
+    }
+    if (int err = proxy_open(proxy.get()); err != 0) {
+        LOG(ERROR) << __func__ << ": proxy_open failed for hw:" << profile.card << ","
+                   << profile.device << " err=" << err;
+        return alsa::DeviceProxy();
+    }
+    return proxy;
+}
+
 constexpr uint32_t packHwState(StreamPlaybackMode mode, bool hasProxy, OutputRoute route) {
     return (static_cast<uint32_t>(mode) & 0xFFu) | ((hasProxy ? 1u : 0u) << 8u) |
            ((static_cast<uint32_t>(route) & 0xFFu) << 16u);
@@ -171,6 +204,7 @@ void M86StreamArbiter::setVoiceCallActive(bool active) {
         livePeers[i] = peer;
         arbIn[i].active = mSlots[i].active;
         arbIn[i].desiredRoute = peer->peekDesiredOutputRoute();
+        arbIn[i].hasActiveTracks = peer->hasActiveTracks();
     }
     const auto decisions = arbitrateOutputStreams(arbIn);
     for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
@@ -228,6 +262,34 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
     }
 }
 
+void M86StreamArbiter::notifyTrackMetadataChanged(const M86Stream* caller) {
+    std::lock_guard<std::mutex> guard(mTransitionLock);
+    if (mVoiceCallActive.load(std::memory_order_acquire)) {
+        return;
+    }
+    size_t activeCount = 0;
+    for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
+        if (mSlots[i].active && !mSlots[i].stream.expired()) {
+            ++activeCount;
+        }
+    }
+    if (activeCount < 2) {
+        return;
+    }
+    for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
+        if (!mSlots[i].active) {
+            continue;
+        }
+        if (auto peer = mSlots[i].stream.lock(); peer != nullptr) {
+            const OutputRoute route = peer->peekDesiredOutputRoute();
+            if (mSlots[i].owner == caller || route == OutputRoute::HEADPHONE_HIFI ||
+                route == OutputRoute::HEADPHONE_WM8998) {
+                peer->requestReconcile();
+            }
+        }
+    }
+}
+
 ::android::status_t M86StreamArbiter::reconcileAndStart(M86Stream* caller) {
     std::lock_guard<std::mutex> guard(mTransitionLock);
     const size_t callerIdx = static_cast<size_t>(caller->role());
@@ -255,6 +317,7 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
         if (i == callerIdx) {
             arbIn[i].active = true;
             arbIn[i].desiredRoute = caller->consumeDesiredOutputRoute();
+            arbIn[i].hasActiveTracks = caller->hasActiveTracks();
             continue;
         }
         auto peer = mSlots[i].stream.lock();
@@ -265,6 +328,7 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
         livePeers[i] = peer;
         arbIn[i].active = mSlots[i].active;
         arbIn[i].desiredRoute = peer->peekDesiredOutputRoute();
+        arbIn[i].hasActiveTracks = peer->hasActiveTracks();
     }
 
     const auto decisions = arbitrateOutputStreams(arbIn);
@@ -278,10 +342,15 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
 
     // Phase 1: Yield every losing peer BEFORE the winner opens its ALSA substream,
     // eliminating single-substream -EBUSY collisions on both hw:0,1 and hw:0,0.
-    // Keep ES9018K2M routed & warm across HEADPHONE_HIFI -> HEADPHONE_HIFI handoffs.
-    const bool keepHifiRoute =
-            (decisions[callerIdx].mode == StreamPlaybackMode::HARDWARE &&
-             arbIn[callerIdx].desiredRoute == OutputRoute::HEADPHONE_HIFI);
+    // Keep ES9018K2M routed & warm whenever any active winner targets HEADPHONE_HIFI.
+    bool keepHifiRoute = false;
+    for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
+        if (arbIn[i].active && decisions[i].mode == StreamPlaybackMode::HARDWARE &&
+            arbIn[i].desiredRoute == OutputRoute::HEADPHONE_HIFI) {
+            keepHifiRoute = true;
+            break;
+        }
+    }
     bool yieldedAnyHw = false;
     for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
         if (i == callerIdx || livePeers[i] == nullptr) {
@@ -311,11 +380,13 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
     // Phase 3: Apply the arbitrated mode to the calling stream.
     const StreamArbitrationDecision myDecision = decisions[callerIdx];
     const OutputRoute myTargetRoute = arbIn[callerIdx].desiredRoute;
-    if (myDecision.mode == StreamPlaybackMode::HARDWARE) {
+    if (myDecision.mode == StreamPlaybackMode::HARDWARE ||
+        myDecision.mode == StreamPlaybackMode::SILENT_PREEMPT) {
         mOverlayMixer.clearSlot(caller->role());
     }
 
-    ::android::status_t status = caller->applyArbitratedStart(myDecision.mode, myTargetRoute);
+    ::android::status_t status =
+            caller->applyArbitratedStart(myDecision.mode, myTargetRoute, keepHifiRoute);
     if (status != ::android::OK) {
         // Failed to open hardware; relinquish active slot so remaining peers can reclaim DAC.
         mSlots[callerIdx].active = false;
@@ -333,11 +404,10 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
     std::lock_guard<std::mutex> guard(mTransitionLock);
     const size_t callerIdx = static_cast<size_t>(caller->role());
 
-    ::android::status_t status = caller->stopHardware(isShutdown);
     if (mSlots[callerIdx].owner != caller) {
-        // Superseded stream destructor/shutdown: never touch the replacement stream's slot,
-        // overlay mixer, or wake lower-priority peers while the replacement owns hardware.
-        return status;
+        // Superseded stream destructor/shutdown: close its own proxy without disturbing
+        // the replacement stream's active Hi-Fi route, slot, or overlay mixer.
+        return caller->stopHardware(isShutdown, /*keepHifiRoute=*/true);
     }
 
     mOverlayMixer.clearSlot(caller->role());
@@ -348,11 +418,12 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
     }
 
     if (mVoiceCallActive.load(std::memory_order_acquire)) {
-        return status;
+        return caller->stopHardware(isShutdown, /*keepHifiRoute=*/false);
     }
 
-    // Recompute arbitration for remaining active peers so any preempted/overlay stream
-    // immediately transitions back to HARDWARE on its next transfer().
+    // Recompute arbitration for remaining active peers BEFORE closing caller's hardware so
+    // HEADPHONE_HIFI -> HEADPHONE_HIFI handoffs (e.g. HIFI_96K standby -> active PRIMARY)
+    // keep ES9018K2M + OPA1612 warm and routed without a 157 ms power-off/cold-boot pop.
     std::array<std::shared_ptr<M86StreamOut>, kOutputStreamRoleCount> livePeers{};
     std::array<StreamArbitrationInput, kOutputStreamRoleCount> arbIn{};
     for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
@@ -365,9 +436,22 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
         livePeers[i] = peer;
         arbIn[i].active = mSlots[i].active;
         arbIn[i].desiredRoute = peer->peekDesiredOutputRoute();
+        arbIn[i].hasActiveTracks = peer->hasActiveTracks();
     }
 
     const auto decisions = arbitrateOutputStreams(arbIn);
+    bool keepHifiRoute = false;
+    for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
+        if (i != callerIdx && livePeers[i] != nullptr && arbIn[i].active &&
+            decisions[i].mode == StreamPlaybackMode::HARDWARE &&
+            arbIn[i].desiredRoute == OutputRoute::HEADPHONE_HIFI) {
+            keepHifiRoute = true;
+            break;
+        }
+    }
+
+    ::android::status_t status = caller->stopHardware(isShutdown, keepHifiRoute);
+
     for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
         if (i == callerIdx || livePeers[i] == nullptr || !arbIn[i].active) {
             continue;
@@ -377,7 +461,7 @@ void M86StreamArbiter::notifyAllHifiConfigChanged() {
                 livePeers[i]->requestReconcile();
             }
         } else {
-            livePeers[i]->yieldHardwareForArbitration(decisions[i].mode);
+            livePeers[i]->yieldHardwareForArbitration(decisions[i].mode, keepHifiRoute);
         }
     }
     return status;
@@ -398,6 +482,11 @@ M86Stream::M86Stream(StreamContext* context, const Metadata& metadata,
       mChannelCount(resolveChannels(mConfig)),
       mS24Scratch(kMaxChunkFrames * 2),
       mS16Scratch(M86FallbackResampler48k::maxOutputFrames(kMaxChunkFrames, 44100) * 2) {
+    if (!mIsInput) {
+        if (const auto* src = std::get_if<SourceMetadata>(&metadata); src != nullptr) {
+            mHasActiveTracks.store(!src->tracks.empty(), std::memory_order_release);
+        }
+    }
     {
         std::lock_guard<std::mutex> ioGuard(mStreamIoLock);
         publishHwStateLocked();
@@ -471,6 +560,24 @@ ndk::ScopedAStatus M86Stream::setConnectedDevices(const ConnectedDevices& device
     return StreamAlsa::setConnectedDevices(devices);
 }
 
+ndk::ScopedAStatus M86Stream::updateMetadataCommon(const Metadata& metadata) {
+    ndk::ScopedAStatus status = StreamAlsa::updateMetadataCommon(metadata);
+    if (!status.isOk() || mIsInput) {
+        return status;
+    }
+    if (const auto* src = std::get_if<SourceMetadata>(&metadata); src != nullptr) {
+        const bool hasTracks = !src->tracks.empty();
+        const bool prev = mHasActiveTracks.exchange(hasTracks, std::memory_order_acq_rel);
+        if (prev != hasTracks && mArbiter != nullptr) {
+            LOG(INFO) << "Output track activity changed (role=" << toString(mRole)
+                      << "): " << prev << " -> " << hasTracks
+                      << " (tracks=" << src->tracks.size() << ")";
+            mArbiter->notifyTrackMetadataChanged(this);
+        }
+    }
+    return status;
+}
+
 void M86Stream::notifyHifiConfigChanged() {
     if (mIsInput) return;
     std::lock_guard<std::mutex> guard(mRouteLock);
@@ -540,7 +647,7 @@ bool M86Stream::yieldInputHardwareForVoiceCall() {
 }
 
 ::android::status_t M86Stream::applyArbitratedStart(StreamPlaybackMode newMode,
-                                                    OutputRoute targetRoute) {
+                                                    OutputRoute targetRoute, bool keepHifiRoute) {
     std::lock_guard<std::mutex> ioGuard(mStreamIoLock);
 
     if (newMode == StreamPlaybackMode::IN_CALL_MIX) {
@@ -559,7 +666,9 @@ bool M86Stream::yieldInputHardwareForVoiceCall() {
     if (newMode != StreamPlaybackMode::HARDWARE) {
         if (!mAlsaDeviceProxies.empty() || mActiveOutputRoute != OutputRoute::NONE ||
             mVoiceMixOwned) {
-            closeOutputHardwareLocked(/*disableRouterRoute=*/true);
+            const bool disableRouterRoute =
+                    !(keepHifiRoute && mActiveOutputRoute == OutputRoute::HEADPHONE_HIFI);
+            closeOutputHardwareLocked(disableRouterRoute);
         }
         if (mPlaybackMode != newMode) {
             LOG(INFO) << "Stream role=" << toString(mRole)
@@ -720,8 +829,7 @@ void M86Stream::closeOutputHardwareLocked(bool disableRouterRoute) {
     }
 
     const uint32_t periodSize = hardwarePeriodSizeForRate(hwCfg.rate);
-    const uint32_t periodCount = (mRole == OutputStreamRole::PRIMARY) ? kHwPeriodCount : 6u;
-    const size_t hwBufferFrames = static_cast<size_t>(periodSize) * periodCount;
+    const uint32_t periodCount = kPlaybackPeriodCount;
 
     const alsa::DeviceProfile profile{
             .card = M86AudioRouter::kAlsaCard,
@@ -730,7 +838,7 @@ void M86Stream::closeOutputHardwareLocked(bool disableRouterRoute) {
             .isExternal = false,
     };
 
-    alsa::DeviceProxy proxy = alsa::openProxyForAttachedDevice(profile, &hwCfg, hwBufferFrames);
+    alsa::DeviceProxy proxy = openAttachedProxyExact(profile, &hwCfg, periodSize, periodCount);
     if (proxy.get() == nullptr) {
         LOG(ERROR) << "Failed to open playback PCM hw:0," << pcmDev << " for route "
                    << toString(targetRoute) << " (role=" << toString(mRole)
@@ -799,13 +907,15 @@ void M86Stream::closeOutputHardwareLocked(bool disableRouterRoute) {
     mHifiRouterActive = hifiActive;
     publishHwStateLocked();
 
+    const uint32_t actualPeriodSize = proxy_get_period_size(mAlsaDeviceProxies[0].get());
+    const uint32_t actualPeriodCount = mAlsaDeviceProxies[0].get()->alsa_config.period_count;
     LOG(INFO) << "Playback started on route " << toString(targetRoute) << " (hw:0," << pcmDev
               << ", role=" << toString(mRole)
               << ", direct=" << (mRole == OutputStreamRole::DIRECT_PCM ? 1 : 0)
               << ", rate=" << mSampleRate << ", hwRate=" << mActiveHwRate
               << ", fmt=" << toString(mLogicalFormat)
               << ", hwFmt=" << (mActiveHwFormat == PCM_FORMAT_S24_LE ? "S24_LE" : "S16_LE")
-              << ", period=" << periodSize << "x" << periodCount << ")";
+              << ", period=" << actualPeriodSize << "x" << actualPeriodCount << ")";
     return ::android::OK;
 }
 
@@ -815,8 +925,6 @@ void M86Stream::closeOutputHardwareLocked(bool disableRouterRoute) {
     hwCfg.rate = M86AudioRouter::kVoiceMixRateHz;
     hwCfg.format = PCM_FORMAT_S16_LE;
 
-    const size_t hwBufferFrames =
-            static_cast<size_t>(M86AudioRouter::kVoiceMixPeriodSize) * kHwPeriodCount;
     const alsa::DeviceProfile profile{
             .card = M86AudioRouter::kAlsaCard,
             .device = M86AudioRouter::kVoiceMixPcmDevice,
@@ -824,7 +932,8 @@ void M86Stream::closeOutputHardwareLocked(bool disableRouterRoute) {
             .isExternal = false,
     };
 
-    alsa::DeviceProxy proxy = alsa::openProxyForAttachedDevice(profile, &hwCfg, hwBufferFrames);
+    alsa::DeviceProxy proxy = openAttachedProxyExact(
+            profile, &hwCfg, M86AudioRouter::kVoiceMixPeriodSize, kHwPeriodCount);
     if (proxy.get() == nullptr) {
         LOG(WARNING) << "Failed to open in-call AP tone mix PCM hw:0,"
                      << M86AudioRouter::kVoiceMixPcmDevice
@@ -868,9 +977,11 @@ void M86Stream::closeOutputHardwareLocked(bool disableRouterRoute) {
     return ::android::OK;
 }
 
-::android::status_t M86Stream::stopHardware(bool /*isShutdown*/) {
+::android::status_t M86Stream::stopHardware(bool /*isShutdown*/, bool keepHifiRoute) {
     std::lock_guard<std::mutex> ioGuard(mStreamIoLock);
-    closeOutputHardwareLocked(/*disableRouterRoute=*/true);
+    const bool disableRouterRoute =
+            !(keepHifiRoute && mActiveOutputRoute == OutputRoute::HEADPHONE_HIFI);
+    closeOutputHardwareLocked(disableRouterRoute);
     mPlaybackMode = StreamPlaybackMode::HARDWARE;
     mPaceResetRequested.store(true, std::memory_order_release);
     publishHwStateLocked();
@@ -1013,7 +1124,8 @@ std::vector<alsa::DeviceProfile> M86Stream::getDeviceProfiles() {
                     srcBytes + offsetFrames * srcFrameBytes, chunk, mS16Scratch.data(),
                     maxOutFrames);
             if (outFrames > 0) {
-                if (mRole == OutputStreamRole::HIFI_96K || mRole == OutputStreamRole::HIFI_192K) {
+                if (mRole == OutputStreamRole::HIFI_44K || mRole == OutputStreamRole::HIFI_96K ||
+                    mRole == OutputStreamRole::HIFI_192K) {
                     const size_t mixed = mArbiter->overlayMixer().mixActiveOverlaysIntoS16(
                             mRole, mS16Scratch.data(), outFrames, mActiveHwRate);
                     if (mixed > 0) {
@@ -1037,8 +1149,9 @@ std::vector<alsa::DeviceProfile> M86Stream::getDeviceProfiles() {
             }
             offsetFrames += chunk;
         }
-    } else if (mRole == OutputStreamRole::HIFI_96K || mRole == OutputStreamRole::HIFI_192K) {
-        // Hi-Res 96/192 kHz mixer on hw:0,1 (ES9018K2M S24_LE) with Option B overlay mixing.
+    } else if (mRole == OutputStreamRole::HIFI_44K || mRole == OutputStreamRole::HIFI_96K ||
+               mRole == OutputStreamRole::HIFI_192K) {
+        // Native 44.1/96/192 kHz mixer on hw:0,1 (ES9018K2M S24_LE) with Option B overlay mixing.
         size_t offsetFrames = 0;
         while (offsetFrames < frameCount) {
             const size_t chunk = std::min(kMaxChunkFrames, frameCount - offsetFrames);

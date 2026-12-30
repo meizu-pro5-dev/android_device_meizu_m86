@@ -1,0 +1,93 @@
+From 5e05b391282e2f68ad1d4be3313efd7d60d396b4 Mon Sep 17 00:00:00 2001
+From: m86-patch <m86@localhost>
+Date: Wed, 30 Dec 2026 19:22:53 +0000
+Subject: [PATCH] audiopolicy: prefer exact-rate music mixer for sub-48kHz
+ streams
+
+Allow AudioPolicyManager::selectOutput() to prefer an exact-sample-rate
+non-primary mixer (such as a wired-headphone 44.1 kHz Hi-Fi mixer driven by
+a dedicated 45.1584 MHz oscillator) for AUDIO_STREAM_MUSIC tracks while
+keeping 48 kHz media and all 44.1 kHz system/UI/notification/alarm sounds
+on the 48 kHz primary mixer. Also preserve exact-rate routing when moving
+active music clients across device plug/unplug transitions.
+
+Change-Id: I9126c96a719010d6e938acf2a63b81fd0d639c9f
+---
+ .../managerdefault/AudioPolicyManager.cpp     | 25 +++++++++++++------
+ .../managerdefault/AudioPolicyManager.h       |  3 ++-
+ 2 files changed, 19 insertions(+), 9 deletions(-)
+
+diff --git a/services/audiopolicy/managerdefault/AudioPolicyManager.cpp b/services/audiopolicy/managerdefault/AudioPolicyManager.cpp
+index 2b588ec..a5547c4 100644
+--- a/services/audiopolicy/managerdefault/AudioPolicyManager.cpp
++++ b/services/audiopolicy/managerdefault/AudioPolicyManager.cpp
+@@ -2002,7 +2002,8 @@ audio_io_handle_t AudioPolicyManager::getOutputForDevices(
+                 }
+             }
+             output = selectOutput(
+-                    outputs, *flags, config->format, channelMask, config->sample_rate, session);
++                    outputs, *flags, config->format, channelMask, config->sample_rate, session,
++                    stream == AUDIO_STREAM_MUSIC /* allowExactSubDefaultRate */);
+         }
+     }
+     ALOGW_IF((output == 0), "getOutputForDevices() could not find output for stream %d, "
+@@ -2312,7 +2313,8 @@ audio_io_handle_t AudioPolicyManager::selectOutput(const std::set<audio_io_handl
+                                                    audio_format_t format,
+                                                    audio_channel_mask_t channelMask,
+                                                    uint32_t samplingRate,
+-                                                   audio_session_t sessionId)
++                                                   audio_session_t sessionId,
++                                                   bool allowExactSubDefaultRate)
+ {
+     LOG_ALWAYS_FATAL_IF(!(format == AUDIO_FORMAT_INVALID || audio_is_linear_pcm(format)),
+         "%s called with format %#x", __func__, format);
+@@ -2438,6 +2440,11 @@ audio_io_handle_t AudioPolicyManager::selectOutput(const std::set<audio_io_handl
+             //
+             // criteria is offset to make non-negative.
+             currentMatchCriteria[4] = diff >= 0 ? -diff + 200'000'000 : diff + 100'000'000;
++        } else if (allowExactSubDefaultRate && samplingRate > 0 &&
++                   outputDesc->getSamplingRate() == samplingRate) {
++            // Allow exact-rate music mixers (e.g. 44.1 kHz dual-oscillator Hi-Fi) to
++            // outrank the 48 kHz primary mixer without routing system/UI sounds to them.
++            currentMatchCriteria[4] = 200'000'000;
+         }
+ 
+         // performance flags match
+@@ -8085,12 +8092,14 @@ void AudioPolicyManager::checkOutputForStrategy(const product_strategy_t psId)
+                 if (desc->isDuplicated() || !desc->mProfile->isDirectOutput()) {
+                     // a client on a non direct outputs has necessarily a linear PCM format
+                     // so we can call selectOutput() safely
+-                    const audio_io_handle_t newOutput = selectOutput(dstOutputs,
+-                                                                     client->flags(),
+-                                                                     client->config().format,
+-                                                                     client->config().channel_mask,
+-                                                                     client->config().sample_rate,
+-                                                                     client->session());
++                    const audio_io_handle_t newOutput = selectOutput(
++                            dstOutputs,
++                            client->flags(),
++                            client->config().format,
++                            client->config().channel_mask,
++                            client->config().sample_rate,
++                            client->session(),
++                            client->stream() == AUDIO_STREAM_MUSIC /* allowExactSubDefaultRate */);
+                     if (newOutput != srcOut) {
+                         invalidate = true;
+                         break;
+diff --git a/services/audiopolicy/managerdefault/AudioPolicyManager.h b/services/audiopolicy/managerdefault/AudioPolicyManager.h
+index bdd656a..2c63f8e 100644
+--- a/services/audiopolicy/managerdefault/AudioPolicyManager.h
++++ b/services/audiopolicy/managerdefault/AudioPolicyManager.h
+@@ -919,7 +919,8 @@ protected:
+                                        audio_format_t format = AUDIO_FORMAT_INVALID,
+                                        audio_channel_mask_t channelMask = AUDIO_CHANNEL_NONE,
+                                        uint32_t samplingRate = 0,
+-                                       audio_session_t sessionId = AUDIO_SESSION_NONE);
++                                       audio_session_t sessionId = AUDIO_SESSION_NONE,
++                                       bool allowExactSubDefaultRate = false);
+         // samplingRate, format, channelMask are in/out and so may be modified
+         sp<IOProfile> getInputProfile(const sp<DeviceDescriptor> & device,
+                                       uint32_t& samplingRate,
+-- 
+2.43.0
+

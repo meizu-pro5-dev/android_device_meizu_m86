@@ -20,6 +20,7 @@ namespace aidl::android::hardware::audio::core::m86 {
 
 constexpr uint32_t kFallbackHwRateHz = 48000;
 constexpr uint32_t kHwPeriodCount = 4;
+constexpr uint32_t kPlaybackPeriodCount = 6;
 
 constexpr int32_t kS24Min = -(1 << 23);     // -8388608 (0xFF800000)
 constexpr int32_t kS24Max = (1 << 23) - 1;  // +8388607 (0x007FFFFF)
@@ -38,7 +39,7 @@ enum class M86PcmFormat : uint8_t {
 // Playback arbitration mode granted to an active output stream.
 enum class StreamPlaybackMode : uint8_t {
     HARDWARE,        // Owns target ALSA PCM device (hw:0,1 or hw:0,0)
-    OVERLAY_MIX,     // Preempted by hifi_96k/hifi_192k: push to M86OverlayMixer + pace
+    OVERLAY_MIX,     // Preempted by hifi_44k/hifi_96k/hifi_192k: push to M86OverlayMixer + pace
     SILENT_PREEMPT,  // Preempted by direct_pcm (bit-exact) or hw:0,0 speaker/earpiece: silent pace
     IN_CALL_MIX,     // Active cellular call: PRIMARY mixes 16 kHz AP tones into hw:0,4 (ES705 Port A)
 };
@@ -51,6 +52,7 @@ struct StereoFrameS24 {
 struct StreamArbitrationInput {
     bool active = false;
     OutputRoute desiredRoute = OutputRoute::NONE;
+    bool hasActiveTracks = true;
 };
 
 struct StreamArbitrationDecision {
@@ -91,12 +93,12 @@ void repackToS24(const void* src, M86PcmFormat srcFormat, size_t sampleCount, in
                  bool clampQ823 = false);
 void repackToS16(const void* src, M86PcmFormat srcFormat, size_t sampleCount, int16_t* dst);
 
-// Pure per-PCM-device arbitration across all 4 output stream roles.
+// Pure per-PCM-device arbitration across all 5 output stream roles.
 // Guarantees:
 // - At most one HARDWARE owner on hw:0,1 (HEADPHONE_HIFI) and at most one on hw:0,0.
-// - Priority on wired headphone: DIRECT_PCM > HIFI_192K > HIFI_96K > PRIMARY.
+// - Priority on wired headphone: DIRECT_PCM > HIFI_192K > HIFI_96K > HIFI_44K > PRIMARY.
 // - DIRECT_PCM is strictly bit-exact: preempted peers get SILENT_PREEMPT (never OVERLAY_MIX).
-// - HIFI_192K / HIFI_96K receive OVERLAY_MIX from lower-priority headphone peers.
+// - HIFI_192K / HIFI_96K / HIFI_44K receive OVERLAY_MIX from lower-priority headphone peers.
 // - PRIMARY routed to SPEAKER or EARPIECE stays HARDWARE (un-preempted): runs in parallel
 //   with hw:0,1 HEADPHONE_HIFI, and beats hw:0,0 HEADPHONE_WM8998 (which gets SILENT_PREEMPT).
 std::array<StreamArbitrationDecision, kOutputStreamRoleCount> arbitrateOutputStreams(
@@ -117,7 +119,8 @@ class M86OverlayChannel {
     size_t push(const void* src, M86PcmFormat fmt, size_t frameCount, uint32_t channels);
 
     // Drains & resamples available overlay frames (1x / 2x / 4x boundary-continuous linear
-    // upsampling, or 2:1 box decimation) and saturating-adds into stereo S24_LE Q8.23 buffer.
+    // upsampling, 2:1 box decimation, or drift-free exact rational linear resampling such as
+    // 48 -> 44.1 kHz and 44.1 -> 96/192/48 kHz) and saturating-adds into stereo S24_LE Q8.23.
     // Returns number of destination frames that received overlay contribution.
     size_t mixIntoS24(int32_t* dstStereoS24, size_t outFrameCount, uint32_t targetRateHz);
 
@@ -146,23 +149,29 @@ class M86OverlayChannel {
     size_t mCount GUARDED_BY(mLock) = 0;
     uint64_t mOverflowFrames GUARDED_BY(mLock) = 0;
 
-    // Continuity state across buffer boundaries (1x / 2x / 4x linear interpolation + fade-out).
+    // Continuity state across buffer boundaries (integer + rational linear interpolation).
     StereoFrameS24 mPrevFrame GUARDED_BY(mLock){};
     StereoFrameS24 mCurrFrame GUARDED_BY(mLock){};
     uint32_t mSubPhase GUARDED_BY(mLock) = 0;
     uint32_t mLastRatio GUARDED_BY(mLock) = 1;
+    uint64_t mPhaseNum GUARDED_BY(mLock) = 0;
+    uint32_t mLastTargetRate GUARDED_BY(mLock) = 0;
+    bool mHasCurrFrame GUARDED_BY(mLock) = false;
     bool mDrainingToZero GUARDED_BY(mLock) = false;
 
     std::atomic<bool> mActiveHint{false};
 };
 
-// Two-slot Option B overlay mixer owned by M86ModulePrimary:
-// - Slot PRIMARY (48 kHz) mixes into active HIFI_96K (2x) or HIFI_192K (4x), or 1x on 48k fallback.
+// Three-slot Option B overlay mixer owned by M86ModulePrimary:
+// - Slot PRIMARY (48 kHz) mixes into active HIFI_44K (rational 48->44.1k), HIFI_96K (2x),
+//   or HIFI_192K (4x), or 1x on 48k fallback.
+// - Slot HIFI_44K (44.1 kHz) mixes into active HIFI_96K, HIFI_192K, or 48k fallback (rational).
 // - Slot HIFI_96K (96 kHz) mixes into active HIFI_192K (2x, or 2:1 decimation on 48k fallback).
 // - DIRECT_PCM never mixes overlays (strictly bit-exact).
 class M86OverlayMixer {
   public:
     static constexpr size_t kPrimaryCapacityFrames = 8192;   // ~170.7 ms @ 48 kHz
+    static constexpr size_t kHifi44kCapacityFrames = 8192;   // ~185.8 ms @ 44.1 kHz
     static constexpr size_t kHifi96kCapacityFrames = 16384;  // ~170.7 ms @ 96 kHz
 
     M86OverlayMixer();
@@ -180,6 +189,7 @@ class M86OverlayMixer {
 
   private:
     M86OverlayChannel mPrimaryChannel;
+    M86OverlayChannel mHifi44kChannel;
     M86OverlayChannel mHifi96kChannel;
 };
 

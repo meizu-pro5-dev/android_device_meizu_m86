@@ -32,14 +32,15 @@ enum class OutputRoute {
 };
 
 // Output stream roles ordered strictly by wired-headphone arbitration priority:
-// DIRECT_PCM > HIFI_192K > HIFI_96K > PRIMARY.
+// DIRECT_PCM > HIFI_192K > HIFI_96K > HIFI_44K > PRIMARY.
 enum class OutputStreamRole : uint8_t {
     PRIMARY = 0,
-    HIFI_96K = 1,
-    HIFI_192K = 2,
-    DIRECT_PCM = 3,
+    HIFI_44K = 1,
+    HIFI_96K = 2,
+    HIFI_192K = 3,
+    DIRECT_PCM = 4,
 };
-constexpr size_t kOutputStreamRoleCount = 4;
+constexpr size_t kOutputStreamRoleCount = 5;
 
 enum class InputRoute {
     NONE,

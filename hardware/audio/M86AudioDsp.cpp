@@ -115,6 +115,9 @@ OutputStreamRole classifyOutputStream(bool isDirect, bool isPrimary, uint32_t sa
     if (sampleRateHz > 48000) {
         return OutputStreamRole::HIFI_96K;
     }
+    if (sampleRateHz == 44100) {
+        return OutputStreamRole::HIFI_44K;
+    }
     return OutputStreamRole::PRIMARY;
 }
 
@@ -300,25 +303,43 @@ std::array<StreamArbitrationDecision, kOutputStreamRoleCount> arbitrateOutputStr
     }
 
     int pcm1Winner = -1;
+    bool pcm1HasActiveTracks = false;
     int pcm0Winner = -1;
     bool pcm0HasNonHeadphone = false;
+    bool pcm0HasActiveTracks = false;
 
     for (size_t i = 0; i < kOutputStreamRoleCount; ++i) {
         if (!streams[i].active || streams[i].desiredRoute == OutputRoute::NONE) {
             continue;
         }
         const OutputRoute route = streams[i].desiredRoute;
+        const bool hasTracks = streams[i].hasActiveTracks;
         if (route == OutputRoute::HEADPHONE_HIFI) {
-            pcm1Winner = static_cast<int>(i);
+            // Active-track streams always outrank streams idling in AudioFlinger's 3s silent
+            // standby tail; equal track activity preserves DIRECT_PCM > HIFI_192K > HIFI_96K >
+            // PRIMARY precedence.
+            if (pcm1Winner < 0 || (hasTracks && !pcm1HasActiveTracks) ||
+                (hasTracks == pcm1HasActiveTracks)) {
+                pcm1Winner = static_cast<int>(i);
+                pcm1HasActiveTracks = hasTracks;
+            }
         } else {
             const bool isNonHeadphonePrimary =
                     (route == OutputRoute::SPEAKER || route == OutputRoute::EARPIECE ||
                      route == OutputRoute::BT_SCO || route == OutputRoute::SPEAKER_AND_HEADPHONE);
             if (isNonHeadphonePrimary) {
-                pcm0Winner = static_cast<int>(i);
-                pcm0HasNonHeadphone = true;
+                if (!pcm0HasNonHeadphone || (hasTracks && !pcm0HasActiveTracks) ||
+                    (hasTracks == pcm0HasActiveTracks)) {
+                    pcm0Winner = static_cast<int>(i);
+                    pcm0HasNonHeadphone = true;
+                    pcm0HasActiveTracks = hasTracks;
+                }
             } else if (!pcm0HasNonHeadphone) {
-                pcm0Winner = static_cast<int>(i);
+                if (pcm0Winner < 0 || (hasTracks && !pcm0HasActiveTracks) ||
+                    (hasTracks == pcm0HasActiveTracks)) {
+                    pcm0Winner = static_cast<int>(i);
+                    pcm0HasActiveTracks = hasTracks;
+                }
             }
         }
     }
@@ -332,7 +353,13 @@ std::array<StreamArbitrationDecision, kOutputStreamRoleCount> arbitrateOutputStr
         if (pcm0Route == OutputRoute::SPEAKER_AND_HEADPHONE) {
             pcm1Winner = -1;
         } else if (pcm0Route == OutputRoute::HEADPHONE_WM8998) {
-            if (pcm1Winner >= pcm0Winner) {
+            if (pcm1HasActiveTracks != pcm0HasActiveTracks) {
+                if (pcm1HasActiveTracks) {
+                    pcm0Winner = -1;
+                } else {
+                    pcm1Winner = -1;
+                }
+            } else if (pcm1Winner >= pcm0Winner) {
                 pcm0Winner = -1;
             } else {
                 pcm1Winner = -1;
@@ -352,9 +379,13 @@ std::array<StreamArbitrationDecision, kOutputStreamRoleCount> arbitrateOutputStr
             } else if (pcm1Winner >= 0) {
                 const auto winnerRole = static_cast<OutputStreamRole>(pcm1Winner);
                 decisions[i].hwOwner = winnerRole;
-                decisions[i].mode = (winnerRole == OutputStreamRole::DIRECT_PCM)
-                                            ? StreamPlaybackMode::SILENT_PREEMPT
-                                            : StreamPlaybackMode::OVERLAY_MIX;
+                const bool overlayEligible =
+                        (winnerRole == OutputStreamRole::HIFI_44K ||
+                         winnerRole == OutputStreamRole::HIFI_96K ||
+                         winnerRole == OutputStreamRole::HIFI_192K) &&
+                        (static_cast<int>(i) < pcm1Winner);
+                decisions[i].mode = overlayEligible ? StreamPlaybackMode::OVERLAY_MIX
+                                                    : StreamPlaybackMode::SILENT_PREEMPT;
             } else {
                 // Preempted across jack switch by a higher-priority HEADPHONE_WM8998 stream.
                 decisions[i].hwOwner = static_cast<OutputStreamRole>(pcm0Winner);
@@ -370,8 +401,10 @@ std::array<StreamArbitrationDecision, kOutputStreamRoleCount> arbitrateOutputStr
                 const bool overlayEligible =
                         (route == OutputRoute::HEADPHONE_WM8998 &&
                          streams[pcm0Winner].desiredRoute == OutputRoute::HEADPHONE_WM8998 &&
-                         (winnerRole == OutputStreamRole::HIFI_96K ||
-                          winnerRole == OutputStreamRole::HIFI_192K));
+                         (winnerRole == OutputStreamRole::HIFI_44K ||
+                          winnerRole == OutputStreamRole::HIFI_96K ||
+                          winnerRole == OutputStreamRole::HIFI_192K) &&
+                         static_cast<int>(i) < pcm0Winner);
                 decisions[i].mode = overlayEligible ? StreamPlaybackMode::OVERLAY_MIX
                                                     : StreamPlaybackMode::SILENT_PREEMPT;
             } else {
@@ -418,6 +451,8 @@ size_t M86OverlayChannel::push(const void* src, M86PcmFormat fmt, size_t frameCo
         mWriteIdx = 0;
         mCount = mCapacity;
         mSubPhase = 0;
+        mPhaseNum = 0;
+        mHasCurrFrame = false;
         mDrainingToZero = false;
         mActiveHint.store(true, std::memory_order_release);
         return mCount;
@@ -431,6 +466,8 @@ size_t M86OverlayChannel::push(const void* src, M86PcmFormat fmt, size_t frameCo
         mCount -= drop;
         mOverflowFrames += drop;
         mSubPhase = 0;
+        mPhaseNum = 0;
+        mHasCurrFrame = false;
         mDrainingToZero = false;
     }
 
@@ -541,7 +578,90 @@ size_t M86OverlayChannel::mixImplLocked(size_t outFrameCount, uint32_t targetRat
         return mixedFrames;
     }
 
-    return 0;
+    // Drift-free exact rational linear resampler for non-integer ratios
+    // (e.g., 48 -> 44.1 kHz PRIMARY overlay into HIFI_44K, or 44.1 -> 96/192/48 kHz).
+    if (mLastTargetRate != targetRateHz) {
+        mSubPhase = 0;
+        mPhaseNum = 0;
+        mHasCurrFrame = false;
+        mLastTargetRate = targetRateHz;
+        mDrainingToZero = false;
+    }
+
+    const uint64_t srcRate = static_cast<uint64_t>(mSourceRateHz);
+    const uint64_t dstRate = static_cast<uint64_t>(targetRateHz);
+
+    for (size_t outIdx = 0; outIdx < outFrameCount; ++outIdx) {
+        const uint64_t nextPhase = mPhaseNum + srcRate;
+        const size_t advances = static_cast<size_t>((nextPhase - 1) / dstRate);
+        const size_t needed = advances + 1 - (mHasCurrFrame ? 1 : 0);
+
+        if (mCount < needed) {
+            if (mCount > 0) {
+                // Keep partial tail buffered for the next producer chunk with zero drift.
+                break;
+            }
+            if (mHasCurrFrame) {
+                mPrevFrame = mCurrFrame;
+                mHasCurrFrame = false;
+            }
+            if (mPrevFrame.l != 0 || mPrevFrame.r != 0) {
+                // Single half-step ramp to zero on underrun / end of overlay sound to avoid pop.
+                const int32_t mixL = clampS24(static_cast<int64_t>(mPrevFrame.l) / 2);
+                const int32_t mixR = clampS24(static_cast<int64_t>(mPrevFrame.r) / 2);
+                accum(outIdx, mixL, mixR);
+                mixedFrames++;
+                mPrevFrame = StereoFrameS24{0, 0};
+                mPhaseNum = 0;
+                mDrainingToZero = false;
+            }
+            break;
+        }
+
+        uint64_t phase = nextPhase;
+        for (size_t step = 0; step < advances; ++step) {
+            if (mHasCurrFrame) {
+                mPrevFrame = mCurrFrame;
+                mHasCurrFrame = false;
+            } else {
+                mPrevFrame = mRing[mReadIdx];
+                mReadIdx = (mReadIdx + 1) % mCapacity;
+                mCount--;
+            }
+            phase -= dstRate;
+        }
+
+        if (!mHasCurrFrame) {
+            mCurrFrame = mRing[mReadIdx];
+            mReadIdx = (mReadIdx + 1) % mCapacity;
+            mCount--;
+            mHasCurrFrame = true;
+        }
+        mDrainingToZero = false;
+
+        const int64_t wCurr = static_cast<int64_t>(phase);
+        const int64_t wPrev = static_cast<int64_t>(dstRate - phase);
+        const int32_t mixL = clampS24((wPrev * mPrevFrame.l + wCurr * mCurrFrame.l) /
+                                      static_cast<int64_t>(dstRate));
+        const int32_t mixR = clampS24((wPrev * mPrevFrame.r + wCurr * mCurrFrame.r) /
+                                      static_cast<int64_t>(dstRate));
+
+        accum(outIdx, mixL, mixR);
+        mixedFrames++;
+
+        if (phase >= dstRate) {
+            mPrevFrame = mCurrFrame;
+            mHasCurrFrame = false;
+            mPhaseNum = 0;
+        } else {
+            mPhaseNum = phase;
+        }
+    }
+
+    if (mCount == 0 && !mHasCurrFrame && mPrevFrame.l == 0 && mPrevFrame.r == 0) {
+        mActiveHint.store(false, std::memory_order_release);
+    }
+    return mixedFrames;
 }
 
 size_t M86OverlayChannel::mixIntoS24(int32_t* dstStereoS24, size_t outFrameCount,
@@ -588,6 +708,9 @@ void M86OverlayChannel::clear() {
     mPrevFrame = StereoFrameS24{};
     mCurrFrame = StereoFrameS24{};
     mSubPhase = 0;
+    mPhaseNum = 0;
+    mLastTargetRate = 0;
+    mHasCurrFrame = false;
     mDrainingToZero = false;
     mActiveHint.store(false, std::memory_order_release);
 }
@@ -604,6 +727,7 @@ uint64_t M86OverlayChannel::overflowFrames() const {
 
 M86OverlayMixer::M86OverlayMixer()
     : mPrimaryChannel(48000, kPrimaryCapacityFrames),
+      mHifi44kChannel(44100, kHifi44kCapacityFrames),
       mHifi96kChannel(96000, kHifi96kCapacityFrames) {}
 
 size_t M86OverlayMixer::pushOverlay(OutputStreamRole sourceRole, const void* src, M86PcmFormat fmt,
@@ -611,6 +735,8 @@ size_t M86OverlayMixer::pushOverlay(OutputStreamRole sourceRole, const void* src
     switch (sourceRole) {
         case OutputStreamRole::PRIMARY:
             return mPrimaryChannel.push(src, fmt, frameCount, channels);
+        case OutputStreamRole::HIFI_44K:
+            return mHifi44kChannel.push(src, fmt, frameCount, channels);
         case OutputStreamRole::HIFI_96K:
             return mHifi96kChannel.push(src, fmt, frameCount, channels);
         case OutputStreamRole::HIFI_192K:
@@ -629,6 +755,12 @@ size_t M86OverlayMixer::mixActiveOverlaysIntoS24(OutputStreamRole consumerRole,
         return 0;
     }
     size_t mixed = mPrimaryChannel.mixIntoS24(dstStereoS24, outFrameCount, targetRateHz);
+    if (consumerRole == OutputStreamRole::HIFI_96K ||
+        consumerRole == OutputStreamRole::HIFI_192K) {
+        const size_t mixed44 =
+                mHifi44kChannel.mixIntoS24(dstStereoS24, outFrameCount, targetRateHz);
+        mixed = std::max(mixed, mixed44);
+    }
     if (consumerRole == OutputStreamRole::HIFI_192K) {
         const size_t mixed96 =
                 mHifi96kChannel.mixIntoS24(dstStereoS24, outFrameCount, targetRateHz);
@@ -645,6 +777,12 @@ size_t M86OverlayMixer::mixActiveOverlaysIntoS16(OutputStreamRole consumerRole,
         return 0;
     }
     size_t mixed = mPrimaryChannel.mixIntoS16(dstStereoS16, outFrameCount, targetRateHz);
+    if (consumerRole == OutputStreamRole::HIFI_96K ||
+        consumerRole == OutputStreamRole::HIFI_192K) {
+        const size_t mixed44 =
+                mHifi44kChannel.mixIntoS16(dstStereoS16, outFrameCount, targetRateHz);
+        mixed = std::max(mixed, mixed44);
+    }
     if (consumerRole == OutputStreamRole::HIFI_192K) {
         const size_t mixed96 =
                 mHifi96kChannel.mixIntoS16(dstStereoS16, outFrameCount, targetRateHz);
@@ -656,6 +794,8 @@ size_t M86OverlayMixer::mixActiveOverlaysIntoS16(OutputStreamRole consumerRole,
 void M86OverlayMixer::clearSlot(OutputStreamRole sourceRole) {
     if (sourceRole == OutputStreamRole::PRIMARY) {
         mPrimaryChannel.clear();
+    } else if (sourceRole == OutputStreamRole::HIFI_44K) {
+        mHifi44kChannel.clear();
     } else if (sourceRole == OutputStreamRole::HIFI_96K) {
         mHifi96kChannel.clear();
     }
@@ -663,12 +803,16 @@ void M86OverlayMixer::clearSlot(OutputStreamRole sourceRole) {
 
 void M86OverlayMixer::clearAll() {
     mPrimaryChannel.clear();
+    mHifi44kChannel.clear();
     mHifi96kChannel.clear();
 }
 
 size_t M86OverlayMixer::bufferedFrames(OutputStreamRole sourceRole) const {
     if (sourceRole == OutputStreamRole::PRIMARY) {
         return mPrimaryChannel.bufferedFrames();
+    }
+    if (sourceRole == OutputStreamRole::HIFI_44K) {
+        return mHifi44kChannel.bufferedFrames();
     }
     if (sourceRole == OutputStreamRole::HIFI_96K) {
         return mHifi96kChannel.bufferedFrames();
@@ -679,6 +823,9 @@ size_t M86OverlayMixer::bufferedFrames(OutputStreamRole sourceRole) const {
 size_t M86OverlayMixer::capacityFrames(OutputStreamRole sourceRole) const {
     if (sourceRole == OutputStreamRole::PRIMARY) {
         return mPrimaryChannel.capacityFrames();
+    }
+    if (sourceRole == OutputStreamRole::HIFI_44K) {
+        return mHifi44kChannel.capacityFrames();
     }
     if (sourceRole == OutputStreamRole::HIFI_96K) {
         return mHifi96kChannel.capacityFrames();

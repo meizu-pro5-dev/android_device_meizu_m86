@@ -769,6 +769,122 @@ TEST(M86DspOverlayMixerTest, SaturationOverflowDirectIsolationAndFallback1x) {
     EXPECT_EQ(h96From24[3], -0x00000105);
     EXPECT_EQ(h96From24[6], kS24Max);
     EXPECT_EQ(h96From24[7], kS24Min);
+
+    // Rational 48 -> 44.1 kHz overlay (PRIMARY notifications mixed into HIFI_44K):
+    // Stream 1 full second (48,000 frames) in 1024-frame chunks with realistic ring cushion ->
+    // must emit exact 44,100 frames (+ at most 1 final fade-to-zero sample on drain) with zero
+    // drift, accurate DC amplitude, and clean idle reset once drained.
+    {
+        mixer.clearAll();
+        std::vector<int32_t> in48(48000 * 2);
+        for (size_t i = 0; i < 48000; ++i) {
+            in48[i * 2 + 0] = 8000 * 256;
+            in48[i * 2 + 1] = -6000 * 256;
+        }
+        size_t totalMixed = 0;
+        std::vector<int32_t> dst44(1024 * 2, 0);
+        for (size_t off = 0; off < 48000; off += 1024) {
+            const size_t chunk = std::min<size_t>(1024, 48000 - off);
+            mixer.pushOverlay(OutputStreamRole::PRIMARY, in48.data() + off * 2,
+                              M86PcmFormat::PCM_8_24_BIT, chunk, 2);
+            // Keep a small cushion while streaming, then drain completely after the last chunk.
+            while (mixer.bufferedFrames(OutputStreamRole::PRIMARY) >= 1200) {
+                std::fill(dst44.begin(), dst44.end(), 0);
+                const size_t n = mixer.mixActiveOverlaysIntoS24(OutputStreamRole::HIFI_44K,
+                                                                dst44.data(), 512, 44100);
+                ASSERT_EQ(n, 512u);
+                if (totalMixed > 2) {
+                    EXPECT_EQ(dst44[2], 8000 * 256);
+                    EXPECT_EQ(dst44[3], -6000 * 256);
+                }
+                totalMixed += n;
+            }
+        }
+        while (true) {
+            std::fill(dst44.begin(), dst44.end(), 0);
+            const size_t n = mixer.mixActiveOverlaysIntoS24(OutputStreamRole::HIFI_44K,
+                                                            dst44.data(), 1024, 44100);
+            if (n == 0) break;
+            totalMixed += n;
+            if (n < 1024) break;
+        }
+        EXPECT_GE(totalMixed, 44100u);
+        EXPECT_LE(totalMixed, 44101u);
+        // Once faded to zero, subsequent calls must return 0 (active hint cleared).
+        std::fill(dst44.begin(), dst44.end(), 0);
+        EXPECT_EQ(mixer.mixActiveOverlaysIntoS24(OutputStreamRole::HIFI_44K, dst44.data(), 64,
+                                                 44100),
+                  0u);
+    }
+
+    // Rational 44.1 -> 96 kHz overlay (HIFI_44K mixed into HIFI_96K) & 44.1 -> 48 kHz S16 fallback.
+    {
+        mixer.clearAll();
+        std::vector<int32_t> in44(44100 * 2);
+        for (size_t i = 0; i < 44100; ++i) {
+            in44[i * 2 + 0] = 4000 * 256;
+            in44[i * 2 + 1] = -2000 * 256;
+        }
+        size_t total96 = 0;
+        std::vector<int32_t> dst96(2048 * 2, 0);
+        for (size_t off = 0; off < 44100; off += 1024) {
+            const size_t chunk = std::min<size_t>(1024, 44100 - off);
+            mixer.pushOverlay(OutputStreamRole::HIFI_44K, in44.data() + off * 2,
+                              M86PcmFormat::PCM_8_24_BIT, chunk, 2);
+            while (mixer.bufferedFrames(OutputStreamRole::HIFI_44K) >= 1200) {
+                std::fill(dst96.begin(), dst96.end(), 0);
+                const size_t n = mixer.mixActiveOverlaysIntoS24(OutputStreamRole::HIFI_96K,
+                                                                dst96.data(), 1024, 96000);
+                ASSERT_EQ(n, 1024u);
+                if (total96 > 4) {
+                    EXPECT_EQ(dst96[4], 4000 * 256);
+                    EXPECT_EQ(dst96[5], -2000 * 256);
+                }
+                total96 += n;
+            }
+        }
+        while (true) {
+            std::fill(dst96.begin(), dst96.end(), 0);
+            const size_t n = mixer.mixActiveOverlaysIntoS24(OutputStreamRole::HIFI_96K,
+                                                            dst96.data(), 2048, 96000);
+            if (n == 0) break;
+            total96 += n;
+            if (n < 2048) break;
+        }
+        EXPECT_GE(total96, 96000u);
+        EXPECT_LE(total96, 96001u);
+
+        // Hi-Fi OFF 48 kHz S16_LE fallback: HIFI_44K overlay into HIFI_96K at 48 kHz.
+        mixer.clearAll();
+        size_t total48 = 0;
+        std::vector<int16_t> dst48(1024 * 2, 0);
+        for (size_t off = 0; off < 44100; off += 1024) {
+            const size_t chunk = std::min<size_t>(1024, 44100 - off);
+            mixer.pushOverlay(OutputStreamRole::HIFI_44K, in44.data() + off * 2,
+                              M86PcmFormat::PCM_8_24_BIT, chunk, 2);
+            while (mixer.bufferedFrames(OutputStreamRole::HIFI_44K) >= 1200) {
+                std::fill(dst48.begin(), dst48.end(), 0);
+                const size_t n = mixer.mixActiveOverlaysIntoS16(OutputStreamRole::HIFI_96K,
+                                                                dst48.data(), 512, 48000);
+                ASSERT_EQ(n, 512u);
+                if (total48 > 4) {
+                    EXPECT_EQ(dst48[4], 4000);
+                    EXPECT_EQ(dst48[5], -2000);
+                }
+                total48 += n;
+            }
+        }
+        while (true) {
+            std::fill(dst48.begin(), dst48.end(), 0);
+            const size_t n = mixer.mixActiveOverlaysIntoS16(OutputStreamRole::HIFI_96K,
+                                                            dst48.data(), 1024, 48000);
+            if (n == 0) break;
+            total48 += n;
+            if (n < 1024) break;
+        }
+        EXPECT_GE(total48, 48000u);
+        EXPECT_LE(total48, 48001u);
+    }
 }
 
 TEST(M86DspFallback48kTest, DecimationRationalResamplingAndPositionScaling) {
@@ -857,10 +973,13 @@ TEST(M86DspFallback48kTest, DecimationRationalResamplingAndPositionScaling) {
     EXPECT_EQ(hardwarePeriodSizeForRate(96000), 2048u);
     EXPECT_EQ(hardwarePeriodSizeForRate(176400), 4096u);
     EXPECT_EQ(hardwarePeriodSizeForRate(192000), 4096u);
+    EXPECT_EQ(kHwPeriodCount, 4u);
+    EXPECT_EQ(kPlaybackPeriodCount, 6u);
 }
 
 TEST(M86DspArbitrationTest, MultiStreamPriorityOverlayDirectAndSpeakerCoexistence) {
     EXPECT_EQ(classifyOutputStream(false, true, 48000), OutputStreamRole::PRIMARY);
+    EXPECT_EQ(classifyOutputStream(false, false, 44100), OutputStreamRole::HIFI_44K);
     EXPECT_EQ(classifyOutputStream(false, false, 96000), OutputStreamRole::HIFI_96K);
     EXPECT_EQ(classifyOutputStream(false, false, 192000), OutputStreamRole::HIFI_192K);
     EXPECT_EQ(classifyOutputStream(true, false, 44100), OutputStreamRole::DIRECT_PCM);
@@ -999,6 +1118,130 @@ TEST(M86DspArbitrationTest, MultiStreamPriorityOverlayDirectAndSpeakerCoexistenc
         EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
                   StreamPlaybackMode::HARDWARE);
         EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_192K)].mode,
+                  StreamPlaybackMode::SILENT_PREEMPT);
+    }
+
+    // 9. Silent standby tail handoff: HIFI_96K paused (hasActiveTracks=false, still in 3s
+    //    AudioFlinger standby delay) while PRIMARY is actively playing -> PRIMARY immediately
+    //    owns hw:0,1 HARDWARE and HIFI_96K yields to SILENT_PREEMPT (preventing 3s mid-song cut).
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                              /*hasActiveTracks=*/true};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                               /*hasActiveTracks=*/false};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::SILENT_PREEMPT);
+    }
+
+    // 10. Silent standby tail with HIFI_192K idle and HIFI_96K active -> HIFI_96K wins HARDWARE,
+    //     HIFI_192K gets SILENT_PREEMPT (never OVERLAY_MIX, because HIFI_96K doesn't drain 192k),
+    //     and PRIMARY (if also active) overlays into HIFI_96K.
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                              /*hasActiveTracks=*/true};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                               /*hasActiveTracks=*/true};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_192K)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                                /*hasActiveTracks=*/false};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::OVERLAY_MIX);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_192K)].mode,
+                  StreamPlaybackMode::SILENT_PREEMPT);
+    }
+
+    // 11. Both HIFI_96K and PRIMARY in silent standby tail (hasActiveTracks=false) -> standard
+    //     priority preserved (HIFI_96K keeps HARDWARE, zero ping-pong on pause).
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                              /*hasActiveTracks=*/false};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                               /*hasActiveTracks=*/false};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::OVERLAY_MIX);
+    }
+
+    // 12. Single paused HIFI_96K alone (hasActiveTracks=false) keeps HARDWARE until standby().
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                               /*hasActiveTracks=*/false};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::HARDWARE);
+    }
+
+    // 13. PRIMARY + HIFI_44K active on HEADPHONE_HIFI -> HIFI_44K owns hw:0,1 (45.1584 MHz),
+    //     PRIMARY notifications overlay via rational 48 -> 44.1 kHz resampling.
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                              /*hasActiveTracks=*/true};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_44K)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                               /*hasActiveTracks=*/true};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_44K)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::OVERLAY_MIX);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].hwOwner,
+                  OutputStreamRole::HIFI_44K);
+    }
+
+    // 14. PRIMARY + HIFI_44K + HIFI_96K active -> HIFI_96K owns HW, both PRIMARY & HIFI_44K overlay.
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                              /*hasActiveTracks=*/true};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_44K)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                               /*hasActiveTracks=*/true};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_96K)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                               /*hasActiveTracks=*/true};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_96K)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_44K)].mode,
+                  StreamPlaybackMode::OVERLAY_MIX);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::OVERLAY_MIX);
+    }
+
+    // 15. HIFI_44K silent standby tail yields immediately to active PRIMARY (48 kHz video/app).
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::PRIMARY)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                              /*hasActiveTracks=*/true};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_44K)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                               /*hasActiveTracks=*/false};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::PRIMARY)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_44K)].mode,
+                  StreamPlaybackMode::SILENT_PREEMPT);
+    }
+
+    // 16. DIRECT_PCM stays strictly bit-exact over HIFI_44K (SILENT_PREEMPT, never OVERLAY_MIX).
+    {
+        std::array<StreamArbitrationInput, kOutputStreamRoleCount> in{};
+        in[static_cast<size_t>(OutputStreamRole::HIFI_44K)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                               /*hasActiveTracks=*/true};
+        in[static_cast<size_t>(OutputStreamRole::DIRECT_PCM)] = {true, OutputRoute::HEADPHONE_HIFI,
+                                                                 /*hasActiveTracks=*/true};
+        auto out = arbitrateOutputStreams(in);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::DIRECT_PCM)].mode,
+                  StreamPlaybackMode::HARDWARE);
+        EXPECT_EQ(out[static_cast<size_t>(OutputStreamRole::HIFI_44K)].mode,
                   StreamPlaybackMode::SILENT_PREEMPT);
     }
 }

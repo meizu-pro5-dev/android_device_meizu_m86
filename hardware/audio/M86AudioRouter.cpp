@@ -40,6 +40,8 @@ const char* toString(OutputStreamRole role) {
     switch (role) {
         case OutputStreamRole::PRIMARY:
             return "PRIMARY";
+        case OutputStreamRole::HIFI_44K:
+            return "HIFI_44K";
         case OutputStreamRole::HIFI_96K:
             return "HIFI_96K";
         case OutputStreamRole::HIFI_192K:

@@ -47,6 +47,7 @@ class M86StreamArbiter {
     void registerInputStream(const std::shared_ptr<M86StreamIn>& stream);
     void unregisterInputStream(const M86Stream* stream);
     void notifyAllHifiConfigChanged();
+    void notifyTrackMetadataChanged(const M86Stream* caller);
 
     // Coordinates cellular voice call entry/exit:
     // - true: yields all hw:0,0 & hw:0,1 streams (output + input) BEFORE hw:0,2 opens.
@@ -99,14 +100,16 @@ class M86Stream : public StreamAlsa {
     ::android::status_t refinePosition(StreamDescriptor::Position* position) override;
     void shutdown() override;
 
-    // Overridden method of 'StreamCommonImpl' (called on Binder threads).
+    // Overridden methods of 'StreamCommonImpl' (called on Binder threads).
     ndk::ScopedAStatus setConnectedDevices(const ConnectedDevices& devices) override;
+    ndk::ScopedAStatus updateMetadataCommon(const Metadata& metadata) override;
 
     // Called by M86StreamArbiter when Hi-Fi enable toggles at runtime.
     void notifyHifiConfigChanged();
 
     OutputStreamRole role() const { return mRole; }
     bool isDirectStream() const { return mRole == OutputStreamRole::DIRECT_PCM; }
+    bool hasActiveTracks() const { return mHasActiveTracks.load(std::memory_order_acquire); }
 
     // Internal hooks invoked ONLY by M86StreamArbiter under mTransitionLock.
     OutputRoute peekDesiredOutputRoute() const;
@@ -115,8 +118,9 @@ class M86Stream : public StreamAlsa {
     void requestReconcile() { mNeedsReconcile.store(true, std::memory_order_release); }
     bool yieldHardwareForArbitration(StreamPlaybackMode newMode, bool keepHifiRoute = false);
     bool yieldInputHardwareForVoiceCall();
-    ::android::status_t applyArbitratedStart(StreamPlaybackMode newMode, OutputRoute targetRoute);
-    ::android::status_t stopHardware(bool isShutdown);
+    ::android::status_t applyArbitratedStart(StreamPlaybackMode newMode, OutputRoute targetRoute,
+                                             bool keepHifiRoute = false);
+    ::android::status_t stopHardware(bool isShutdown, bool keepHifiRoute = false);
 
   protected:
     std::vector<alsa::DeviceProfile> getDeviceProfiles() override;
@@ -173,6 +177,7 @@ class M86Stream : public StreamAlsa {
 
     std::atomic<bool> mRouteDirty{false};
     std::atomic<bool> mNeedsReconcile{false};
+    std::atomic<bool> mHasActiveTracks{true};
 };
 
 class M86StreamIn final : public StreamIn, public M86Stream {
