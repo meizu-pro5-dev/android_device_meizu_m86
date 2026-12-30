@@ -11,10 +11,10 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
 
 ## Currently Staged Build
 
-- **Kernel release:** `6.6.144-m86-a17` (`#3`)
+- **Kernel release:** `6.6.144-m86-a17` (`#9`)
 - **Toolchain:** `Ubuntu clang version 18.1.8 (20ubuntu8)` + `Ubuntu LLD 18.1.8` (`LLVM=1 LLVM_IAS=1`, `CONFIG_RELR=y`, `CONFIG_SHADOW_CALL_STACK=y`, `--fix-cortex-a53-843419`)
 - **ELF relocations (`vmlinux`):** `.relr.dyn` = `34,240` B (`33.4 KiB`), `.rela.dyn` = `120` B (`0.1 KiB`)
-- **Kernel branch / commits:** `android17-m86` @ `87b18be45` (`3a56c7d6d..87b18be45` on top of earlier Phase 1–5 bring-up):
+- **Kernel branch / commits:** `android17-m86` @ `0d4ad78b5` (`3a56c7d6d..0d4ad78b5` on top of earlier Phase 1–5 bring-up):
   - `aed76172f`: `gpio_keys` S2R short-press wake key drop fix (`debounce-interval=10ms`, `EV_ACT_ASSERTED`, atomic `wakeup_pending`, immediate sync + 500 ms wakeup event).
   - `f194efe75`: UFS `ufshcd_force_reset_auto_bkops()` error propagation retry + `exynos_ufs_dev_hw_reset()` readback barriers and `tRST_R` settle delay.
   - `8be57f076`: `sec-core` S2MPS15 `resume_early()` maple regcache drop, `s2mps11` post-sleep LDO10/BUCK6/LDODSCH4 restore, and `panfrost_job_timedout()` register diagnostics.
@@ -28,14 +28,18 @@ Keep `Image + ramdisk <= 25,161,728` bytes (24 MiB PRO 5 `boot` partition limit 
   - `5ca7a354f`: `bq25890` & `bq27532` fix 0% deep-discharge charging, shutdown POR reset matching Flyme `bq2589x_shutdown()`, and aged-cell `SOC=0` lockup guard.
   - `a39be4a6d`: `panfrost` exposes read-only `panfrost_meminfo` sysfs node for pure-AIDL `IMemtrack` per-process GPU memory stats.
   - `87b18be45`: `tfa989x` adds RAM-only TFA9890 CoolFlux DSP loader/profiles (`Bypass`/`Music`/`Speech`), MTP/OTP write-blocks, active-HIGH `UVDS` check, and warm resume.
+  - `ee43b8fe7`: `fpc1155_mback` aligns SPI4 clock to 10 MHz, adds 4-way 500 ms CPU/MIF/INT PM QoS boost, and switches to rising-edge IRQ.
+  - `725546a61`: `panfrost` grants SystemUI `DRM_SCHED_PRIORITY_HIGH` regardless of UID and guards both JS0/JS1 `HEAD_NEXT` preemption.
+  - `d777f267d`: `exynos7420-cpufreq` & DTS calibrate thermal backstop thresholds (`72/78/84/88°C`) and cap CPU/ISP-to-GPU cross-throttling at 544 MHz.
+  - `0d4ad78b5`: `bq25890` fixes PRO 5 PMID-cascade `IINLIM` split (`MAIN` gets full total budget, `AUX` `<= budget/2`), enables 5V/3A PD dual charging, and adds dual-only `60 mOhm / 96 mV` IR compensation.
 - **Image & TWRP headroom:** `Image` `18,350,088` B (`17.50 MiB`); BOOT headroom `6,811,640` B (`6.50 MiB`).
 - **Vermagic (all 61 modules):** `6.6.144-m86-a17 SMP preempt mod_unload aarch64`
 - **Core artifacts:**
 
 | Artifact | Size (bytes) | SHA256 |
 | :--- | ---: | :--- |
-| `Image` | `18,350,088` | `3de09681599b1e5f8f222a42496387e0cb30c77de0f4abda8cca639d5370c7f8` |
-| `exynos7420-m86.dtb` | `84,888` | `0f663bbf3a40d3d47de5aff5fba1c9e18430742dd79b340d3c333f2e8dff64be` |
+| `Image` | `18,350,088` | `0ebb17267ad4983e62d37811c46d6beea291eccca4541f278caa533ef1b8e360` |
+| `exynos7420-m86.dtb` | `84,888` | `b3ec7c8ecfbf00b2838d8d6bf9798c5f739e36999f9474e8abd7d8ac20125cf6` |
 
 - **Modules (`modules/*.ko`):** `61` active modules from `modules.order` (`6,775,248` bytes total)
 - **Aggregate SHA256 (`LC_ALL=C shasum -a 256 *.ko | shasum -a 256`):** `bfc07862b3b7651895d1557a10bc1cfc7fdb1e6fc32e6ac671ff6bd660d3e0b9`
