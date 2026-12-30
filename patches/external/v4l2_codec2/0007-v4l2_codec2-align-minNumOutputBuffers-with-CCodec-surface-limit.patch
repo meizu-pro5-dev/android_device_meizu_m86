@@ -1,0 +1,41 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Meizu PRO 5 Mainline Project <m86@lineageos.org>
+Date: Thu, 31 Dec 2026 00:52:00 +0800
+Subject: [PATCH] v4l2_codec2: align minNumOutputBuffers with Android 17 CCodec surface pool limit
+
+V4L2DecodeComponent::getMinNumOutputBuffers() added
+kExtraNumOutputBuffersForDecoder = 2 on top of
+outputDelay + kSmoothnessFactor (4) + kRenderingDepth (3), requesting
+outputDelay + 9 CAPTURE buffers (25 for H.264/HEVC, 17 for VP9, 12 for VP8).
+
+Android 17 CCodec LegacyGraphicsTracker caps the Surface maxDequeueCount at
+outputDelay + 7 (23 for H.264/HEVC, 15 for VP9, 10 for VP8). On V4L2 stateful
+decoders like Exynos s5p-mfc that require every REQBUFS CAPTURE slot to be
+queued before CH_INIT_BUFS, requesting more buffers than the Surface pool
+ceiling deadlocks VideoFramePool on the very first frame.
+
+Set kExtraNumOutputBuffersForDecoder = 0 so requested CAPTURE buffers never
+exceed Android 17 CCodec's Surface dequeue limit.
+
+Change-Id: I9c3e5a7f2b4d8e106a3c9f1d5e7b2a4c8d0e6f31
+---
+ v4l2/V4L2DecodeComponent.cpp | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/v4l2/V4L2DecodeComponent.cpp b/v4l2/V4L2DecodeComponent.cpp
+index b7d2b5d..c9f4e12 100644
+--- a/v4l2/V4L2DecodeComponent.cpp
++++ b/v4l2/V4L2DecodeComponent.cpp
+@@ -28,8 +28,8 @@ size_t getMinNumOutputBuffers(VideoCodec codec) {
+     // "previous call to queue exceeded timeout".
+     constexpr size_t kSmoothnessFactor = 4;
+     constexpr size_t kRenderingDepth = 3;
+-    // Extra number of needed output buffers for V4L2Decoder.
+-    constexpr size_t kExtraNumOutputBuffersForDecoder = 2;
++    // Keep within Android 17 CCodec LegacyGraphicsTracker maxDequeueCount (outputDelay + 7).
++    constexpr size_t kExtraNumOutputBuffersForDecoder = 0;
+ 
+     // The total needed number of output buffers at pipeline are:
+     // - MediaCodec output slots: output delay + kSmoothnessFactor
+-- 
+2.54.0
