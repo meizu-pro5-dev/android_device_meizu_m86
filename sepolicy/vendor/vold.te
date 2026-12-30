@@ -1,0 +1,9 @@
+#
+# Copyright (C) 2026 Meizu PRO 5 Mainline Project
+# SPDX-License-Identifier: Apache-2.0
+#
+# vold scans mounted partitions during boot; /mnt/vendor/efs (sda22) is owned by
+# modem/radio services and must remain unreadable to vold without spamming auditd.
+#
+
+dontaudit vold efs_file:dir read;

@@ -17,4 +17,4 @@ hal_client_domain(mediacodec, hal_graphics_allocator)
 
 # MediaCodec / libion probes stat("/dev/ion") during startup; /dev/ion on PRO 5 is
 # exclusively the fingerprint TEE <4 GiB DMA-pool shim and must remain blocked.
-dontaudit { mediacodec mediaswcodec system_server platform_app } m86_fp_secbuf_device:chr_file getattr;
+dontaudit { mediacodec mediaswcodec mediaserver system_server appdomain } m86_fp_secbuf_device:chr_file getattr;
